@@ -29,14 +29,13 @@ with tempfile.TemporaryDirectory() as td:
     root=tree/('var/jb' if scheme=='rootless' else '')
     lib=root/'Library/MobileSubstrate/DynamicLibraries'
     bundle=root/'Library/PreferenceBundles/JBSplitPrefs.bundle'
-    assert (lib/'JiboSplit.dylib').is_file() and (lib/'JBSplitPrefs.dylib').is_file()
+    assert (lib/'JiboSplit.dylib').is_file()
     assert (bundle/'Info.plist').is_file() and (bundle/'Root.plist').is_file()
-    assert not any(f.is_file() and f.read_bytes()[:4]==b'\xcf\xfa\xed\xfe'
-                   for f in bundle.iterdir()),'bundle must not ship a Mach-O executable'
+    assert (bundle/'JBSplitPrefs').is_file(),'bundle must ship its executable'
     before=snapshot(tree)
     run('dpkg-deb','--root-owner-group','-Zgzip','-b',td,str(out))
     with tempfile.TemporaryDirectory() as check:
         run('dpkg-deb','-R',str(out),check)
         after=snapshot(Path(check))
         assert before==after,'repack changed bytes or metadata'
-print('Binary-free preference bundle; all repacked file bytes identical:',out)
+print('Bundle executable + tweak dylib present; all repacked file bytes identical:',out)
