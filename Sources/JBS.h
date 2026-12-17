@@ -1,3 +1,40 @@
+#ifndef JBS_H
+#define JBS_H
+
+#include <stdbool.h>
+#include "../Core/JBSSession.h"
+
+/* Shared by the runtime adapter and offline tests. A failed operation retains
+ * its ownership bit; a later stop retries only the outstanding operations. */
+typedef struct {
+    bool enabledHost;
+    bool changedForeground;
+    bool failed;
+} JBSCleanupState;
+
+static inline bool JBSCleanupFinishAttempt(JBSCleanupState *state,
+                                           bool hostStopped,
+                                           bool foregroundRestored) {
+    if (hostStopped) state->enabledHost = false;
+    if (foregroundRestored) state->changedForeground = false;
+    state->failed = state->enabledHost || state->changedForeground;
+    return !state->failed;
+}
+
+static inline bool JBSCleanupCanStart(const JBSCleanupState *state) {
+    return !state->enabledHost && !state->changedForeground && !state->failed;
+}
+
+/* Do not complete a stop (and thereby admit replacement hosts) until BOTH
+ * native owners have confirmed cleanup. Retrying while Stopping is supported. */
+static inline bool JBSCleanupFinishSession(JBSSession *session, uint64_t token,
+                                          bool firstStopped, bool secondStopped) {
+    if (!firstStopped || !secondStopped) return false;
+    if (session->state == JBSSessionIdle) return true;
+    return JBSSessionCompleteStop(session, token);
+}
+
+#ifdef __OBJC__
 #import <UIKit/UIKit.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -8,7 +45,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable NSString *)unavailableReason;
 - (instancetype)initWithBundleID:(NSString *)bundleID;
 - (void)startWithCompletion:(void (^)(NSError * _Nullable))completion;
-- (void)stop;
+// YES only after all owned native changes have been restored; NO is retryable.
+@property(nonatomic, readonly) BOOL recoveryFailed;
+- (BOOL)stop;
 @end
 
 @interface JBSController : NSObject
@@ -17,3 +56,5 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)closeSession;
 @end
 NS_ASSUME_NONNULL_END
+#endif /* __OBJC__ */
+#endif /* JBS_H */
