@@ -14,7 +14,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha17";
+static NSString *const JBSBuildTag = @"0.2.0-alpha18";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -590,8 +590,18 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         NSString *name = JBSAppDisplayName(h.bundleID);
         [JBSNotice showIn:self.window.rootViewController.view
                     title:@"这个 App 起不来"
-                  message:[NSString stringWithFormat:@"%@ 的画面没有接上（微信这类应用常见）。点“关闭分屏”退出来换一个应用。", name]
-                  actions:@[@{@"title":@"关闭分屏",@"handler":^{ [self stopSession]; }}, @{@"title":@"再等等",@"cancel":@YES}]];
+                  message:[NSString stringWithFormat:@"%@ 的画面没有接上（微信这类应用常见）。可以全屏打开它，或关掉分屏换一个应用。", name]
+                  actions:@[@{@"title":@"全屏打开",@"handler":^{
+                      NSString *bundle = h.bundleID;
+                      [self stopSession];
+                      Class workspace = NSClassFromString(@"LSApplicationWorkspace");
+                      id ws = workspace ? JBSClassObj((id)workspace, @"defaultWorkspace") : nil;
+                      SEL open = NSSelectorFromString(@"openApplicationWithBundleID:");
+                      if (ws && [ws respondsToSelector:open])
+                          ((void (*)(id, SEL, id))objc_msgSend)(ws, open, bundle);
+                  }},
+                            @{@"title":@"关闭分屏",@"handler":^{ [self stopSession]; }},
+                            @{@"title":@"再等等",@"cancel":@YES}]];
     });
 }
 

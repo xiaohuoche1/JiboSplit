@@ -217,6 +217,21 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
     return (NSInteger)presentation.layer.sublayers.count;
 }
 
+/* 有些 App 不跟随窗口尺寸（直接用 UIScreen 排版），塞进面板就只露出上半截。
+ * 打开这个开关后统一按整屏尺寸渲染，再把整幅画面等比缩进面板：画面完整，代价是字小一点。
+ * 默认开启；关掉则尽量让 App 按面板真实尺寸重排（适配的 App 更清晰）。 */
+- (BOOL)renderFullScreen {
+    id value = CFPreferencesCopyAppValue(CFSTR("FullScreenRender"), CFSTR("com.jiboteng.split"));
+    return value ? [value boolValue] : YES;
+}
+
+- (CGRect)renderFrameForPane:(CGRect)pane {
+    if (![self renderFullScreen]) return pane;
+    CGRect screen = UIScreen.mainScreen.bounds;
+    if (screen.size.width < 100 || screen.size.height < 100) return pane;
+    return CGRectMake(0, 0, screen.size.width, screen.size.height);
+}
+
 // scene 的实际尺寸（系统可能不理我们的 frame）。
 - (CGSize)sceneSize {
     id settings = JBSObj(self.scene, @"settings");
@@ -260,7 +275,7 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
 
 - (void)reassertForeground {
     if (!self.scene) return;
-    [self applyFrame:self.paneFrame.size.width > 1 ? self.paneFrame : self.view.bounds];
+    [self applyFrame:[self renderFrameForPane:(self.paneFrame.size.width > 1 ? self.paneFrame : self.view.bounds)]];
 }
 
 - (void)setPaneFrame:(CGRect)frame {
@@ -269,7 +284,7 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
     [self didChangeValueForKey:@"paneFrame"];
     self.view.frame = frame;
     self.view.subviews.firstObject.frame = self.view.bounds;
-    [self applyFrame:frame];
+    [self applyFrame:[self renderFrameForPane:frame]];
     [self fitPresentationView];
 }
 
@@ -362,7 +377,8 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
             [settings setValue:@(self.sceneLevel > 0 ? self.sceneLevel : 1) forKey:@"level"];
             [settings setValue:@(0) forKey:@"statusBarDisabled"];
             [settings setValue:@(UIInterfaceOrientationPortrait) forKey:@"interfaceOrientation"];
-            [settings setValue:[NSValue valueWithCGRect:CGRectMake(0, 0, pane.size.width, pane.size.height)] forKey:@"frame"];
+            CGRect render = [self renderFrameForPane:pane];
+            [settings setValue:[NSValue valueWithCGRect:render] forKey:@"frame"];
             [settings setValue:[NSValue valueWithUIEdgeInsets:UIEdgeInsetsZero] forKey:@"safeAreaInsetsPortrait"];
             [settings setValue:[NSValue valueWithUIEdgeInsets:UIEdgeInsetsZero] forKey:@"peripheryInsets"];
             [settings setValue:NSUUID.UUID.UUIDString forKey:@"persistenceIdentifier"];
