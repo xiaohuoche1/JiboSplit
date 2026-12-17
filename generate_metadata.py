@@ -3,9 +3,9 @@ import base64, hashlib, plistlib, shutil
 p=Path(__file__).resolve().parent
 
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
-DEBIAN_VERSION='0.2.0~alpha34'
-FILE_VERSION='0.2.0-alpha34'
-BUNDLE_VERSION='34'
+DEBIAN_VERSION='0.2.0~alpha35'
+FILE_VERSION='0.2.0-alpha35'
+BUNDLE_VERSION='35'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
@@ -56,24 +56,18 @@ add_plist(BUNDLE_DIR+'/Info.plist',{
     'NSPrincipalClass':PREFS_CLASS})
 base={'defaults':'com.jiboteng.split','PostNotification':'com.jiboteng.split/preferences'}
 add_plist(BUNDLE_DIR+'/Root.plist',{'title':'季伯分屏','items':[
-    {'cell':'PSGroupCell','label':'功能','footerText':'两项都开启并且解锁后，才能在桌面呼出分屏。'},
-    dict(base,cell='PSSwitchCell',label='启用',key='Enabled',default=False),
-    dict(base,cell='PSSwitchCell',label='我了解未实机验证的风险',key='ExperimentalConsent',default=False),
-    {'cell':'PSGroupCell','label':'呼出方式','footerText':'边缘短柄往屏幕里轻扫即可呼出；长按短柄可以左右换边，上下拖可以调高度（位置会记住）。'},
+    {'cell':'PSGroupCell','label':'功能','footerText':'打开后解锁桌面，屏幕边缘的短柄往屏幕里轻扫即可呼出分屏面板。'},
+    dict(base,cell='PSSwitchCell',label='启用季伯分屏',key='Enabled',default=False),
+    {'cell':'PSGroupCell','label':'呼出方式','footerText':'长按短柄可左右换边，上下拖动可调高度，位置会自动记住。'},
     dict(base,cell='PSSwitchCell',label='边缘向内轻扫呼出',key='CornerSwipe',default=True),
-    dict(base,cell='PSSwitchCell',label='短柄放在右边缘（关掉放左边）',key='SwipeEdgeRight',default=True),
-    dict(base,cell='PSSwitchCell',label='双击状态栏呼出（备用）',key='StatusBarDoubleTap',default=False),
-    dict(base,cell='PSSwitchCell',label='显示桌面悬浮按钮',key='ShowLauncher',default=False),
+    dict(base,cell='PSSwitchCell',label='短柄放在右边缘（可长按切换）',key='SwipeEdgeRight',default=True),
     {'cell':'PSGroupCell','label':'分屏行为','footerText':'整屏渲染：不跟随窗口的 App 也能完整显示；关掉则由 App 自己按窗口重排，画面更清晰。'},
     dict(base,cell='PSSwitchCell',label='应用按整屏渲染再缩放',key='FullScreenRender',default=True),
     dict(base,cell='PSSwitchCell',label='底部小白条上滑退出分屏',key='BottomSwipeExit',default=True),
-    dict(base,cell='PSSwitchCell',label='允许微信（可能注销桌面）',key='AllowWeChat',default=True),
-    {'cell':'PSGroupCell','label':'使用方式','footerText':'上下分屏：拖中间药丸调比例（松手吸附对半/三七），拖到最上/最下退出那一侧，单击弹操作条，双击回对半。悬浮小窗：按住窗顶拖动，右下角缩放，贴边会收成图标标签，点一下还原。退出分屏：底部小白条上滑，或右上角 ✕。'},
-    {'cell':'PSStaticTextCell','label':'模式','default':'上下分屏 / 悬浮小窗'},
-    {'cell':'PSStaticTextCell','label':'目标系统（非已验证）','default':'iOS 15.0–17.3.1'},
-    {'cell':'PSGroupCell','label':'运行状态','id':'statusGroup','footerText':'这里显示 SpringBoard 侧最后一次回写。若始终显示“尚无回写”，说明插件没有进入 SpringBoard —— 先注销一次桌面。'},
-    {'cell':'PSButtonCell','label':'刷新状态（并让按钮重新出现）','action':'refreshStatus'},
-    {'cell':'PSGroupCell','label':'帮助与交流','footerText':'赞助完全自愿，不影响功能。QQ群：934601686；未安装 QQ 时会尝试打开 QQ 群网页。'},
+    {'cell':'PSGroupCell','label':'使用方式','footerText':'上下分屏：拖中间药丸调比例，松手吸附对半/三七；拖到最上或最下退出那一侧；单击弹操作条（交换 / 小窗 / 全屏输入 / 结束）；双击回对半。悬浮小窗：按住窗顶拖动，右下角缩放，贴边会收成图标标签，点一下还原。退出分屏：底部小白条上滑，或右上角 ✕。'},
+    {'cell':'PSGroupCell','label':'运行状态','id':'statusGroup','footerText':'显示桌面侧最后一次回写。若一直是“尚无回写”，说明插件没进桌面进程，注销一次桌面再看。'},
+    {'cell':'PSButtonCell','label':'刷新状态','action':'refreshStatus'},
+    {'cell':'PSGroupCell','label':'帮助与交流','footerText':'赞助完全自愿，不影响任何功能。QQ群：934601686。'},
     {'cell':'PSButtonCell','label':'赞助一下（喝杯饮料）','action':'showSponsor'},
     {'cell':'PSButtonCell','label':'加入 QQ 群（934601686）','action':'joinQQGroup'}]})
 add_plist('layout/Library/PreferenceLoader/Preferences/JiboSplit.plist',{'entry':{
@@ -97,6 +91,6 @@ def generate():
         f.write_bytes(plistlib.dumps(data,fmt=plistlib.FMT_XML,sort_keys=False))
     (p/'control').write_text(CONTROL)
     (p/'dist').mkdir(exist_ok=True)
-    print('Generated 0.2.0-alpha34 metadata and icons; no packages installed.')
+    print('Generated 0.2.0-alpha35 metadata and icons; no packages installed.')
 
 if __name__=='__main__': generate()

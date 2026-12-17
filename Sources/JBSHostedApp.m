@@ -297,14 +297,10 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
 }
 
 /* 这些应用在我们的私有 scene 里会把 SpringBoard 带崩（点了就注销），直接拒绝。 */
+// 不再按包名拦截任何应用：微信也交给用户直接试，起不来会走 12 秒的提示。
 static BOOL JBSIsBlockedBundle(NSString *bundle) {
-    if (!bundle) return NO;
-    if (![bundle isEqualToString:@"com.tencent.xin"] &&
-        ![bundle isEqualToString:@"com.tencent.xinWeChat"]) return NO;
-    // 微信以前会在私有 scene 里把桌面带崩，所以默认拦住；设置里可以放开再试。
-    id allow = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("AllowWeChat"),
-                                                               CFSTR("com.jiboteng.split"));
-    return allow ? ![allow boolValue] : YES;
+    (void)bundle;
+    return NO;
 }
 
 - (void)startWithCompletion:(void (^)(NSError *))completion {

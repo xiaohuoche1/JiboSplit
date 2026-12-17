@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha34";
+static NSString *const JBSBuildTag = @"0.2.0-alpha35";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -180,8 +180,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     CFStringRef domain=CFSTR("com.jiboteng.split");
     CFPreferencesAppSynchronize(domain);
     BOOL enabled=CFPreferencesGetAppBooleanValue(CFSTR("Enabled"),domain,NULL);
-    BOOL consent=CFPreferencesGetAppBooleanValue(CFSTR("ExperimentalConsent"),domain,NULL);
-    return enabled && consent && ![self locked];
+    return enabled && ![self locked];
 }
 // iOS 13 之后窗口要挂到 scene 上才会参与合成；SpringBoard 里拿不到 scene 时，
 // 孤儿窗口在部分系统上完全不显示 —— 这就是"开关开了却没有按钮"的一种可能。
@@ -307,39 +306,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 }
 
 // 双击状态栏呼出：不占任何屏幕空间，也不会被系统手势抢走。
-- (void)installStatusBarGesture {
-    if (self.statusBarTap) {
-        if (self.statusBarTap.view && self.statusBarTap.view.window) return;
-        [self.statusBarTap.view removeGestureRecognizer:self.statusBarTap];
-        self.statusBarTap=nil;
-    }
-    CFStringRef domain=CFSTR("com.jiboteng.split");
-    if (!CFPreferencesGetAppBooleanValue(CFSTR("StatusBarDoubleTap"),domain,NULL)) return;
-    UIWindow *target=nil;
-    for (UIWindow *w in UIApplication.sharedApplication.windows) {
-        NSString *name=NSStringFromClass(w.class);
-        if ([name containsString:@"StatusBar"]) { target=w; break; }
-        if (w.windowLevel==UIWindowLevelStatusBar && w.bounds.size.height>0 && w.bounds.size.height<90) {
-            if (!target) target=w;
-        }
-    }
-    if (!target) return;
-    UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self
-                                                                       action:@selector(statusBarDoubleTapped:)];
-    tap.numberOfTapsRequired=2;
-    tap.cancelsTouchesInView=NO;
-    tap.delaysTouchesEnded=NO;
-    [target addGestureRecognizer:tap];
-    self.statusBarTap=tap;
-    JBSStatus(@"手势",@"双击状态栏已接管");
-}
-
-- (void)statusBarDoubleTapped:(UITapGestureRecognizer *)g {
-    if (g.state!=UIGestureRecognizerStateEnded) return;
-    if (![self optedIn]) return;
-    if (self.stage) return;   // 已经在分屏里就别再叠一层
-    [self showMenu];
-}
+- (void)installStatusBarGesture {}   // 双击状态栏呼出已下线
 
 - (void)attachLauncherToHostWindow {
     if (!self.launcher) return;
@@ -360,43 +327,12 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
  * 这样在设置里刚拨开开关、随后退回桌面时按钮也会出现，不需要再注销。 */
 - (void)placeLauncher {
     if (!self.window || !self.launcher) return;
-    self.edgeHot.hidden=(self.stage!=nil);
-    [self installStatusBarGesture];
-    CFStringRef domain=CFSTR("com.jiboteng.split");
-    CFPreferencesAppSynchronize(domain);
-    BOOL showButton=CFPreferencesGetAppBooleanValue(CFSTR("ShowLauncher"),domain,NULL);
-    if (!showButton) {
-        // 桌面按钮太碍事：默认藏起来，双击状态栏呼出。
-        self.launcher.hidden=YES;
-        self.launcher.userInteractionEnabled=NO;
-        return;
-    }
-    self.launcher.userInteractionEnabled=YES;
-    if (self.stage) { self.launcher.hidden=YES; return; }
-    UIWindow *host=[self hostWindow];
-    UIView *own=self.window.rootViewController.view;
-    UIView *target = host.rootViewController.view ?: own;
-    if (!target) return;
-    if (self.launcher.superview!=target) {
-        [self.launcher removeFromSuperview];
-        [target addSubview:self.launcher];
-    }
-    self.launcher.hidden=NO;
-    CGRect b=target.bounds, f=self.launcher.frame;
-    f.origin.x=MAX(8,MIN(f.origin.x,b.size.width-f.size.width-8));
-    f.origin.y=MAX(80,MIN(f.origin.y,b.size.height-f.size.height-20));
-    self.launcher.frame=f;
-    BOOL inHost = (target!=own);
-    self.launcherInHost=inHost;
-    // 只在落点真正变化时回写一次，避免每 1.5 秒同步一次偏好域。
-    NSString *note = inHost
-        ? [NSString stringWithFormat:@"桌面窗口内 %.0f,%.0f 层=%.0f",f.origin.x,f.origin.y,host.windowLevel]
-        : [NSString stringWithFormat:@"仅在自有悬浮层 场景=%@",self.window.windowScene?@"有":@"无"];
-    if (!self.lastPlaceNote || ![note isEqualToString:self.lastPlaceNote]) {
-        self.lastPlaceNote=note;
-        JBSStatus(@"按钮",note);
-    }
+    self.edgeHot.hidden = (self.stage != nil);
+    // 桌面上不放任何按钮，呼出只走边缘短柄。
+    self.launcher.hidden = YES;
+    self.launcher.userInteractionEnabled = NO;
 }
+
 - (void)startPlaceTimer {
     if (self.placeTimer) return;
     __weak typeof(self) weak=self;
@@ -407,10 +343,9 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 - (void)reloadPreferences {
     NSAssert(NSThread.isMainThread,@"main queue only");
     BOOL enabled=CFPreferencesGetAppBooleanValue(CFSTR("Enabled"),CFSTR("com.jiboteng.split"),NULL);
-    BOOL consent=CFPreferencesGetAppBooleanValue(CFSTR("ExperimentalConsent"),CFSTR("com.jiboteng.split"),NULL);
     BOOL in=[self optedIn];
-    JBSStatus(@"开关",[NSString stringWithFormat:@"启用=%@ 风险=%@ 锁定=%@ 判定=%@",
-                     JBSOnOff(enabled),JBSOnOff(consent),JBSOnOff([self locked]),in?@"通过":@"不通过"]);
+    JBSStatus(@"开关",[NSString stringWithFormat:@"启用=%@ 锁定=%@ 判定=%@",
+                     JBSOnOff(enabled),JBSOnOff([self locked]),in?@"通过":@"不通过"]);
     if (!in) {
         [self.placeTimer invalidate]; self.placeTimer=nil;
         [self stopSession];
@@ -676,6 +611,9 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     UIPanGestureRecognizer *exitPan=[[UIPanGestureRecognizer alloc] initWithTarget:self
                                                                           action:@selector(bottomSwipeExit:)];
     [self.exitHot addGestureRecognizer:exitPan];
+    UITapGestureRecognizer *exitTap=[[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                          action:@selector(exitTapGesture:)];
+    [self.exitHot addGestureRecognizer:exitTap];
     [self.stage addSubview:self.exitHot];
     self.exitBar=[UIView new];
     self.exitBar.backgroundColor=[UIColor colorWithWhite:1 alpha:0.34];
@@ -775,11 +713,19 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [self showMenu];
 }
 
+// 轻点小白条同样退出分屏。
+- (void)exitTapGesture:(UITapGestureRecognizer *)g {
+    if (g.state!=UIGestureRecognizerStateEnded) return;
+    if (self.exitHot.hidden) return;
+    JBSStatus(@"动作",@"点小白条退出分屏");
+    [self closeSession];
+}
+
 // 底部小白条上滑：退出分屏（回桌面，应用恢复原状）。
 - (void)bottomSwipeExit:(UIPanGestureRecognizer *)g {
     if (g.state!=UIGestureRecognizerStateEnded) return;
     CGPoint t=[g translationInView:self.stage];
-    if (t.y > -34) return;
+    if (t.y > -22) return;
     JBSStatus(@"动作",@"底部上滑退出分屏");
     UIImpactFeedbackGenerator *fb=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
     [fb impactOccurred];
@@ -950,9 +896,10 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     BOOL showExitBar = swipeExit && !self.floating && (self.second!=nil || self.soloPane);
     self.exitHot.hidden = !showExitBar;
     if (showExitBar) {
-        CGFloat hotW=fmin(220,usable.w);
-        self.exitHot.frame=CGRectMake(usable.x+(usable.w-hotW)/2, bounds.h-96, hotW, 66);
-        self.exitBar.frame=CGRectMake((hotW-120)/2, 46, 120, 5);
+        // 热区抬到系统 Home 手势之上，避免手势被系统抢走。
+        CGFloat hotW=fmin(260,usable.w);
+        self.exitHot.frame=CGRectMake(usable.x+(usable.w-hotW)/2, bounds.h-150, hotW, 110);
+        self.exitBar.frame=CGRectMake((hotW-120)/2, 78, 120, 5);
         [self.stage bringSubviewToFront:self.exitHot];
     }
     // 0.2.0：scene 由我们自己创建，直接把面板尺寸作为 scene 的 frame 下发，
@@ -1079,8 +1026,29 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
               actions:@[@{@"title":@"交换上下",@"handler":^{ [weakSelf swapPanes]; }},
                         @{@"title":self.floating ? @"转上下分屏" : @"转悬浮小窗",
                           @"handler":^{ [weakSelf toggleMode]; }},
+                        @{@"title":@"全屏输入（键盘可用）",@"handler":^{
+                            [weakSelf openPaneNatively:weakSelf.first];
+                        }},
                         @{@"title":@"结束分屏",@"destructive":@YES,@"handler":^{ [weakSelf closeSession]; }},
                         @{@"title":@"取消",@"cancel":@YES}]];
+}
+
+// 把面板里的应用用系统原生方式全屏打开：只有原生前台场景，键盘才会弹。
+- (void)openPaneNatively:(JBSHostedApp *)hosted {
+    if (!hosted) return;
+    NSString *bundle=hosted.bundleID;
+    [self closeSession];
+    if (!bundle.length) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        Class ws=NSClassFromString(@"LSApplicationWorkspace");
+        SEL shared=NSSelectorFromString(@"defaultWorkspace");
+        SEL open=NSSelectorFromString(@"openApplicationWithBundleID:");
+        if (ws && [ws respondsToSelector:shared]) {
+            id workspace=((id(*)(id,SEL))objc_msgSend)((id)ws,shared);
+            if (workspace && [workspace respondsToSelector:open])
+                ((BOOL(*)(id,SEL,id))objc_msgSend)(workspace,open,bundle);
+        }
+    });
 }
 
 // 交换上下两个面板（连同它们的 App 一起换）。
