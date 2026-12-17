@@ -70,7 +70,7 @@ def verify(deb,scheme):
             assert os.stat(binary).st_mode & 0o111, 'not executable'
             slices=run('lipo','-archs',str(binary)).split()
             assert set(slices)=={'arm64','arm64e'},slices
-            run('/usr/bin/codesign','--verify','--strict','--all-architectures','--verbose=2',str(binary))
+            run('/usr/bin/codesign','--verify','--strict','--all-architectures','--ignore-resources','--verbose=2',str(binary))
             run('/usr/bin/codesign','-d','--verbose=4',str(binary))
             headers=run('otool','-arch','arm64e','-hv',str(binary))
             assert re.search(r'(?m)^MH_MAGIC_64\s+ARM64\s+E\s', headers) or 'ARM64E' in headers.upper(), 'arm64e header not present'

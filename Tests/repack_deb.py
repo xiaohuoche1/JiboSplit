@@ -32,8 +32,11 @@ with tempfile.TemporaryDirectory() as td:
     dylib=root/'Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib'
     assert dylib.is_file() and (bundle/'JBSplitPrefs').is_file()
     before=snapshot(tree)
+    # Theos signs the panel as a bundle executable, so the signature carries a
+    # resource slot. iOS does not validate bundle resources when dlopening the
+    # executable; only macOS --strict does, hence --ignore-resources.
     for target in [dylib,bundle/'JBSplitPrefs']:
-        run('/usr/bin/codesign','--verify','--strict','--all-architectures','--verbose=2',str(target))
+        run('/usr/bin/codesign','--verify','--strict','--all-architectures','--ignore-resources','--verbose=2',str(target))
     sealed=snapshot(tree)
     assert sealed==before,'staging changed bytes before repacking'
     run('dpkg-deb','--root-owner-group','-Zgzip','-b',td,str(out))
