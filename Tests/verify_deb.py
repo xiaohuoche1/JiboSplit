@@ -4,8 +4,10 @@ import hashlib, io, json, os, plistlib, re, subprocess, sys, tarfile, tempfile
 from pathlib import Path
 
 def run(*args):
-    r=subprocess.run(args,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,check=True)
-    print('$', ' '.join(map(str,args))); print(r.stdout.strip())
+    print('$', ' '.join(map(str,args)), flush=True)
+    r=subprocess.run(args,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+    print(r.stdout.strip(), flush=True)
+    r.check_returncode()
     return r.stdout
 
 def deployment_targets(commands):
