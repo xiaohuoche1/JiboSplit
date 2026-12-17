@@ -8,8 +8,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    # Avoid hosted ARM64 capacity starvation; Xcode cross-compiles both slices.
-    runs-on: macos-15-intel
+    # Fixed macOS 15 ARM64 image retains Homebrew bottles; Intel is unsupported.
+    runs-on: macos-15
     timeout-minutes: 30
     defaults:
       run:
