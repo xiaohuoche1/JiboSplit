@@ -371,7 +371,6 @@ static BOOL JBSIsBlockedBundle(NSString *bundle) {
     @try {
         NSString *processError = [self ensureProcessReady];
         if (processError) { completion(JBSError(processError)); return; }
-        id identity = self.processIdentity;
         id handle = self.processHandle;
 
         step = @"登记进程";
