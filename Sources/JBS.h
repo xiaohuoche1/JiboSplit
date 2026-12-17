@@ -4,6 +4,11 @@
 #include <stdbool.h>
 #include "../Core/JBSSession.h"
 
+#ifdef __OBJC__
+#import <UIKit/UIKit.h>
+NS_ASSUME_NONNULL_BEGIN
+#endif
+
 /* Shared by the runtime adapter and offline tests. A failed operation retains
  * its ownership bit; a later stop retries only the outstanding operations. */
 typedef struct {
@@ -35,9 +40,6 @@ static inline bool JBSCleanupFinishSession(JBSSession *session, uint64_t token,
 }
 
 #ifdef __OBJC__
-#import <UIKit/UIKit.h>
-
-NS_ASSUME_NONNULL_BEGIN
 // Experimental runtime adapter. A host view is not evidence of delivered touch/keyboard.
 @interface JBSHostedApp : NSObject
 @property(nonatomic, readonly) NSString *bundleID;
