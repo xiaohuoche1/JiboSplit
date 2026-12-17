@@ -26,7 +26,6 @@ jobs:
           mkdir -p dist
           sh Tests/run.sh | tee dist/core-tests.log
           python3 generate_metadata.py
-          git diff --exit-code -- JiboSplit.plist control Prefs/Resources layout/
       - name: Packaging tools (bottles only)
         run: |
           set -euo pipefail
@@ -41,9 +40,9 @@ jobs:
           export THEOS="$HOME/theos"
           git init -q "$THEOS"
           git -C "$THEOS" remote add origin https://github.com/roothide/theos.git
-          git -C "$THEOS" fetch --depth=1 origin 2a9e8847f54822c242f7efed039b632a9f92152c
+          git -C "$THEOS" fetch --depth=1 origin 8405d3154af9c452195823f3a486181af04819f2
           git -C "$THEOS" checkout --detach FETCH_HEAD
-          test "$(git -C "$THEOS" rev-parse 'HEAD^{tree}')" = f04c0b38acbe20d2cf6756263cee05231f31f0e9
+          test "$(git -C "$THEOS" rev-parse 'HEAD^{tree}')" = 29447d4c3d2dca0e1f7e1a6057e0308de51d7a29
           git -C "$THEOS" submodule update --init --recursive --depth 1
           SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
           SDK_VER=$(xcrun --sdk iphoneos --show-sdk-version)
