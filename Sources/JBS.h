@@ -17,6 +17,12 @@ typedef struct {
     bool failed;
 } JBSCleanupState;
 
+/* Call only AFTER preflight/local settings preparation and immediately BEFORE
+ * sending a scene mutation. Exceptions after this point retain the obligation. */
+static inline void JBSCleanupBeginForegroundSend(JBSCleanupState *state) {
+    state->changedForeground = true;
+}
+
 static inline bool JBSCleanupFinishAttempt(JBSCleanupState *state,
                                            bool hostStopped,
                                            bool foregroundRestored) {
