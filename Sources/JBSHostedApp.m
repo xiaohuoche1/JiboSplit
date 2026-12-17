@@ -62,7 +62,7 @@ static NSError *err(NSString *s) {
     if ((self=[super init])) { _bundleID=[bundleID copy]; _requester=[@"JiboSplit-" stringByAppendingString:NSUUID.UUID.UUIDString]; }
     return self;
 }
-- (BOOL)updateForeground:(BOOL)foreground {
+- (BOOL)updateForeground:(BOOL)foreground trackingChange:(BOOL)trackingChange {
     id current=obj(self.scene,@"settings");
     id settings=[current respondsToSelector:@selector(mutableCopy)] ? [current mutableCopy] : nil;
     if (!settings || !sig(settings,@"setForeground:","v",@[@(@encode(BOOL))])) return NO;
@@ -70,6 +70,9 @@ static NSError *err(NSString *s) {
     BOOL two=sig(self.scene,@"updateSettings:withTransitionContext:","v",@[@"@",@"@"]);
     if (!three && !two) return NO;
     ((void(*)(id,SEL,BOOL))objc_msgSend)(settings,NSSelectorFromString(@"setForeground:"),foreground);
+    // Preflight/local preparation failure has no scene restoration obligation.
+    // A throw after dispatch begins is ambiguous: conservatively keep ownership.
+    if (trackingChange) JBSCleanupBeginForegroundSend(&_cleanup);
     if (three) ((void(*)(id,SEL,id,id,id))objc_msgSend)(self.scene,NSSelectorFromString(@"updateSettings:withTransitionContext:completion:"),settings,nil,nil);
     else ((void(*)(id,SEL,id,id))objc_msgSend)(self.scene,NSSelectorFromString(@"updateSettings:withTransitionContext:"),settings,nil);
     return YES;
@@ -97,8 +100,7 @@ static NSError *err(NSString *s) {
         if (!sig(settings,@"isForeground",@encode(BOOL),@[])) @throw err(@"无法读取原前台状态，拒绝修改。");
         self.originalForeground=((BOOL(*)(id,SEL))objc_msgSend)(settings,NSSelectorFromString(@"isForeground"));
         if (!self.originalForeground) {
-            _cleanup.changedForeground=YES; // Own the restoration attempt before entering private code.
-            if (![self updateForeground:YES]) @throw err(@"无法可逆地设置应用前台状态。");
+            if (![self updateForeground:YES trackingChange:YES]) @throw err(@"无法可逆地设置应用前台状态。");
         }
         // Mark ownership BEFORE the private call, so exception cleanup also
         // attempts disable on this unique requester only.
@@ -136,7 +138,7 @@ static NSError *err(NSString *s) {
         // Merge only foreground into the CURRENT settings; do not write an old
         // full settings snapshot over rotation or other system changes.
         if (_cleanup.changedForeground)
-            foregroundRestored=[self updateForeground:self.originalForeground];
+            foregroundRestored=[self updateForeground:self.originalForeground trackingChange:NO];
     } @catch (id ignored) { NSLog(@"[JiboSplit] foreground restoration exception; retained for retry"); }
     BOOL restored=JBSCleanupFinishAttempt(&_cleanup,hostStopped,foregroundRestored);
     if (restored) { self.hostManager=nil; self.scene=nil; }
