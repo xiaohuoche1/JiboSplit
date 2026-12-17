@@ -526,7 +526,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     JBSRect bounds=jr(self.stage.bounds); JBSInsets safe=[self safe];
     // Reserve a 44pt toolbar so close is never obscured by hosted app content.
     JBSRect usable=JBSUsableRect(bounds,safe);
-    self.stage.topPassHeight=usable.y;   // 状态栏那条高度让给系统手势
+    ((JBSStageView *)self.stage).topPassHeight=usable.y;   // 状态栏那条高度让给系统手势
     double toolbar=fmin(44,usable.h);
     self.bar.frame=CGRectMake(usable.x,usable.y,MAX(0,usable.w-72),toolbar);
     self.closeButton.frame=CGRectMake(usable.x+MAX(0,usable.w-72),usable.y,fmin(72,usable.w),toolbar);
