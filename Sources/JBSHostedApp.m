@@ -229,6 +229,8 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
     if (![self renderFullScreen]) return pane;
     CGRect screen = UIScreen.mainScreen.bounds;
     if (screen.size.width < 100 || screen.size.height < 100) return pane;
+    // 分屏面板本来就接近整屏宽度：交给 App 按面板尺寸重排，画面才铺满、不出黑边。
+    if (pane.size.width >= screen.size.width - 1) return pane;
     return CGRectMake(0, 0, screen.size.width, screen.size.height);
 }
 

@@ -1,6 +1,7 @@
 #import "JBS.h"
 #import "JBSAppPicker.h"
 #import "JBSNotice.h"
+#import <signal.h>
 #import "JBSFavorites.h"
 #import "../Core/JBSLayout.h"
 #import "../Core/JBSSession.h"
@@ -14,7 +15,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha19";
+static NSString *const JBSBuildTag = @"0.2.0-alpha20";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -98,6 +99,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 @property(nonatomic) UIView *grip;      // 悬浮窗顶部拖动条（按住即可移动窗口）
 @property(nonatomic) UIButton *bar;
 @property(nonatomic) UIButton *closeButton;
+@property(nonatomic) UIButton *killButton;   // 一键结束我们拉起的应用进程
 @property(nonatomic) UIButton *resizeHandle;
 @property(nonatomic) JBSHostedApp *first;
 @property(nonatomic) JBSHostedApp *second;
@@ -469,11 +471,14 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.bar=[self button:@"拖动 · 切换模式" action:@selector(toggleMode)];
     [self.bar addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragWindow:)]];
     self.closeButton=[self button:@"关闭" action:@selector(closeSession)];
+    self.killButton=[self button:@"杀进程" action:@selector(killHostedProcesses)];
+    self.killButton.backgroundColor=UIColor.systemRedColor;
     self.resizeHandle=[self button:@"↘" action:@selector(noop)];
     self.resizeHandle.titleLabel.font=[UIFont systemFontOfSize:12];
     self.resizeHandle.layer.cornerRadius=6;
     [self.resizeHandle addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(resizeWindow:)]];
-    [self.stage addSubview:self.bar]; [self.stage addSubview:self.closeButton]; [self.stage addSubview:self.resizeHandle];
+    [self.stage addSubview:self.bar]; [self.stage addSubview:self.closeButton];
+    [self.stage addSubview:self.killButton]; [self.stage addSubview:self.resizeHandle];
     CGSize screen=UIScreen.mainScreen.bounds.size;
     double winW=MIN(MAX(screen.width*0.68,220),screen.width-40);
     // 保持屏幕比例，App 排版不会被拉扁或裁切。
@@ -530,8 +535,11 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     JBSRect usable=JBSUsableRect(bounds,safe);
     ((JBSStageView *)self.stage).topPassHeight=usable.y;   // 状态栏那条高度让给系统手势
     double toolbar=fmin(44,usable.h);
-    self.bar.frame=CGRectMake(usable.x,usable.y,MAX(0,usable.w-72),toolbar);
-    self.closeButton.frame=CGRectMake(usable.x+MAX(0,usable.w-72),usable.y,fmin(72,usable.w),toolbar);
+    CGFloat killW=fmin(64,usable.w);
+    CGFloat closeW=fmin(72,usable.w);
+    self.bar.frame=CGRectMake(usable.x,usable.y,MAX(0,usable.w-killW-closeW),toolbar);
+    self.killButton.frame=CGRectMake(usable.x+MAX(0,usable.w-killW-closeW),usable.y,killW,toolbar);
+    self.closeButton.frame=CGRectMake(usable.x+MAX(0,usable.w-closeW),usable.y,closeW,toolbar);
     safe.top+=toolbar;
     if (self.floating && !self.second) {
         // 单应用悬浮：窗口按屏幕比例自适应，按住顶部条即可拖动，右下角缩放。
@@ -610,6 +618,29 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     });
 }
 
+// 一键结束我们拉起的 App 进程：分屏/小窗里开过的应用会一直占后台，久了发烫。
+- (void)killHostedProcesses {
+    NSMutableArray<NSNumber *> *pids = [NSMutableArray array];
+    NSMutableArray<JBSHostedApp *> *apps = [NSMutableArray array];
+    if (self.first) [apps addObject:self.first];
+    if (self.second) [apps addObject:self.second];
+    for (JBSHostedApp *app in apps) {
+        if (app.pid > 0) [pids addObject:@(app.pid)];
+    }
+    BOOL stopped = [self stopSession];
+    NSUInteger killed = 0;
+    for (NSNumber *number in pids) {
+        pid_t pid = (pid_t)number.intValue;
+        if (pid > 0 && kill(pid, SIGKILL) == 0) killed++;
+    }
+
+    [JBSNotice showIn:self.window.rootViewController.view
+                title:@"已结束进程"
+              message:[NSString stringWithFormat:@"清理了 %lu 个应用进程%@。分屏已关闭。",
+                       (unsigned long)killed, stopped ? @"" : @"（部分会话未能完全恢复）"]
+              actions:@[@{@"title":@"好",@"cancel":@YES}]];
+}
+
 - (void)toggleMode {
     if (!self.second) return;   // 单窗模式没有可切换的对象
     self.floating=!self.floating; [self layoutStage];
@@ -671,7 +702,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     if (firstStopped) self.first=nil;
     if (secondStopped) self.second=nil;
     [self.stage removeFromSuperview]; self.stage=nil;
-    self.paneA=nil; self.paneB=nil; self.bar=nil; self.closeButton=nil; self.resizeHandle=nil; self.divider=nil; self.grip=nil;
+    self.paneA=nil; self.paneB=nil; self.bar=nil; self.closeButton=nil; self.killButton=nil; self.resizeHandle=nil; self.divider=nil; self.grip=nil;
     BOOL restored=JBSCleanupFinishSession(&_session,token,firstStopped,secondStopped);
     self.recoveryFailed=!restored;
     self.launcher.hidden=NO;

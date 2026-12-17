@@ -57,6 +57,7 @@ static inline bool JBSCleanupFinishSession(JBSSession *session, uint64_t token,
 - (void)setPaneFrame:(CGRect)frame;
 // 第二个面板用更高层级，避免两个托管 scene 同层互斥。
 @property(nonatomic) NSInteger sceneLevel;
+@property(nonatomic, readonly) NSInteger pid;   // 我们拉起/接管的进程号，用于一键结束
 // scene 是否已经真的出画面（contentState==2）。
 - (BOOL)sceneIsReady;
 // 还没出画面时再推一次 frame+foreground。
