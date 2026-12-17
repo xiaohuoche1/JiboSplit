@@ -60,7 +60,7 @@ def verify(deb,scheme):
         assert plistlib.loads((lib/'JiboSplit.plist').read_bytes())=={'Filter':{'Bundles':['com.apple.springboard']}}
         p=plistlib.loads((bundle/'Root.plist').read_bytes())
         switches={r['key']:r for r in p['items'] if r.get('cell')=='PSSwitchCell'}
-        assert set(switches)=={'Enabled','ExperimentalConsent','UseSystemKeyboard','FullScreenRender','KillBeforeLaunch'}
+        assert set(switches)=={'Enabled','ExperimentalConsent','UseSystemKeyboard','FullScreenRender','KillBeforeLaunch','StatusBarDoubleTap','ShowLauncher'}
         assert switches['Enabled']['default'] is False and \
                switches['ExperimentalConsent']['default'] is False and \
                switches['FullScreenRender']['default'] is True,'defaults'
