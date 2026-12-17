@@ -244,9 +244,7 @@ static UIImage *JBSLetterIcon(NSString *name) {
     self.frame=host.bounds;
     self.alpha=0;
     [host addSubview:self];
-    // 键盘只会挂到 key window 上；这里只把层级提升成 key，不做 makeKeyAndVisible
-    // （那个会把桌面的窗口状态搞乱，点关闭时表现为注销）。
-    if (self.window && !self.window.isKeyWindow) [self.window makeKeyWindow];
+    // 不改窗口的 key 状态：在 SpringBoard 里抢 key 会把桌面带崩（注销）。
     [UIView animateWithDuration:0.18 animations:^{ self.alpha=1; }];
 }
 - (void)hide { [self removeFromSuperview]; }

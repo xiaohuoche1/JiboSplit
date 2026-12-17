@@ -257,7 +257,7 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
         if (manager && token) JBSCallWithStruct(manager, @"registerProcessForAuditToken:", token);
 
         step = @"构造 scene 定义";
-        self.sceneID = [NSString stringWithFormat:@"sceneID:%@-default", self.bundleID];
+        self.sceneID = [NSString stringWithFormat:@"sceneID:%@-jibo", self.bundleID];
         id definitionClass = (id)NSClassFromString(@"FBSMutableSceneDefinition");
         id definition = JBSObj(definitionClass, @"definition");
         if (!definition) { completion(JBSError(@"FBSMutableSceneDefinition 不可用。")); return; }
@@ -304,6 +304,7 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
         [parameters setValue:settings forKey:@"settings"];
         [parameters setValue:clientSettings forKey:@"clientSettings"];
 
+        JBSTrace(@"建 scene 前");
         step = @"创建 scene";
         id sceneManager = JBSObj((id)NSClassFromString(@"FBSceneManager"), @"sharedInstance");
         SEL create = NSSelectorFromString(@"createSceneWithDefinition:initialParameters:");
@@ -314,6 +315,7 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
         if (!scene) { completion(JBSError(@"系统拒绝为该应用创建 scene。")); return; }
         self.scene = scene;
 
+        JBSTrace(@"呈现 scene");
         step = @"呈现 scene";
         id presentationManager = JBSObj(scene, @"uiPresentationManager");
         id presenter = presentationManager
@@ -358,6 +360,7 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
         self.view = container;
         [self scheduleSceneProbe];
 
+        JBSTrace(@"面板已就绪");
         _cleanup.enabledHost = YES;
         completion(nil);
     } @catch (NSException *exception) {

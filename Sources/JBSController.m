@@ -14,7 +14,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha11";
+static NSString *const JBSBuildTag = @"0.2.0-alpha12";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -100,6 +100,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 @property(nonatomic) double ratio;
 @property(nonatomic) CGRect floatingFrame;
 @property(nonatomic) BOOL recoveryFailed;
+@property(nonatomic) BOOL crashGuard;   // 上一次会话把桌面带崩过，未确认前不再自动重试
 @property(nonatomic) NSTimer *placeTimer;
 @property(nonatomic) BOOL launcherInHost;
 @property(nonatomic, copy) NSString *lastPlaceNote;
@@ -112,6 +113,15 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     if ((self=[super init])) {
         JBSSessionInit(&_session); _ratio=.5;
         JBSPurgeFloatingPairs();
+        /* 上一次会话没有正常收尾 = 桌面被重启过（我们把它带崩了）。
+         * 记下这个事实，下次启动前先问一句，避免反复注销。 */
+        BOOL unfinished=CFPreferencesGetAppBooleanValue(CFSTR("SessionActive"),CFSTR("com.jiboteng.split"),NULL);
+        if (unfinished) {
+            CFPreferencesSetAppValue(CFSTR("SessionActive"), @NO, CFSTR("com.jiboteng.split"));
+            CFPreferencesSetAppValue(CFSTR("CrashGuard"), @YES, CFSTR("com.jiboteng.split"));
+            CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
+            _crashGuard=YES;
+        }
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(orientationChanged:) name:UIDeviceOrientationDidChangeNotification object:nil];
     }
     return self;
@@ -344,6 +354,26 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 }
 - (void)startFirst:(NSString *)a second:(NSString *)b floating:(BOOL)floating {
     if (![self optedIn]) return;
+    if (self.crashGuard) { [self confirmCrashRetry:a second:b floating:floating]; return; }
+    [self launchFirst:a second:b floating:floating];
+}
+- (void)confirmCrashRetry:(NSString *)a second:(NSString *)b floating:(BOOL)floating {
+    __weak typeof(self) weak=self;
+    [JBSNotice showIn:self.window.rootViewController.view
+                title:@"上次启动把桌面带崩了"
+              message:@"检测到上一个分屏会话没有正常结束（SpringBoard 被重启）。要继续试一次吗？如果再注销，设置页「运行状态」最后一行会停在具体阶段，把那一行发我就能定位。"
+              actions:@[
+        @{@"title":@"先不试了", @"cancel":@YES, @"handler":^{}},
+        @{@"title":@"仍然尝试", @"destructive":@YES, @"handler":^{
+            typeof(self) s=weak; if (!s) return;
+            s.crashGuard=NO;
+            CFPreferencesSetAppValue(CFSTR("CrashGuard"), @NO, CFSTR("com.jiboteng.split"));
+            CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
+            [s launchFirst:a second:b floating:floating];
+        }}]];
+}
+- (void)launchFirst:(NSString *)a second:(NSString *)b floating:(BOOL)floating {
+    if (![self optedIn]) return;
     BOOL single = floating && !b.length;
     if (!a.length || [a isEqualToString:@"com.apple.springboard"] ||
         (!single && (!b.length || [a isEqualToString:b] || [b isEqualToString:@"com.apple.springboard"]))) {
@@ -354,6 +384,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         [self showError:@"原会话未恢复，禁止启动新会话。请点“重试恢复”，仍失败请关闭目标应用或重启桌面。"];
         return;
     }
+    CFPreferencesSetAppValue(CFSTR("SessionActive"), @YES, CFSTR("com.jiboteng.split"));
+    CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
     uint64_t token=JBSSessionBeginStart(&_session);
     if (!token) return;
     JBSStatus(@"动作",single ? [NSString stringWithFormat:@"启动 %@（悬浮小窗）",a]
@@ -428,7 +460,6 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [self.stage addSubview:self.bar]; [self.stage addSubview:self.closeButton]; [self.stage addSubview:self.resizeHandle];
     self.floatingFrame=CGRectMake(70,180,254,420);
     self.launcher.hidden=YES;
-    [self kickUnreadyScenes];
     // 挂到窗口本体上（不是 rootViewController.view），这样单窗模式把触摸透回桌面时
     // 事件能正常交给下一层窗口。
     [self.window addSubview:self.stage];
@@ -538,6 +569,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     BOOL firstStopped=!self.first || [self.first stop];
     BOOL secondStopped=!self.second || [self.second stop];
     JBSSceneGateClear();
+    CFPreferencesSetAppValue(CFSTR("SessionActive"), @NO, CFSTR("com.jiboteng.split"));
+    CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
     if (firstStopped) self.first=nil;
     if (secondStopped) self.second=nil;
     [self.stage removeFromSuperview]; self.stage=nil;
