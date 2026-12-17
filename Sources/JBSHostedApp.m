@@ -107,8 +107,9 @@ static NSError *err(NSString *s) {
         id allocated=[NSClassFromString(@"FBSceneHostWrapperView") alloc];
         if (!sig(allocated,@"initWithHostManager:","@",@[@"@"])) @throw err(@"宿主视图构造签名不匹配。");
         // A typed init declaration is used below, preserving ARC init-family ownership.
-        self.view=[(id<JBSHostInit>)allocated initWithHostManager:self.hostManager];
-        if (![self.view isKindOfClass:UIView.class]) @throw err(@"未获得有效宿主视图。");
+        id wrapper=[(id<JBSHostInit>)allocated initWithHostManager:self.hostManager];
+        if (![wrapper isKindOfClass:UIView.class]) @throw err(@"未获得有效宿主视图。");
+        self.view=(UIView *)wrapper;
         self.view.userInteractionEnabled=YES;
         completion(nil); // Only means native calls returned, NOT touch/keyboard certification.
     } @catch (id failure) {
