@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Seal the staged preference bundle, then normalize package ownership.
+"""Normalize package ownership and emit the downloadable artifact name.
 
-The tweak dylib bytes are immutable. Only the panel signature and its generated
-CodeResources are allowed to change while sealing the complete staged bundle.
-Apple strict verification is required before repacking and again after unpacking.
+alpha3 stops re-signing the preference bundle with Apple codesign. The panel is
+signed once by Theos at link time, exactly like the panels that already load on
+device; no extra CodeResources envelope is added. Only package metadata changes,
+never bytes inside the staged tree.
 """
 from pathlib import Path
 import hashlib, subprocess, sys, tempfile
@@ -22,7 +23,7 @@ scheme=sys.argv[1]
 assert scheme in ('rootless','roothide')
 packages=list(Path('packages').glob('*.deb'))
 assert len(packages)==1,packages
-out=Path(f'dist/JiboSplit_0.1.0-alpha2_{scheme}.deb')
+out=Path(f'dist/JiboSplit_0.1.0-alpha3_{scheme}.deb')
 with tempfile.TemporaryDirectory() as td:
     run('dpkg-deb','-R',str(packages[0]),td)
     tree=Path(td)
@@ -31,21 +32,13 @@ with tempfile.TemporaryDirectory() as td:
     dylib=root/'Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib'
     assert dylib.is_file() and (bundle/'JBSplitPrefs').is_file()
     before=snapshot(tree)
-    # Theos signs the executable before staging Info.plist. Seal the COMPLETE
-    # bundle after staging, including the final Info.plist and Root.plist.
-    run('/usr/bin/codesign','--force','--sign','-','--timestamp=none',
-        '--identifier','com.jiboteng.split.prefs',str(bundle))
-    for target in [dylib,bundle/'JBSplitPrefs',bundle]:
+    for target in [dylib,bundle/'JBSplitPrefs']:
         run('/usr/bin/codesign','--verify','--strict','--all-architectures','--verbose=2',str(target))
     sealed=snapshot(tree)
-    allowed={str((bundle/'JBSplitPrefs').relative_to(tree)),
-             str((bundle/'_CodeSignature/CodeResources').relative_to(tree))}
-    changed={p for p in before.keys()|sealed.keys() if before.get(p)!=sealed.get(p)}
-    assert changed<=allowed,('unexpected signing mutation',changed-allowed)
-    assert any(p.endswith('JBSplitPrefs') for p in changed),'panel was not re-signed'
+    assert sealed==before,'staging changed bytes before repacking'
     run('dpkg-deb','--root-owner-group','-Zgzip','-b',td,str(out))
     with tempfile.TemporaryDirectory() as check:
         run('dpkg-deb','-R',str(out),check)
         after=snapshot(Path(check))
-        assert sealed==after,'repack changed signed bytes or metadata'
-print('Staged panel sealed; tweak dylib unchanged; all repacked file bytes identical:',out)
+        assert sealed==after,'repack changed bytes or metadata'
+print('Theos signature kept; all repacked file bytes identical:',out)

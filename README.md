@@ -1,11 +1,12 @@
-# 季伯分屏 · 0.1.0-alpha2
+# 季伯分屏 · 0.1.0-alpha3
 
-## 本轮：设置页加载修复候选 / 名称 / 图标
-- 包管理器名称、设置入口、页面导航标题统一为「季伯分屏」。测试风险说明仍保留在页内，不再拼在名称后。
-- 静态 `JBSplitPrefsController : PSListController` 取代仅在 constructor 中动态建类的方式，显式链接系统 Preferences；修正缺少标准类元数据/构造时机依赖的加载风险，并共享父类 `_specifiers` 缓存。不以截图单独证明这是设备失败的唯一根因。
-- 用户指定的完整“季伯 / 分屏”图案使用独有文件名 `JBSplitIcon-v2.png` 及 @2x/@3x，在设置 bundle 和 PreferenceLoader 入口目录各放一套，兼容不同资源查找路径并避开旧通用文件名缓存。
+## 本轮：去掉设置页 bundle 的加载期硬依赖
+- 现场现象：设置里能进入「季伯分屏」，页面直接显示 `There was an error loading the preference bundle ... (null)`，即 Preferences 在 `[bundle load]` 阶段失败，页面代码一次都没执行。
+- 对比同一台设备上已能正常打开的设置页（季伯灯 / 时间卡片 / 季伯归类），它们的面板都只用系统 Foundation/UIKit，`PSListController` 由 dyld 在运行时查找，并且 roothide 包不给面板挂 `libroothide`。alpha2 的面板两者都反着来：硬链接私有 `Preferences.framework`，并在隐根包里附加 `@loader_path/.jbroot/usr/lib/libroothide.dylib`。
+- alpha3 的改动：面板改为 `-undefined dynamic_lookup`，只链 Foundation/UIKit；隐根包不再给设置面板加 `libroothide`；页面改用自有 `_jbsRows` 数组，不再用 `class_getInstanceVariable` 反射父类 `_specifiers` 写入；Info.plist 补齐 `CFBundleInfoDictionaryVersion`/`CFBundleSignature`/`MinimumOSVersion` 等标准键；不再用 macOS codesign 二次封装整个 bundle，签名只由 Theos 在链接时完成。
+- 这些改动只处理“加载期依赖”，不改变分屏功能：scene 宿主、触摸、键盘、恢复仍全部未实机验证。不能保证本次面板一定能打开；如果仍失败，下一步是取 Preferences 的 dlopen 报错原文而不是继续猜。
+- 用户指定的完整“季伯 / 分屏”图案仍用独有文件名 `JBSplitIcon-v2.png` 及 @2x/@3x，在设置 bundle 和 PreferenceLoader 入口目录各放一套。
 - 保留可关闭的赞助卡及 QQ 群 934601686。收款码不在公开仓库；本地完整包在封印 bundle 外另附旧版用户资源。
-- 新增源码契约及两架构已定义 ObjC 类/系统父类符号、Preferences 依赖、名称版本和两处图标一致性检查。这些是离线/云端检查，不是 iPhone 面板已修好或分屏功能可用的证明。
 
 **实验工程，不是已验证可用的分屏插件。** 目标 iOS 15.0–17.3.1；没有任一版本的真实双应用交互验收记录。即使 GitHub Actions 构建为绿色，也仅证明源码编译、包结构和签名检查通过，不证明场景、触摸、键盘和恢复可用。
 

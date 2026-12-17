@@ -1,0 +1,9 @@
+.theos/
+packages/
+dist/
+control
+JiboSplit.plist
+Prefs/Resources/
+layout/
+__pycache__/
+*.deb

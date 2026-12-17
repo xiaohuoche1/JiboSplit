@@ -19,13 +19,14 @@ BUNDLE_NAME = JBSplitPrefs
 JBSplitPrefs_FILES = Prefs/Prefs.m
 JBSplitPrefs_RESOURCE_DIRS = Prefs/Resources
 JBSplitPrefs_INSTALL_PATH = /Library/PreferenceBundles
-JBSplitPrefs_FRAMEWORKS = Foundation UIKit Preferences
-# Link only against a declaration stub; the real framework is system-provided.
-JBSplitPrefs_LDFLAGS = -F$(THEOS_PROJECT_DIR)/FrameworkStubs
+JBSplitPrefs_FRAMEWORKS = Foundation UIKit
+# PSListController is a system class resolved by dyld at load time. No
+# LC_LOAD_DYLIB on the private Preferences framework and no libroothide
+# dependency: the bundle then has zero non-system load-time deps.
+JBSplitPrefs_LDFLAGS = -undefined dynamic_lookup
 JBSplitPrefs_CFLAGS = -fobjc-arc -fobjc-exceptions -Wall -Wextra -Wno-unused-parameter
 ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
 JiboSplit_LIBRARIES += roothide
-JBSplitPrefs_LIBRARIES += roothide
 else ifneq ($(THEOS_PACKAGE_SCHEME),rootless)
 $(error Select rootless or roothide)
 endif

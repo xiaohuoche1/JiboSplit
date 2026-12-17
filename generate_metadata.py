@@ -3,9 +3,9 @@ import base64, hashlib, plistlib, shutil, subprocess
 p=Path(__file__).resolve().parent
 
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
-DEBIAN_VERSION='0.1.0~alpha2'
-FILE_VERSION='0.1.0-alpha2'
-BUNDLE_VERSION='2'
+DEBIAN_VERSION='0.1.0~alpha3'
+FILE_VERSION='0.1.0-alpha3'
+BUNDLE_VERSION='3'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
@@ -36,9 +36,17 @@ def add_plist(path, data):
 
 add_plist('JiboSplit.plist',{'Filter':{'Bundles':['com.apple.springboard']}})
 add_plist('Prefs/Resources/Info.plist',{
-    'CFBundleIdentifier':'com.jiboteng.split.prefs','CFBundleName':'JBSplitPrefs',
-    'CFBundleExecutable':'JBSplitPrefs','CFBundlePackageType':'BNDL',
-    'CFBundleShortVersionString':'0.1.0','CFBundleVersion':BUNDLE_VERSION,
+    'CFBundleDevelopmentRegion':'English',
+    'CFBundleDisplayName':'季伯分屏',
+    'CFBundleExecutable':'JBSplitPrefs',
+    'CFBundleIdentifier':'com.jiboteng.split.prefs',
+    'CFBundleInfoDictionaryVersion':'6.0',
+    'CFBundleName':'JBSplitPrefs',
+    'CFBundlePackageType':'BNDL',
+    'CFBundleShortVersionString':'0.1.0',
+    'CFBundleSignature':'????',
+    'CFBundleVersion':BUNDLE_VERSION,
+    'MinimumOSVersion':'15.0',
     'NSPrincipalClass':PREFS_CLASS})
 base={'defaults':'com.jiboteng.split','PostNotification':'com.jiboteng.split/preferences'}
 add_plist('Prefs/Resources/Root.plist',{'title':'季伯分屏','items':[
@@ -73,6 +81,6 @@ def generate():
         f.write_bytes(plistlib.dumps(data,fmt=plistlib.FMT_XML,sort_keys=False))
     (p/'control').write_text(CONTROL)
     (p/'dist').mkdir(exist_ok=True)
-    print('Generated alpha2 metadata and icons; no packages installed.')
+    print('Generated alpha3 metadata and icons; no packages installed.')
 
 if __name__=='__main__': generate()

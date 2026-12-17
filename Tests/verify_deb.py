@@ -36,7 +36,7 @@ def verify(deb,scheme):
     assert arch==expected_arch,(arch,expected_arch)
     assert run('dpkg-deb','-f',str(deb),'Package').strip()=='com.jiboteng.split'
     assert run('dpkg-deb','-f',str(deb),'Name').strip()=='季伯分屏'
-    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.1.0~alpha2'
+    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.1.0~alpha3'
     data=subprocess.check_output(['dpkg-deb','--fsys-tarfile',str(deb)])
     with tarfile.open(fileobj=io.BytesIO(data),mode='r:') as tar:
         members=tar.getmembers()
@@ -60,7 +60,7 @@ def verify(deb,scheme):
         info=plistlib.loads((bundle/'Info.plist').read_bytes())
         assert e['bundle']=='JBSplitPrefs' and e['label']==p['title']=='季伯分屏'
         assert e['detail']==info['NSPrincipalClass']=='JBSplitPrefsController'
-        assert e['icon']=='JBSplitIcon-v2.png' and info['CFBundleVersion']=='2'
+        assert e['icon']=='JBSplitIcon-v2.png' and info['CFBundleVersion']=='3'
         for name,size in [('JBSplitIcon-v2.png',29),('JBSplitIcon-v2@2x.png',58),('JBSplitIcon-v2@3x.png',87)]:
             b=(bundle/name).read_bytes()
             assert b[:8]==b'\x89PNG\r\n\x1a\n' and int.from_bytes(b[16:20],'big')==size and int.from_bytes(b[20:24],'big')==size
@@ -77,8 +77,10 @@ def verify(deb,scheme):
             deps=run('otool','-L',str(binary))
             assert '/Users/runner/' not in deps and 'theos/vendor' not in deps,'build path in load command'
             if binary==panel:
-                framework='/System/Library/PrivateFrameworks/Preferences.framework/Preferences'
-                assert framework in deps,'missing explicit Preferences dependency'
+                # alpha3: no hard dependency on the private Preferences framework
+                # and no libroothide/@loader_path dependency in the panel.
+                assert 'Preferences.framework' not in deps,'panel must not hard-link Preferences'
+                assert 'libroothide' not in deps,'panel must not depend on libroothide'
                 for cpu in ['arm64','arm64e']:
                     symbols=run('nm','-arch',cpu,'-g',str(binary))
                     for symbol in ['_OBJC_CLASS_$_JBSplitPrefsController','_OBJC_METACLASS_$_JBSplitPrefsController']:
@@ -90,7 +92,6 @@ def verify(deb,scheme):
                 assert 'LC_CODE_SIGNATURE' in commands
                 assert deployment_targets(commands) == [(15, 0, 0)], 'wrong deployment target'
             bins.append({'name':binary.name,'sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),'slices':slices})
-        run('/usr/bin/codesign','--verify','--strict','--all-architectures','--verbose=2',str(bundle))
     print(json.dumps({'scheme':scheme,'deb_sha256':hashlib.sha256(deb.read_bytes()).hexdigest(),'native_binaries':bins,'package_checks':'PASS','device_tested':False},indent=2))
 
 if __name__=='__main__':

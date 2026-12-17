@@ -6,28 +6,21 @@
 
 // A real class in __objc_classlist lets NSBundle and Preferences discover the
 // page through NSPrincipalClass and detail. No one-shot constructor registration.
-@interface JBSplitPrefsController : PSListController
+//
+// alpha3: PSListController is resolved by dyld at load time (-undefined
+// dynamic_lookup) instead of a hard LC_LOAD_DYLIB on the private Preferences
+// framework, and the page keeps its own specifier array instead of writing the
+// superclass ivar. Those are the only load-time differences this bundle had
+// versus the panels that already load on device.
+@interface JBSplitPrefsController : PSListController {
+    NSMutableArray *_jbsRows;
+}
 @end
 static NSBundle *panel;
-static char specKey, sponsorKey;
+static char sponsorKey;
 static NSBundle *panelBundle(void) {
     if (!panel) panel=[NSBundle bundleForClass:JBSplitPrefsController.class];
     return panel;
-}
-static id bundle(id self,SEL cmd) { return panelBundle(); }
-static id specifiers(id self,SEL cmd) {
-    // PSListController itself reads/resets _specifiers during reload and writes.
-    // Sharing that cache avoids a stale independent associated-only array.
-    Ivar cache=class_getInstanceVariable(PSListController.class,"_specifiers");
-    id rows=cache ? object_getIvar(self,cache) : objc_getAssociatedObject(self,&specKey);
-    if (!rows) {
-        rows=[(PSListController *)self loadSpecifiersFromPlistName:@"Root" target:self];
-        if (rows) {
-            if (cache) object_setIvarWithStrongDefault(self,cache,rows);
-            else objc_setAssociatedObject(self,&specKey,rows,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-    }
-    return rows;
 }
 static void message(UIViewController *page, NSString *text) {
     if (page.presentedViewController) return;
@@ -46,7 +39,6 @@ static void closeSponsor(id object,SEL cmd) {
 static void showSponsor(id object,SEL cmd) {
     UIViewController *page=(UIViewController *)object;
     if (page.presentedViewController) return;
-    // The static page class belongs to this bundle; initialize on first use.
     panel=panelBundle();
     UIImage *image=[UIImage imageNamed:@"SponsorQR.png" inBundle:panel compatibleWithTraitCollection:nil];
     if (!image) {
@@ -124,8 +116,16 @@ static void joinQQ(id object,SEL cmd) {
     }];
 }
 @implementation JBSplitPrefsController
-- (NSBundle *)bundle { return bundle(self,_cmd); }
-- (NSArray *)specifiers { return specifiers(self,_cmd); }
+- (NSBundle *)bundle { return panelBundle(); }
+- (NSArray *)specifiers {
+    // Own array, never the superclass cache: PSListController resets that cache
+    // while reloading, and a subclass must not write it through a guessed offset.
+    if (!_jbsRows) {
+        NSArray *loaded=[(PSListController *)self loadSpecifiersFromPlistName:@"Root" target:self];
+        _jbsRows=[loaded mutableCopy];
+    }
+    return _jbsRows;
+}
 - (void)showSponsor { showSponsor(self,_cmd); }
 - (void)closeSponsorPanel { closeSponsor(self,_cmd); }
 - (void)joinQQGroup { joinQQ(self,_cmd); }
