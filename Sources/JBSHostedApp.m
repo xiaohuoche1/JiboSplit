@@ -33,14 +33,14 @@ static NSError *err(NSString *s) {
                            userInfo:@{NSLocalizedDescriptionKey:s}];
 }
 
-@interface JBSHostedApp ()
+@interface JBSHostedApp () {
+    JBSCleanupState _cleanup;
+}
 @property(nonatomic, readwrite) NSString *bundleID;
 @property(nonatomic, readwrite) UIView *view;
 @property(nonatomic) id scene;
 @property(nonatomic) id hostManager;
 @property(nonatomic) NSString *requester;
-@property(nonatomic) BOOL enabledHost;
-@property(nonatomic) BOOL changedForeground;
 @property(nonatomic) BOOL originalForeground;
 @end
 
@@ -76,7 +76,9 @@ static NSError *err(NSString *s) {
 }
 - (void)startWithCompletion:(void (^)(NSError *))completion {
     NSAssert(NSThread.isMainThread,@"main queue only");
-    if (self.view || self.hostManager) { completion(err(@"此窗口已有启动会话。")); return; }
+    if (self.view || self.hostManager || self.scene || !JBSCleanupCanStart(&_cleanup)) {
+        completion(err(@"此窗口仍有会话或未恢复状态，请先重复停止；必要时关闭目标应用或重启桌面。")); return;
+    }
     NSString *reason=[JBSHostedApp unavailableReason];
     if (reason) { completion(err(reason)); return; }
     @try {
@@ -95,12 +97,12 @@ static NSError *err(NSString *s) {
         if (!sig(settings,@"isForeground",@encode(BOOL),@[])) @throw err(@"无法读取原前台状态，拒绝修改。");
         self.originalForeground=((BOOL(*)(id,SEL))objc_msgSend)(settings,NSSelectorFromString(@"isForeground"));
         if (!self.originalForeground) {
-            self.changedForeground=YES; // Own the restoration attempt before entering private code.
+            _cleanup.changedForeground=YES; // Own the restoration attempt before entering private code.
             if (![self updateForeground:YES]) @throw err(@"无法可逆地设置应用前台状态。");
         }
         // Mark ownership BEFORE the private call, so exception cleanup also
         // attempts disable on this unique requester only.
-        self.enabledHost=YES;
+        _cleanup.enabledHost=YES;
         ((void(*)(id,SEL,id,BOOL))objc_msgSend)(self.hostManager,NSSelectorFromString(@"enableHostingForRequester:orderFront:"),self.requester,YES);
         id allocated=[NSClassFromString(@"FBSceneHostWrapperView") alloc];
         if (!sig(allocated,@"initWithHostManager:","@",@[@"@"])) @throw err(@"宿主视图构造签名不匹配。");
@@ -110,23 +112,42 @@ static NSError *err(NSString *s) {
         self.view.userInteractionEnabled=YES;
         completion(nil); // Only means native calls returned, NOT touch/keyboard certification.
     } @catch (id failure) {
-        [self stop];
-        completion([failure isKindOfClass:NSError.class] ? failure : err(@"系统窗口接口抛出异常，已尝试恢复。"));
+        BOOL restored=[self stop];
+        NSString *message=[failure isKindOfClass:NSError.class] ? [failure localizedDescription] : @"系统窗口接口抛出异常，已尝试恢复。";
+        if (!restored) message=[message stringByAppendingString:@" 恢复失败，状态已保留；请重复停止，必要时关闭目标应用或重启桌面。"];
+        completion(err(message));
     }
 }
-- (void)stop {
+- (BOOL)recoveryFailed { return _cleanup.failed; }
+- (BOOL)stop {
     NSAssert(NSThread.isMainThread,@"main queue only");
     [self.view removeFromSuperview]; self.view=nil;
+    BOOL hostStopped=!_cleanup.enabledHost;
+    BOOL foregroundRestored=!_cleanup.changedForeground;
     @try {
-        if (self.enabledHost && self.hostManager)
+        if (_cleanup.enabledHost && self.hostManager &&
+            sig(self.hostManager,@"disableHostingForRequester:","v",@[@"@"])) {
             ((void(*)(id,SEL,id))objc_msgSend)(self.hostManager,NSSelectorFromString(@"disableHostingForRequester:"),self.requester);
-    } @catch (id ignored) { NSLog(@"[JiboSplit] owned host teardown exception"); }
+            hostStopped=YES;
+        }
+    } @catch (id ignored) { NSLog(@"[JiboSplit] owned host teardown exception; retained for retry"); }
     @try {
         // Merge only foreground into the CURRENT settings; do not write an old
         // full settings snapshot over rotation or other system changes.
-        if (self.changedForeground && ![self updateForeground:self.originalForeground])
-            NSLog(@"[JiboSplit] foreground restoration was rejected");
-    } @catch (id ignored) { NSLog(@"[JiboSplit] foreground restoration exception"); }
-    self.enabledHost=NO; self.changedForeground=NO; self.hostManager=nil; self.scene=nil;
+        if (_cleanup.changedForeground)
+            foregroundRestored=[self updateForeground:self.originalForeground];
+    } @catch (id ignored) { NSLog(@"[JiboSplit] foreground restoration exception; retained for retry"); }
+    BOOL restored=JBSCleanupFinishAttempt(&_cleanup,hostStopped,foregroundRestored);
+    if (restored) { self.hostManager=nil; self.scene=nil; }
+    else NSLog(@"[JiboSplit] restoration incomplete; stop may be retried");
+    return restored;
+}
+- (void)dealloc {
+    // Last-resort synchronous attempt only. Never enqueue a block retaining
+    // self from ARC dealloc. The controller must keep failed owners alive.
+    if (_cleanup.enabledHost || _cleanup.changedForeground) {
+        if (!NSThread.isMainThread || ![self stop])
+            NSLog(@"[JiboSplit] owner destroyed with unrecovered state; close app or restart SpringBoard");
+    }
 }
 @end
