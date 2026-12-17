@@ -186,7 +186,9 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
 }
 
 - (void)setPaneFrame:(CGRect)frame {
-    self.paneFrame = frame;
+    [self willChangeValueForKey:@"paneFrame"];
+    _paneFrame = frame;
+    [self didChangeValueForKey:@"paneFrame"];
     self.view.frame = frame;
     self.view.subviews.firstObject.frame = self.view.bounds;
     [self applyFrame:frame];
