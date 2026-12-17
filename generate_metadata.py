@@ -1,6 +1,19 @@
 from pathlib import Path
-import plistlib
+import base64, hashlib, plistlib, shutil, subprocess
 p=Path(__file__).resolve().parent
+
+# User-selected artwork; preserve the full square composition at all scales.
+resources=p/'Prefs/Resources'; resources.mkdir(parents=True,exist_ok=True)
+icon=base64.b64decode((p/'Assets/SettingsIcon87.b64').read_text(),validate=False)
+assert hashlib.sha256(icon).hexdigest()=='67384e330e0f63d2427957be49bfa096cb2434686430dca6e1230bb3cd6e8119'
+source=resources/'Icon@3x.png'; source.write_bytes(icon)
+for size,name in [(29,'Icon.png'),(58,'Icon@2x.png')]:
+    target=resources/name
+    if shutil.which('sips'):
+        subprocess.run(['sips','-z',str(size),str(size),str(source),'--out',str(target)],check=True,stdout=subprocess.DEVNULL)
+    else:
+        from PIL import Image
+        Image.open(source).convert('RGB').resize((size,size),Image.Resampling.LANCZOS).save(target)
 
 def write(path, data):
     f=p/path; f.parent.mkdir(parents=True,exist_ok=True)
@@ -20,10 +33,13 @@ write('Prefs/Resources/Root.plist',{'title':'季伯分屏 · 工程原型','item
     {'cell':'PSGroupCell','footerText':'仅在可恢复的测试设备使用。两项均开启且解锁后出现“分屏”按钮。工程版手填两个不同应用 Bundle ID；先分别正常打开应用。私有接口不匹配直接拒绝，不提供截图替代。'},
     {'cell':'PSStaticTextCell','label':'模式','default':'上下分屏 / 悬浮小窗'},
     {'cell':'PSStaticTextCell','label':'目标系统（非已验证）','default':'15.0–17.3.1'},
-    {'cell':'PSGroupCell','footerText':'锁屏、旋转、关闭或禁用触发恢复尝试；私有接口异常可能仍需注销。Rootless 与 RootHide 只解决打包路径，不代表所有系统具备注入环境。'}]})
+    {'cell':'PSGroupCell','footerText':'锁屏、旋转、关闭或禁用触发恢复尝试；私有接口异常可能仍需注销。Rootless 与 RootHide 只解决打包路径，不代表所有系统具备注入环境。'},
+    {'cell':'PSGroupCell','label':'支持与交流','footerText':'赞助完全自愿，不影响功能。QQ群：934601686；未安装 QQ 时会尝试打开 QQ 群网页。'},
+    {'cell':'PSButtonCell','label':'赞助一下（喝杯饮料）','action':'showSponsor'},
+    {'cell':'PSButtonCell','label':'加入 QQ 群（934601686）','action':'joinQQGroup'}]})
 write('layout/Library/PreferenceLoader/Preferences/JiboSplit.plist',{'entry':{
     'bundle':'JBSplitPrefs','cell':'PSLinkCell','detail':'JBSplitPrefsController',
-    'isController':True,'label':'季伯分屏 · 工程原型'}})
+    'isController':True,'label':'季伯分屏 · 工程原型','icon':'Icon.png'}})
 (p/'control').write_text('''Package: com.jiboteng.split
 Name: 季伯分屏（工程原型，未验证）
 Version: 0.1.0~alpha1
