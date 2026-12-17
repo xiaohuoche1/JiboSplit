@@ -595,7 +595,10 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
                       NSString *bundle = h.bundleID;
                       [self stopSession];
                       Class workspace = NSClassFromString(@"LSApplicationWorkspace");
-                      id ws = workspace ? JBSClassObj((id)workspace, @"defaultWorkspace") : nil;
+                      id ws = nil;
+                      SEL def = NSSelectorFromString(@"defaultWorkspace");
+                      if (workspace && [workspace respondsToSelector:def])
+                          ws = ((id (*)(id, SEL))objc_msgSend)((id)workspace, def);
                       SEL open = NSSelectorFromString(@"openApplicationWithBundleID:");
                       if (ws && [ws respondsToSelector:open])
                           ((void (*)(id, SEL, id))objc_msgSend)(ws, open, bundle);
