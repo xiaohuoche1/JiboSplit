@@ -16,7 +16,7 @@ make clean package THEOS_PACKAGE_SCHEME=rootless THEOS_PACKAGE_DEBUG=0
 make clean package THEOS_PACKAGE_SCHEME=roothide THEOS_PACKAGE_DEBUG=0
 ```
 
-构建前执行普通 C11 与 UBSan 回归；构建后用 Apple codesign 严格验证 arm64 / arm64e、15.0 deployment target、包路径、root:root 所有权、默认关闭的开关、SpringBoard 注入过滤。重打包不改动态库字节。
+构建前执行普通 C11 与 UBSan 回归（含失败清理所有权、停止重试和阻止会话覆盖），另运行部署版本/平台负样本检查；构建后用 Apple codesign 严格验证 arm64 / arm64e、逐加载命令精确解析的 15.0 deployment target、包路径、root:root 所有权、默认关闭的开关、SpringBoard 注入过滤。重打包不改动态库字节。
 
 Artifacts 包含两份 DEB、源码 ZIP、构建日志、签名检查、工具链与源码提交记录；失败时只上传已经产生的日志或文件，不能将失败构建残留包当作验收通过。未配置自动发布 Release / 软件源，不进行设备安装或注入。
 
