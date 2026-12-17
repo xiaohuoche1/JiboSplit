@@ -5,38 +5,9 @@
 #import <objc/runtime.h>
 
 static char JBSStarBundleKey;
-static NSString *JBSPinyinInitials(NSString *name);
 
 /* 应用清单直接从 SpringBoard 的 LSApplicationWorkspace 取，不依赖键盘输入。
  * 图标拿不到时退回首字母色块，保证列表永远可用。 */
-static NSArray *JBSInstalledApps(void) {
-    NSMutableArray *result=[NSMutableArray array];
-    Class wsClass=NSClassFromString(@"LSApplicationWorkspace");
-    SEL defSel=NSSelectorFromString(@"defaultWorkspace");
-    if (!wsClass || ![wsClass respondsToSelector:defSel]) return result;
-    id ws=((id(*)(id,SEL))objc_msgSend)(wsClass,defSel);
-    SEL allSel=NSSelectorFromString(@"allInstalledApplications");
-    if (!ws || ![ws respondsToSelector:allSel]) return result;
-    NSArray *all=((id(*)(id,SEL))objc_msgSend)(ws,allSel);
-    if (![all isKindOfClass:NSArray.class]) return result;
-    SEL bidSel=NSSelectorFromString(@"bundleIdentifier");
-    SEL nameSel=NSSelectorFromString(@"localizedName");
-    for (id proxy in all) {
-        if (![proxy respondsToSelector:bidSel]) continue;
-        NSString *bid=((id(*)(id,SEL))objc_msgSend)(proxy,bidSel);
-        NSString *name=[proxy respondsToSelector:nameSel]
-            ? ((id(*)(id,SEL))objc_msgSend)(proxy,nameSel) : nil;
-        if (![bid isKindOfClass:NSString.class] || !bid.length) continue;
-        if (![name isKindOfClass:NSString.class] || !name.length) name=bid;
-        if ([bid isEqualToString:@"com.apple.springboard"]) continue;
-        [result addObject:[@{@"id":bid,@"name":name,@"proxy":proxy,
-                            @"initials":JBSPinyinInitials(name)} mutableCopy]];
-    }
-    [result sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){
-        return [a[@"name"] localizedStandardCompare:b[@"name"]];
-    }];
-    return result;
-}
 /* 真图标：优先 SpringBoard 自己的图标绘制（UIColor/主题都一致），
  * 再退到 LSApplicationProxy 的图标数据，最后从 App 包里直接读 PNG。
  * 顺手把 40x40 的显示尺寸作为第二返回值，避免 cell 里再缩放。 */
@@ -51,18 +22,6 @@ static NSString *JBSSectionKey(NSString *name) {
     if ((c>='a'&&c<='z')||(c>='A'&&c<='Z'))
         return [[NSString stringWithCharacters:&c length:1] uppercaseString];
     return @"#";
-}
-static NSString *JBSPinyinInitials(NSString *name) {
-    if (!name.length) return @"";
-    NSMutableString *latin=[name mutableCopy];
-    CFStringTransform((__bridge CFMutableStringRef)latin,NULL,kCFStringTransformToLatin,false);
-    CFStringTransform((__bridge CFMutableStringRef)latin,NULL,kCFStringTransformStripCombiningMarks,false);
-    NSMutableString *initials=[NSMutableString string];
-    for (NSString *word in [latin componentsSeparatedByString:@" "]) {
-        if (!word.length) continue;
-        [initials appendString:[[word substringToIndex:1] lowercaseString]];
-    }
-    return initials;
 }
 static NSArray *JBSSectionsFromApps(NSArray *apps) {
     NSMutableDictionary *map=[NSMutableDictionary dictionary];
@@ -176,7 +135,7 @@ static UIImage *JBSLetterIcon(NSString *name) {
     if ((self=[super initWithFrame:frame])) {
         self.backgroundColor=[UIColor colorWithRed:0.12 green:0.12 blue:0.14 alpha:0.88];
         self.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-        _apps=JBSInstalledApps();
+        _apps=JBSInstalledAppList();
         _sections=JBSSectionsFromApps(_apps);
         [self rebuildStarred];
 

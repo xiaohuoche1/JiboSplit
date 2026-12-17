@@ -22,31 +22,31 @@
     [c setStroke];
     [c setFill];
     if (!self.floatingStyle) {
-        UIBezierPath *outer = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(2, 2, 36, 36)
-                                                             cornerRadius:9];
-        outer.lineWidth = 2.4;
+        UIBezierPath *outer = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(2, 2, 30, 30)
+                                                             cornerRadius:8];
+        outer.lineWidth = 2.2;
         [outer stroke];
         UIBezierPath *mid = [UIBezierPath bezierPath];
-        [mid moveToPoint:CGPointMake(2, 20)];
-        [mid addLineToPoint:CGPointMake(38, 20)];
-        mid.lineWidth = 2.4;
+        [mid moveToPoint:CGPointMake(2, 17)];
+        [mid addLineToPoint:CGPointMake(32, 17)];
+        mid.lineWidth = 2.2;
         [mid stroke];
     } else {
-        UIBezierPath *back = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(3, 3, 25, 25)
-                                                            cornerRadius:7];
-        back.lineWidth = 2.2;
+        UIBezierPath *back = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(3, 3, 21, 21)
+                                                            cornerRadius:6];
+        back.lineWidth = 2.0;
         [back stroke];
-        UIBezierPath *front = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(15, 15, 22, 22)
-                                                             cornerRadius:6];
+        UIBezierPath *front = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(13, 13, 18, 18)
+                                                             cornerRadius:5];
         [[c colorWithAlphaComponent:0.16] setFill];
         [front fill];
-        front.lineWidth = 2.2;
+        front.lineWidth = 2.0;
         [front stroke];
     }
 }
 @end
 
-@interface JBSSplitSheet () <UIGestureRecognizerDelegate>
+@interface JBSSplitSheet () <UITableViewDataSource, UITableViewDelegate>
 @property(nonatomic) UIView *dim;
 @property(nonatomic) UIView *card;
 @property(nonatomic) UILabel *titleLabel;
@@ -60,22 +60,36 @@
 @property(nonatomic) UILabel *floatTitle;
 @property(nonatomic) UILabel *splitSub;
 @property(nonatomic) UILabel *floatSub;
-@property(nonatomic) UILabel *recentTitle;
-@property(nonatomic) UILabel *recentHint;
+@property(nonatomic) UIButton *tabFavButton;
+@property(nonatomic) UIButton *tabAllButton;
+@property(nonatomic) UIView *tabLine;
+@property(nonatomic) UITableView *table;
 @property(nonatomic) UILabel *bottomHint;
-@property(nonatomic) NSMutableArray<UIView *> *appTiles;
+@property(nonatomic) NSInteger tabIndex;                 // 0=收藏 1=全部
+@property(nonatomic) NSMutableArray<NSDictionary *> *rows;
+@property(nonatomic) NSMutableDictionary<NSString *, UIImage *> *iconCache;
+@property(nonatomic) CGFloat cardHeight;
 @end
 
 @implementation JBSSplitSheet
 
-+ (instancetype)showIn:(UIView *)host floating:(BOOL)floating recent:(NSArray<NSString *> *)recent {
++ (instancetype)showIn:(UIView *)host
+              floating:(BOOL)floating
+             favorites:(NSArray<NSString *> *)favorites
+             installed:(NSArray<NSString *> *)installed
+          pendingFirst:(NSString *)pendingFirst {
     JBSSplitSheet *sheet = [[JBSSplitSheet alloc] initWithFrame:host.bounds];
     sheet.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     sheet.floatingMode = floating;
-    sheet.recentApps = recent ?: @[];
+    sheet.favorites = favorites ?: @[];
+    sheet.installed = installed ?: @[];
+    sheet.pendingFirst = pendingFirst;
+    sheet.tabIndex = sheet.favorites.count ? 0 : 1;
     [sheet buildUI];
+    [sheet reloadRows];
     [host addSubview:sheet];
-    [sheet layoutSubviews];
+    [sheet setNeedsLayout];
+    [sheet layoutIfNeeded];
     [sheet animateIn];
     return sheet;
 }
@@ -117,11 +131,11 @@
     grabber.layer.cornerRadius = 2;
     [self.card addSubview:grabber];
 
-    self.titleLabel = [self label:@"季伯分屏" size:24 weight:UIFontWeightBold color:UIColor.labelColor];
+    self.titleLabel = [self label:@"季伯分屏" size:23 weight:UIFontWeightBold color:UIColor.labelColor];
     [self.card addSubview:self.titleLabel];
 
-    self.subtitleLabel = [self label:@"保留当前应用，再打开一个新窗口" size:13 weight:UIFontWeightRegular
-                               color:UIColor.secondaryLabelColor];
+    self.subtitleLabel = [self label:@"选一个应用，和当前画面上下分屏" size:12.5
+                              weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
     [self.card addSubview:self.subtitleLabel];
 
     self.closeButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -138,53 +152,69 @@
     [self.card addSubview:self.splitTile];
     [self.card addSubview:self.floatTile];
 
-    self.recentTitle = [self label:@"最近使用" size:12 weight:UIFontWeightMedium color:UIColor.secondaryLabelColor];
-    [self.card addSubview:self.recentTitle];
+    self.tabFavButton = [self tabButton:@"收藏" index:0];
+    self.tabAllButton = [self tabButton:@"全部" index:1];
+    [self.card addSubview:self.tabFavButton];
+    [self.card addSubview:self.tabAllButton];
 
-    self.recentHint = [self label:@"先选模式，再选应用" size:11 weight:UIFontWeightRegular
-                            color:UIColor.tertiaryLabelColor];
-    self.recentHint.textAlignment = NSTextAlignmentRight;
-    [self.card addSubview:self.recentHint];
+    self.tabLine = [UIView new];
+    self.tabLine.backgroundColor = UIColor.systemBlueColor;
+    self.tabLine.layer.cornerRadius = 1.5;
+    [self.card addSubview:self.tabLine];
 
-    self.appTiles = [NSMutableArray array];
-    for (NSInteger i = 0; i < 4; i++) {
-        UIView *tile = [self appTileAtIndex:i];
-        [self.appTiles addObject:tile];
-        [self.card addSubview:tile];
-    }
+    self.table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+    self.table.backgroundColor = UIColor.clearColor;
+    self.table.separatorInset = UIEdgeInsetsMake(0, 60, 0, 0);
+    self.table.separatorColor = UIColor.separatorColor;
+    self.table.rowHeight = 56;
+    self.table.showsVerticalScrollIndicator = YES;
+    self.table.dataSource = self;
+    self.table.delegate = self;
+    self.table.contentInset = UIEdgeInsetsMake(0, 0, 4, 0);
+    [self.card addSubview:self.table];
 
-    self.bottomHint = [self label:@"轻点空白处收起" size:11 weight:UIFontWeightRegular
+    self.bottomHint = [self label:@"点应用直接开始 · 点空白处收起" size:11 weight:UIFontWeightRegular
                             color:UIColor.tertiaryLabelColor];
     self.bottomHint.textAlignment = NSTextAlignmentCenter;
     [self.card addSubview:self.bottomHint];
 
+    self.iconCache = [NSMutableDictionary dictionary];
     [self refreshSelection];
+}
+
+- (UIButton *)tabButton:(NSString *)title index:(NSInteger)index {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.tag = 400 + index;
+    [b setTitle:title forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    [b addTarget:self action:@selector(tabTapped:) forControlEvents:UIControlEventTouchUpInside];
+    return b;
 }
 
 - (UIView *)tileWithIconFloating:(BOOL)floating action:(SEL)action {
     UIView *tile = [UIView new];
-    tile.layer.cornerRadius = 18;
+    tile.layer.cornerRadius = 16;
     tile.layer.cornerCurve = kCACornerCurveContinuous;
     tile.layer.borderWidth = 0.6;
     tile.backgroundColor = UIColor.secondarySystemBackgroundColor;
     tile.layer.borderColor = UIColor.separatorColor.CGColor;
     [tile addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:action]];
 
-    JBSModeIcon *icon = [[JBSModeIcon alloc] initWithFrame:CGRectMake(0, 0, 40, 40)];
+    JBSModeIcon *icon = [[JBSModeIcon alloc] initWithFrame:CGRectMake(0, 0, 34, 34)];
     icon.backgroundColor = UIColor.clearColor;
     icon.opaque = NO;
     icon.floatingStyle = floating;
     icon.tag = 201;
     [tile addSubview:icon];
 
-    UILabel *title = [self label:(floating ? @"悬浮小窗" : @"上下分屏") size:15 weight:UIFontWeightSemibold
+    UILabel *title = [self label:(floating ? @"悬浮小窗" : @"上下分屏") size:14 weight:UIFontWeightSemibold
                            color:UIColor.labelColor];
     title.textAlignment = NSTextAlignmentCenter;
     title.tag = 202;
     [tile addSubview:title];
 
     UILabel *sub = [self label:(floating ? @"随手打开，用完收起" : @"两边同时看，轻松对照")
-                          size:11 weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
+                          size:10.5 weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
     sub.textAlignment = NSTextAlignmentCenter;
     sub.tag = 203;
     [tile addSubview:sub];
@@ -197,93 +227,157 @@
     return tile;
 }
 
-- (UIView *)appTileAtIndex:(NSInteger)index {
-    UIButton *tile = [UIButton buttonWithType:UIButtonTypeCustom];
-    tile.tag = 300 + index;
-    tile.backgroundColor = UIColor.clearColor;
-
-    UIImageView *icon = [[UIImageView alloc] initWithFrame:CGRectZero];
-    icon.contentMode = UIViewContentModeScaleAspectFit;
-    icon.layer.cornerRadius = 13;
-    icon.layer.cornerCurve = kCACornerCurveContinuous;
-    icon.clipsToBounds = YES;
-    icon.tag = 301;
-    [tile addSubview:icon];
-
-    UILabel *name = [self label:@"" size:11 weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
-    name.textAlignment = NSTextAlignmentCenter;
-    name.tag = 302;
-    [tile addSubview:name];
-
-    NSString *bundle = index < (NSInteger)self.recentApps.count ? self.recentApps[index] : nil;
-    UIImage *image = bundle.length ? JBSAppIconImage(bundle) : nil;
-    if (image) {
-        icon.image = image;
-        name.text = JBSAppDisplayName(bundle);
-    } else if (bundle.length) {
-        icon.backgroundColor = UIColor.tertiarySystemFillColor;
-        name.text = JBSAppDisplayName(bundle);
-    } else {
-        icon.backgroundColor = UIColor.quaternarySystemFillColor;
-        icon.image = nil;
-        name.text = @"";
-    }
-    if (bundle.length) {
-        [tile addTarget:self action:@selector(appTileTapped:) forControlEvents:UIControlEventTouchUpInside];
-    } else {
-        tile.enabled = NO;
-        tile.alpha = 0.45;
-    }
-    return tile;
-}
-
 #pragma mark - 布局
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width;
+    CGFloat h = self.bounds.size.height;
     CGFloat cardW = w - 24;
-    CGFloat cardH = 402;
-    CGFloat cardY = self.bounds.size.height - cardH - 12;
-    self.card.frame = CGRectMake(12, cardY, cardW, cardH);
+    CGFloat cardH = MIN(h - 92, 604);
+    self.cardHeight = cardH;
+    self.card.frame = CGRectMake(12, h - cardH - 12, cardW, cardH);
 
     UIView *grabber = [self.card viewWithTag:101];
     grabber.frame = CGRectMake((cardW - 40) / 2, 8, 40, 4);
 
-    self.titleLabel.frame = CGRectMake(20, 24, cardW - 90, 30);
-    self.subtitleLabel.frame = CGRectMake(20, 56, cardW - 40, 18);
-    self.closeButton.frame = CGRectMake(cardW - 20 - 32, 22, 32, 32);
+    self.titleLabel.frame = CGRectMake(20, 20, cardW - 90, 28);
+    self.subtitleLabel.frame = CGRectMake(20, 50, cardW - 90, 17);
+    self.closeButton.frame = CGRectMake(cardW - 20 - 32, 18, 32, 32);
 
     CGFloat tileGap = 10;
     CGFloat tileW = (cardW - 32 - tileGap) / 2;
-    self.splitTile.frame = CGRectMake(16, 100, tileW, 136);
-    self.floatTile.frame = CGRectMake(16 + tileW + tileGap, 100, tileW, 136);
+    self.splitTile.frame = CGRectMake(16, 80, tileW, 114);
+    self.floatTile.frame = CGRectMake(16 + tileW + tileGap, 80, tileW, 114);
 
     for (UIView *tile in @[self.splitTile, self.floatTile]) {
         CGFloat tw = tile.bounds.size.width;
-        [[tile viewWithTag:201] setFrame:CGRectMake((tw - 40) / 2, 18, 40, 40)];
-        [[tile viewWithTag:202] setFrame:CGRectMake(0, 72, tw, 20)];
-        [[tile viewWithTag:203] setFrame:CGRectMake(0, 94, tw, 16)];
+        [[tile viewWithTag:201] setFrame:CGRectMake((tw - 34) / 2, 14, 34, 34)];
+        [[tile viewWithTag:202] setFrame:CGRectMake(0, 58, tw, 18)];
+        [[tile viewWithTag:203] setFrame:CGRectMake(0, 80, tw, 15)];
     }
 
-    self.recentTitle.frame = CGRectMake(20, 256, 120, 16);
-    self.recentHint.frame = CGRectMake(cardW - 20 - 160, 256, 160, 16);
+    CGFloat tabY = 206;
+    CGFloat tabW = (cardW - 32) / 2;
+    self.tabFavButton.frame = CGRectMake(16, tabY, tabW, 34);
+    self.tabAllButton.frame = CGRectMake(16 + tabW, tabY, tabW, 34);
+    CGFloat lineW = 22;
+    CGFloat lineX = (self.tabIndex == 0) ? 16 + (tabW - lineW) / 2 : 16 + tabW + (tabW - lineW) / 2;
+    self.tabLine.frame = CGRectMake(lineX, tabY + 30, lineW, 3);
 
-    CGFloat slot = (cardW - 32) / 4;
-    for (NSInteger i = 0; i < 4; i++) {
-        UIView *tile = self.appTiles[i];
-        tile.frame = CGRectMake(16 + slot * i, 282, slot, 84);
-        UIImageView *icon = [tile viewWithTag:301];
-        icon.frame = CGRectMake((slot - 54) / 2, 0, 54, 54);
-        UILabel *name = [tile viewWithTag:302];
-        name.frame = CGRectMake(2, 58, slot - 4, 16);
-    }
-
-    self.bottomHint.frame = CGRectMake(0, cardH - 26, cardW, 16);
+    self.table.frame = CGRectMake(0, 246, cardW, cardH - 246 - 30);
+    self.bottomHint.frame = CGRectMake(0, cardH - 24, cardW, 15);
     self.dim.frame = self.bounds;
 }
 
-#pragma mark - 状态
+#pragma mark - 数据
+
+- (void)reloadRows {
+    NSMutableArray<NSDictionary *> *rows = [NSMutableArray array];
+    NSArray<NSString *> *ids = (self.tabIndex == 0) ? self.favorites : self.installed;
+    NSSet<NSString *> *known = [NSSet setWithArray:self.installed];
+    for (NSString *bid in ids) {
+        if (![bid isKindOfClass:NSString.class] || !bid.length) continue;
+        if (![known containsObject:bid]) continue;      // 已卸载的收藏不显示
+        NSString *name = JBSAppDisplayName(bid);
+        if (!name.length || [name isEqualToString:bid]) continue;
+        [rows addObject:@{@"id":bid, @"name":name}];
+    }
+    self.rows = rows;
+
+    UILabel *empty = nil;
+    if (!rows.count) {
+        empty = [self label:(self.tabIndex == 0 ? @"还没有收藏的应用\n在「全部」里点右侧 ★ 收藏"
+                                                : @"没有读到已安装应用")
+                      size:13 weight:UIFontWeightRegular color:UIColor.tertiaryLabelColor];
+        empty.numberOfLines = 0;
+        empty.textAlignment = NSTextAlignmentCenter;
+        empty.frame = CGRectMake(0, 0, 240, 80);
+    }
+    self.table.backgroundView = empty;
+    [self.table reloadData];
+}
+
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section {
+    return (NSInteger)self.rows.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    static NSString *reuse = @"jbs-sheet-app";
+    UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:reuse];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuse];
+        cell.backgroundColor = UIColor.clearColor;
+        cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightRegular];
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        UIButton *star = [UIButton buttonWithType:UIButtonTypeSystem];
+        star.tag = 500;
+        star.frame = CGRectMake(0, 0, 40, 40);
+        [star addTarget:self action:@selector(starTapped:) forControlEvents:UIControlEventTouchUpInside];
+        cell.accessoryView = star;
+    }
+    NSDictionary *app = self.rows[(NSUInteger)ip.row];
+    NSString *bid = app[@"id"];
+    BOOL chosen = (self.pendingFirst.length && [bid isEqualToString:self.pendingFirst]);
+    cell.textLabel.text = chosen ? [NSString stringWithFormat:@"%@（已选）", app[@"name"]] : app[@"name"];
+    cell.textLabel.textColor = chosen ? UIColor.tertiaryLabelColor : UIColor.labelColor;
+
+    UIImage *icon = self.iconCache[bid];
+    if (!icon) {
+        icon = JBSAppIconImage(bid) ?: JBSLetterIconImage(app[@"name"]);
+        if (icon) self.iconCache[bid] = icon;
+    }
+    if (icon.size.width > 34 || icon.size.height > 34) {
+        UIGraphicsBeginImageContextWithOptions(CGSizeMake(30, 30), NO, 0);
+        [icon drawInRect:CGRectMake(0, 0, 30, 30)];
+        UIImage *scaled = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        if (scaled) icon = scaled;
+    }
+    cell.imageView.image = icon;
+
+    BOOL starred = JBSIsStarred(bid);
+    UIButton *star = (UIButton *)cell.accessoryView;
+    [star setImage:[UIImage systemImageNamed:(starred ? @"star.fill" : @"star")] forState:UIControlStateNormal];
+    star.tintColor = starred ? UIColor.systemYellowColor : UIColor.tertiaryLabelColor;
+    star.accessibilityIdentifier = bid;   // 点击时靠这个拿 bundle id
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    NSDictionary *app = self.rows[(NSUInteger)ip.row];
+    NSString *bid = app[@"id"];
+    if (!bid.length) return;
+    if (self.pendingFirst.length && [bid isEqualToString:self.pendingFirst]) {
+        self.bottomHint.text = @"不能用同一个应用，请选另一个";
+        self.bottomHint.textColor = UIColor.systemRedColor;
+        return;
+    }
+    BOOL floating = self.floatingMode;
+    if (self.onPickApp) self.onPickApp(bid, floating);
+    [self dismiss];
+}
+
+- (void)starTapped:(UIButton *)sender {
+    NSString *bid = sender.accessibilityIdentifier;
+    if (!bid.length) return;
+    JBSToggleStar(bid);
+    self.favorites = JBSStarredApps();
+    if (self.tabIndex == 0) [self reloadRows];
+    else [self.table reloadData];
+}
+
+#pragma mark - 交互
+
+- (void)tabTapped:(UIButton *)sender {
+    NSInteger index = sender.tag - 400;
+    if (index == self.tabIndex) return;
+    self.tabIndex = index;
+    [self refreshSelection];
+    [self reloadRows];
+    [UIView animateWithDuration:0.16 animations:^{ [self layoutIfNeeded]; }];
+}
 
 - (void)refreshSelection {
     UIColor *accent = UIColor.systemBlueColor;
@@ -300,6 +394,24 @@
     self.floatTitle.textColor = self.floatingMode ? accent : UIColor.labelColor;
     [self.splitIcon setNeedsDisplay];
     [self.floatIcon setNeedsDisplay];
+
+    self.tabFavButton.titleLabel.font = [UIFont systemFontOfSize:14
+                                            weight:(self.tabIndex == 0) ? UIFontWeightBold : UIFontWeightMedium];
+    self.tabAllButton.titleLabel.font = [UIFont systemFontOfSize:14
+                                            weight:(self.tabIndex == 1) ? UIFontWeightBold : UIFontWeightMedium];
+    [self.tabFavButton setTitleColor:(self.tabIndex == 0) ? UIColor.labelColor : UIColor.secondaryLabelColor
+                            forState:UIControlStateNormal];
+    [self.tabAllButton setTitleColor:(self.tabIndex == 1) ? UIColor.labelColor : UIColor.secondaryLabelColor
+                            forState:UIControlStateNormal];
+
+    if (self.pendingFirst.length) {
+        self.subtitleLabel.text = [NSString stringWithFormat:@"已选 %@，再选一个应用",
+                                   JBSAppDisplayName(self.pendingFirst)];
+    } else {
+        self.subtitleLabel.text = self.floatingMode ? @"选一个应用，以小窗浮在桌面上"
+                                                    : @"选一个应用，和当前画面上下分屏";
+    }
+    [self setNeedsLayout];
 }
 
 - (void)splitTileTapped:(UITapGestureRecognizer *)g {
@@ -316,16 +428,6 @@
         [self refreshSelection];
         if (self.onModeChange) self.onModeChange(YES);
     }
-}
-
-- (void)appTileTapped:(UIButton *)sender {
-    NSInteger index = sender.tag - 300;
-    if (index < 0 || index >= (NSInteger)self.recentApps.count) return;
-    NSString *bundle = self.recentApps[index];
-    if (!bundle.length) return;
-    BOOL floating = self.floatingMode;
-    if (self.onPickApp) self.onPickApp(bundle, floating);
-    [self dismiss];
 }
 
 - (void)closeTapped:(id)sender {

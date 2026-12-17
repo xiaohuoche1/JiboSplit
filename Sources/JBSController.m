@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha36";
+static NSString *const JBSBuildTag = @"0.2.0-alpha37";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -379,42 +379,46 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     }
     if (![self optedIn]) return;
     JBSStatus(@"动作",@"呼出分屏面板");
-    // 最近使用：收藏优先，其次是从快捷组合里出现过的应用。
-    NSMutableArray<NSString *> *recent=[NSMutableArray array];
-    for (NSString *bundle in JBSStarredApps()) {
-        if (recent.count>=4) break;
-        if (bundle.length && ![recent containsObject:bundle]) [recent addObject:bundle];
-    }
+    // 收藏优先，其次全部应用：面板里用两个标签分开展示。
+    NSMutableArray<NSString *> *favorites=[NSMutableArray array];
+    for (NSString *bundle in JBSStarredApps())
+        if ([bundle isKindOfClass:NSString.class] && bundle.length && ![favorites containsObject:bundle])
+            [favorites addObject:bundle];
+    // 老版本的快捷组合里出现过的应用也放进收藏，不丢掉用户以前的入口。
     for (NSDictionary *pair in JBSQuickPairs()) {
-        if (recent.count>=4) break;
         for (NSString *key in @[@"a",@"b"]) {
-            if (recent.count>=4) break;
             NSString *bundle=pair[key];
             if (![bundle isKindOfClass:NSString.class] || !bundle.length) continue;
-            if ([recent containsObject:bundle]) continue;
-            if ([JBSAppDisplayName(bundle) isEqualToString:bundle]) continue;   // 已卸载
-            [recent addObject:bundle];
+            if (![favorites containsObject:bundle]) [favorites addObject:bundle];
         }
     }
+    NSMutableArray<NSString *> *installed=[NSMutableArray array];
+    for (NSDictionary *app in JBSInstalledAppList()) {
+        NSString *bundle=app[@"id"];
+        if ([bundle isKindOfClass:NSString.class] && bundle.length) [installed addObject:bundle];
+    }
     __weak typeof(self) weak=self;
-    // 面板要在最上层：先把分屏舞台让开，收起来再还原。
+    // 面板放在窗口最上层：先把舞台让开，关掉面板再还原。
     BOOL hadStage=(self.stage!=nil);
     if (hadStage) self.stage.hidden=YES;
     // 清掉可能残留的旧面板，避免叠影挡住点击。
-    for (UIView *v in self.window.rootViewController.view.subviews) {
+    for (UIView *v in self.window.subviews) {
         if ([v isKindOfClass:JBSSplitSheet.class] || [v isKindOfClass:JBSNotice.class] ||
             [v isKindOfClass:JBSAppPicker.class]) [v removeFromSuperview];
     }
-    JBSSplitSheet *sheet=[JBSSplitSheet showIn:self.window.rootViewController.view
+    JBSSplitSheet *sheet=[JBSSplitSheet showIn:self.window
                                      floating:self.floating
-                                       recent:recent];
+                                    favorites:favorites
+                                    installed:installed
+                                 pendingFirst:self.pendingFirst];
     sheet.onClose=^{
+        typeof(self) s=weak; if (!s) return;
         if (!hadStage) return;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.22*NSEC_PER_SEC)),
                        dispatch_get_main_queue(),^{
-            typeof(self) s=weak;
-            if (!s || s.pendingFirst.length) return;   // 正在选应用，面板先盖住
-            if (s.stage) s.stage.hidden=NO;
+            typeof(self) s2=weak; if (!s2) return;
+            if (s2.pendingFirst.length || !s2.stage) return;   // 正在选第二个，别把舞台放出来
+            s2.stage.hidden=NO;
         });
     };
     sheet.onModeChange=^(BOOL floating){
@@ -423,10 +427,20 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     };
     sheet.onPickApp=^(NSString *bundleID,BOOL floating){
         typeof(self) s=weak; if (!s) return;
-        if (floating) { [s startFirst:bundleID second:nil floating:YES]; return; }
-        // 分屏要两个应用：先记住这一个，再进应用列表挑第二个。
-        s.pendingFirst=bundleID;
-        [s askApps:NO];
+        if (floating) { s.pendingFirst=nil; [s startFirst:bundleID second:nil floating:YES]; return; }
+        // 上下分屏要两个应用：第一次只记住，面板再弹一次选第二个。
+        if (!s.pendingFirst.length) {
+            s.pendingFirst=bundleID;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.28*NSEC_PER_SEC)),
+                           dispatch_get_main_queue(),^{
+                typeof(self) s2=weak; if (!s2) return;
+                [s2 showMenu];
+            });
+            return;
+        }
+        NSString *first=s.pendingFirst;
+        s.pendingFirst=nil;
+        [s startFirst:first second:bundleID floating:NO];
     };
 }
 

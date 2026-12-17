@@ -8,6 +8,13 @@
 NSString *JBSAppDisplayName(NSString *bundleID);
 UIImage *JBSAppIconImage(NSString *bundleID);
 
+/* 已安装应用清单（[{id,name,proxy}]，按名字排序），面板和选择器共用一份取法。 */
+NSArray<NSDictionary *> *JBSInstalledAppList(void);
+/* 应用字典里的 proxy 图标数据 / App 包里的 PNG，兜底用。 */
+UIImage *JBSAppIconForApp(NSDictionary *app);
+/* 图标彻底取不到时画一个首字母色块，保证列表永远有线可点。 */
+UIImage *JBSLetterIconImage(NSString *name);
+
 NSArray<NSString *> *JBSStarredApps(void);
 BOOL JBSIsStarred(NSString *bundleID);
 void JBSToggleStar(NSString *bundleID);

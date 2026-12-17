@@ -4,16 +4,21 @@
 #import <UIKit/UIKit.h>
 
 /* 呼出面板：底部卡片式（不是 modal，也不碰 key window）。
- * 上面是模式选择（上下分屏 / 悬浮小窗），下面是最近用过的应用。 */
+ * 上面挑模式（上下分屏 / 悬浮小窗），下面两个标签：收藏 / 全部，直接点应用开始。 */
 @interface JBSSplitSheet : UIView
 @property(nonatomic) BOOL floatingMode;
-@property(nonatomic, copy) NSArray<NSString *> *recentApps;
+/* 上下分屏已经选好的第一个应用：列表里置灰、副标题提示再选一个。 */
+@property(nonatomic, copy) NSString *pendingFirst;
+@property(nonatomic, copy) NSArray<NSString *> *favorites;
+@property(nonatomic, copy) NSArray<NSString *> *installed;
 @property(nonatomic, copy) void (^onModeChange)(BOOL floating);
 @property(nonatomic, copy) void (^onPickApp)(NSString *bundleID, BOOL floating);
 @property(nonatomic, copy) void (^onClose)(void);
 + (instancetype)showIn:(UIView *)host
               floating:(BOOL)floating
-                recent:(NSArray<NSString *> *)recent;
+             favorites:(NSArray<NSString *> *)favorites
+             installed:(NSArray<NSString *> *)installed
+          pendingFirst:(NSString *)pendingFirst;
 - (void)dismiss;
 @end
 

@@ -1,5 +1,6 @@
 #import "JBSFavorites.h"
 #import <objc/message.h>
+#import <CoreFoundation/CoreFoundation.h>
 
 /* 收藏应用与快捷组合都写在偏好域 com.jiboteng.split 里，和开关同一个域，
  * 设置页、SpringBoard 两边读到的永远是同一份。 */
@@ -124,4 +125,119 @@ NSString *JBSQuickPairLabel(NSDictionary *pair) {
     NSString *b=JBSAppDisplayName(pair[@"b"]);
     return [NSString stringWithFormat:@"%@ + %@ · %@", a, b,
                      [pair[@"floating"] boolValue] ? @"悬浮" : @"上下"];
+}
+
+
+#pragma mark - 已安装应用清单（面板 / 选择器共用）
+
+static NSString *JBSLatinInitials(NSString *name) {
+    if (!name.length) return @"";
+    NSMutableString *latin=[name mutableCopy];
+    CFStringTransform((__bridge CFMutableStringRef)latin,NULL,kCFStringTransformToLatin,false);
+    CFStringTransform((__bridge CFMutableStringRef)latin,NULL,kCFStringTransformStripCombiningMarks,false);
+    NSMutableString *initials=[NSMutableString string];
+    for (NSString *word in [latin componentsSeparatedByString:@" "]) {
+        if (!word.length) continue;
+        [initials appendString:[[word substringToIndex:1] lowercaseString]];
+    }
+    return initials;
+}
+
+NSArray<NSDictionary *> *JBSInstalledAppList(void) {
+    NSMutableArray *result=[NSMutableArray array];
+    Class wsClass=NSClassFromString(@"LSApplicationWorkspace");
+    SEL defSel=NSSelectorFromString(@"defaultWorkspace");
+    if (!wsClass || ![wsClass respondsToSelector:defSel]) return result;
+    id ws=((id(*)(id,SEL))objc_msgSend)(wsClass,defSel);
+    SEL allSel=NSSelectorFromString(@"allInstalledApplications");
+    if (!ws || ![ws respondsToSelector:allSel]) return result;
+    NSArray *all=((id(*)(id,SEL))objc_msgSend)(ws,allSel);
+    if (![all isKindOfClass:NSArray.class]) return result;
+    SEL bidSel=NSSelectorFromString(@"bundleIdentifier");
+    SEL nameSel=NSSelectorFromString(@"localizedName");
+    for (id proxy in all) {
+        if (![proxy respondsToSelector:bidSel]) continue;
+        NSString *bid=((id(*)(id,SEL))objc_msgSend)(proxy,bidSel);
+        NSString *name=[proxy respondsToSelector:nameSel]
+            ? ((id(*)(id,SEL))objc_msgSend)(proxy,nameSel) : nil;
+        if (![bid isKindOfClass:NSString.class] || !bid.length) continue;
+        if ([bid isEqualToString:@"com.apple.springboard"]) continue;
+        if (![name isKindOfClass:NSString.class] || !name.length) name=bid;
+        [result addObject:[@{@"id":bid,@"name":name,@"proxy":proxy,
+                            @"initials":JBSLatinInitials(name)} mutableCopy]];
+    }
+    [result sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){
+        return [a[@"name"] localizedStandardCompare:b[@"name"]];
+    }];
+    return result;
+}
+
+static UIImage *JBSBundleIconImage(NSDictionary *app) {
+    id proxy=app[@"proxy"];
+    SEL urlSel=NSSelectorFromString(@"bundleURL");
+    if (!proxy || ![proxy respondsToSelector:urlSel]) return nil;
+    id url=((id(*)(id,SEL))objc_msgSend)(proxy,urlSel);
+    if (![url isKindOfClass:NSURL.class]) return nil;
+    NSDictionary *info=[NSDictionary dictionaryWithContentsOfURL:[(NSURL *)url URLByAppendingPathComponent:@"Info.plist"]];
+    NSMutableArray *names=[NSMutableArray array];
+    id icons=info[@"CFBundleIcons"];
+    if ([icons isKindOfClass:NSDictionary.class]) {
+        id primary=icons[@"CFBundlePrimaryIcon"];
+        if ([primary isKindOfClass:NSDictionary.class]) {
+            id files=primary[@"CFBundleIconFiles"];
+            if ([files isKindOfClass:NSArray.class]) [names addObjectsFromArray:files];
+        }
+    }
+    id flat=info[@"CFBundleIconFiles"];
+    if (!names.count && [flat isKindOfClass:NSArray.class]) [names addObjectsFromArray:flat];
+    for (NSString *raw in [names reverseObjectEnumerator]) {
+        if (![raw isKindOfClass:NSString.class] || !raw.length) continue;
+        NSString *base=[raw stringByDeletingPathExtension];
+        for (NSString *suffix in @[@"@3x",@"@2x",@""]) {
+            NSString *file=[(NSURL *)url URLByAppendingPathComponent:[base stringByAppendingString:[suffix stringByAppendingString:@".png"]]].path;
+            UIImage *image=file.length ? [UIImage imageWithContentsOfFile:file] : nil;
+            if (image) return image;
+        }
+    }
+    return nil;
+}
+
+UIImage *JBSAppIconForApp(NSDictionary *app) {
+    NSString *bid=app[@"id"];
+    if (![bid isKindOfClass:NSString.class] || !bid.length) return nil;
+    SEL sel=NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
+    if ([UIImage respondsToSelector:sel]) {
+        for (int format=2;format>=0;--format) {
+            UIImage *image=((id(*)(id,SEL,id,int,double))objc_msgSend)((id)UIImage.class,sel,bid,format,3.0);
+            if ([image isKindOfClass:UIImage.class]) return image;
+        }
+    }
+    UIImage *packed=JBSBundleIconImage(app);
+    if (packed) return packed;
+    id proxy=app[@"proxy"];
+    SEL dataSel=NSSelectorFromString(@"iconDataForVariant:");
+    if (proxy && [proxy respondsToSelector:dataSel]) {
+        for (int v=2;v>=0;--v) {
+            NSData *data=((id(*)(id,SEL,int))objc_msgSend)(proxy,dataSel,v);
+            if (![data isKindOfClass:NSData.class] || !data.length) continue;
+            UIImage *image=[UIImage imageWithData:data];
+            if (image) return image;
+        }
+    }
+    return nil;
+}
+
+UIImage *JBSLetterIconImage(NSString *name) {
+    CGSize size=CGSizeMake(40,40);
+    UIGraphicsBeginImageContextWithOptions(size,NO,0);
+    [[UIColor systemIndigoColor] setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0,0,40,40) cornerRadius:10] fill];
+    NSString *letter=name.length ? [name substringToIndex:1] : @"?";
+    NSDictionary *attrs=@{NSFontAttributeName:[UIFont boldSystemFontOfSize:18],
+                          NSForegroundColorAttributeName:UIColor.whiteColor};
+    CGSize ts=[letter sizeWithAttributes:attrs];
+    [letter drawAtPoint:CGPointMake((size.width-ts.width)/2,(size.height-ts.height)/2) withAttributes:attrs];
+    UIImage *image=UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
 }
