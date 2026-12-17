@@ -5,6 +5,7 @@
 #import <objc/runtime.h>
 
 static char JBSStarBundleKey;
+static NSString *JBSPinyinInitials(NSString *name);
 
 /* 应用清单直接从 SpringBoard 的 LSApplicationWorkspace 取，不依赖键盘输入。
  * 图标拿不到时退回首字母色块，保证列表永远可用。 */
@@ -28,7 +29,8 @@ static NSArray *JBSInstalledApps(void) {
         if (![bid isKindOfClass:NSString.class] || !bid.length) continue;
         if (![name isKindOfClass:NSString.class] || !name.length) name=bid;
         if ([bid isEqualToString:@"com.apple.springboard"]) continue;
-        [result addObject:[@{@"id":bid,@"name":name,@"proxy":proxy} mutableCopy]];
+        [result addObject:[@{@"id":bid,@"name":name,@"proxy":proxy,
+                            @"initials":JBSPinyinInitials(name)} mutableCopy]];
     }
     [result sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){
         return [a[@"name"] localizedStandardCompare:b[@"name"]];
@@ -49,6 +51,18 @@ static NSString *JBSSectionKey(NSString *name) {
     if ((c>='a'&&c<='z')||(c>='A'&&c<='Z'))
         return [[NSString stringWithCharacters:&c length:1] uppercaseString];
     return @"#";
+}
+static NSString *JBSPinyinInitials(NSString *name) {
+    if (!name.length) return @"";
+    NSMutableString *latin=[name mutableCopy];
+    CFStringTransform((__bridge CFMutableStringRef)latin,NULL,kCFStringTransformToLatin,false);
+    CFStringTransform((__bridge CFMutableStringRef)latin,NULL,kCFStringTransformStripCombiningMarks,false);
+    NSMutableString *initials=[NSMutableString string];
+    for (NSString *word in [latin componentsSeparatedByString:@" "]) {
+        if (!word.length) continue;
+        [initials appendString:[[word substringToIndex:1] lowercaseString]];
+    }
+    return initials;
 }
 static NSArray *JBSSectionsFromApps(NSArray *apps) {
     NSMutableDictionary *map=[NSMutableDictionary dictionary];
@@ -151,6 +165,9 @@ static UIImage *JBSLetterIcon(NSString *name) {
 @property(nonatomic) UILabel *titleLabel;
 @property(nonatomic) UILabel *hintLabel;
 @property(nonatomic) UITextField *searchField;
+@property(nonatomic) UIView *keypad;
+@property(nonatomic) UIView *card;
+@property(nonatomic) CGFloat cardH;
 @end
 
 @implementation JBSAppPicker
@@ -169,6 +186,8 @@ static UIImage *JBSLetterIcon(NSString *name) {
         card.layer.cornerRadius=18;
         card.clipsToBounds=YES;
         card.frame=CGRectMake((frame.size.width-cardW)/2,(frame.size.height-cardH)/2,cardW,cardH);
+        self.card=card;
+        self.cardH=cardH;
         card.autoresizingMask=UIViewAutoresizingFlexibleLeftMargin|UIViewAutoresizingFlexibleRightMargin|
                               UIViewAutoresizingFlexibleTopMargin|UIViewAutoresizingFlexibleBottomMargin;
         [self addSubview:card];
@@ -195,7 +214,7 @@ static UIImage *JBSLetterIcon(NSString *name) {
         self.searchField.backgroundColor=UIColor.tertiarySystemBackgroundColor;
         self.searchField.layer.cornerRadius=10;
         self.searchField.font=[UIFont systemFontOfSize:14];
-        self.searchField.placeholder=@"搜索应用名或 Bundle ID";
+        self.searchField.placeholder=@"搜应用名 / 拼音首字母，如 dy 找抖音";
         self.searchField.clearButtonMode=UITextFieldViewModeWhileEditing;
         self.searchField.returnKeyType=UIReturnKeyDone;
         self.searchField.leftView=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];
@@ -203,7 +222,9 @@ static UIImage *JBSLetterIcon(NSString *name) {
         self.searchField.leftView.frame=CGRectMake(0,0,28,20);
         self.searchField.leftView.contentMode=UIViewContentModeCenter;
         [self.searchField addTarget:self action:@selector(searchChanged:) forControlEvents:UIControlEventEditingChanged];
-        self.searchField.delegate=(id)self;
+        // SpringBoard 里系统键盘弹不出来，所以自己做一个小键盘（26 字母 + 删除 + 清空）。
+        // 点输入框不会进入编辑态（不弹系统键盘），只把自建键盘拉出来。
+        self.searchField.delegate=self;
         [card addSubview:self.searchField];
 
         CGFloat tableY=112, tableH=cardH-tableY-54;
@@ -238,6 +259,75 @@ static UIImage *JBSLetterIcon(NSString *name) {
         self.titleLabel.text=@"选择悬浮小窗的应用";
         self.hintLabel.text=@"选一个应用，它会以小窗浮在桌面上；点右侧星标可收藏";
     }
+}
+- (void)buildKeypad {
+    if (self.keypad) return;
+    CGFloat keypadH=200;
+    UIView *pad=[[UIView alloc] initWithFrame:CGRectMake(0,self.cardH-54-keypadH,self.card.bounds.size.width,keypadH)];
+    pad.backgroundColor=UIColor.tertiarySystemBackgroundColor;
+    pad.autoresizingMask=UIViewAutoresizingFlexibleTopMargin|UIViewAutoresizingFlexibleWidth;
+    NSArray *rows=@[@"QWERTYUIOP",@"ASDFGHJKL",@"ZXCVBNM"];
+    CGFloat padW=pad.bounds.size.width;
+    for (NSUInteger r=0;r<rows.count;r++) {
+        NSString *row=rows[r];
+        CGFloat keyW=(padW-20-(row.length-1)*4)/row.length;
+        for (NSUInteger i=0;i<row.length;i++) {
+            UIButton *key=[UIButton buttonWithType:UIButtonTypeSystem];
+            key.frame=CGRectMake(10+i*(keyW+4),8+r*46,keyW,40);
+            [key setTitle:[row substringWithRange:NSMakeRange(i,1)] forState:UIControlStateNormal];
+            key.titleLabel.font=[UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+            key.backgroundColor=UIColor.secondarySystemBackgroundColor;
+            key.layer.cornerRadius=6;
+            [key addTarget:self action:@selector(keyTapped:) forControlEvents:UIControlEventTouchUpInside];
+            [pad addSubview:key];
+        }
+    }
+    // 底部三个功能键：删除一个字符 / 清空 / 收起
+    NSArray *titles=@[@"删除",@"清空",@"收起"];
+    NSArray *selectors=@[NSStringFromSelector(@selector(deleteKey)),NSStringFromSelector(@selector(clearKey)),NSStringFromSelector(@selector(toggleKeypad))];
+    CGFloat fnW=(padW-20-2*6)/3;
+    for (NSUInteger i=0;i<3;i++) {
+        UIButton *key=[UIButton buttonWithType:UIButtonTypeSystem];
+        key.frame=CGRectMake(10+i*(fnW+6),8+3*46,fnW,38);
+        [key setTitle:titles[i] forState:UIControlStateNormal];
+        key.titleLabel.font=[UIFont systemFontOfSize:15];
+        key.backgroundColor=UIColor.systemIndigoColor;
+        [key setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        key.layer.cornerRadius=6;
+        SEL action=NSSelectorFromString(selectors[i]);
+        [key addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+        [pad addSubview:key];
+    }
+    pad.hidden=YES;
+    [self.card addSubview:pad];
+    self.keypad=pad;
+}
+- (BOOL)textFieldShouldBeginEditing:(UITextField *)field {
+    [self toggleKeypad];
+    return NO;   // 永远不进入系统编辑态
+}
+- (void)toggleKeypad {
+    [self buildKeypad];
+    BOOL show=self.keypad.hidden;
+    self.keypad.hidden=!show;
+    CGRect t=self.table.frame;
+    CGFloat bottom=self.cardH-54-(show?self.keypad.bounds.size.height:0);
+    t.size.height=MAX(80,bottom-t.origin.y);
+    self.table.frame=t;
+}
+- (void)keyTapped:(UIButton *)key {
+    NSString *text=self.searchField.text ?: @"";
+    self.searchField.text=[text stringByAppendingString:key.titleLabel.text ?: @""];
+    [self searchChanged:self.searchField];
+}
+- (void)deleteKey {
+    NSString *text=self.searchField.text ?: @"";
+    if (text.length) self.searchField.text=[text substringToIndex:text.length-1];
+    [self searchChanged:self.searchField];
+}
+- (void)clearKey {
+    self.searchField.text=@"";
+    [self searchChanged:self.searchField];
 }
 - (void)showIn:(UIView *)host {
     if (!host) return;
@@ -277,9 +367,12 @@ static UIImage *JBSLetterIcon(NSString *name) {
     NSString *query=[field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     NSArray *apps=_apps;
     if (query.length) {
+        NSString *lower=query.lowercaseString;
         NSPredicate *predicate=[NSPredicate predicateWithBlock:^BOOL(NSDictionary *app,NSDictionary *bindings){
-            return [app[@"name"] localizedCaseInsensitiveContainsString:query] ||
-                   [app[@"id"] localizedCaseInsensitiveContainsString:query];
+            if ([app[@"name"] localizedCaseInsensitiveContainsString:query]) return YES;
+            if ([app[@"id"] localizedCaseInsensitiveContainsString:query]) return YES;
+            NSString *initials=app[@"initials"];
+            return [initials isKindOfClass:NSString.class] && [initials containsString:lower];
         }];
         apps=[_apps filteredArrayUsingPredicate:predicate];
     }

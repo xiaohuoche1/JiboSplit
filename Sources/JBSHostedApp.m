@@ -173,6 +173,20 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
     } @catch (id failure) {
         return NO;
     }
+    SEL withBlock = NSSelectorFromString(@"updateSettingsWithBlock:");
+    if ([scene respondsToSelector:withBlock]) {
+        CGRect target = frame;
+        @try {
+            ((void (*)(id, SEL, id))objc_msgSend)(scene, withBlock, ^(id mutable) {
+                @try {
+                    [mutable setValue:[NSValue valueWithCGRect:target] forKey:@"frame"];
+                    [mutable setValue:@(YES) forKey:@"foreground"];
+                    [mutable setValue:@(0) forKey:@"statusBarDisabled"];
+                } @catch (id ignored) {}
+            });
+            return YES;
+        } @catch (id ignored) {}
+    }
     SEL three = NSSelectorFromString(@"updateSettings:withTransitionContext:completion:");
     SEL two = NSSelectorFromString(@"updateSettings:withTransitionContext:");
     if ([scene respondsToSelector:three]) {

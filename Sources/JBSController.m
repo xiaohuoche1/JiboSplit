@@ -14,7 +14,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha13";
+static NSString *const JBSBuildTag = @"0.2.0-alpha14";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -91,6 +91,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 @property(nonatomic) UIView *paneA;
 @property(nonatomic) UIView *paneB;
 @property(nonatomic) UIView *divider;
+@property(nonatomic) UIView *grip;      // 悬浮窗顶部拖动条（按住即可移动窗口）
 @property(nonatomic) UIButton *bar;
 @property(nonatomic) UIButton *closeButton;
 @property(nonatomic) UIButton *resizeHandle;
@@ -444,6 +445,11 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.paneA.clipsToBounds=YES;
     [self.paneA addSubview:self.first.view];
     [self.stage addSubview:self.paneA];
+    UIView *grip=[[UIView alloc] init];
+    grip.backgroundColor=[UIColor colorWithWhite:0 alpha:0.02];
+    [grip addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragWindow:)]];
+    self.grip=grip;
+    [self.paneA addSubview:grip];
     if (!single) {
         self.paneB=[UIView new]; self.paneB.clipsToBounds=YES;
         [self.paneB addSubview:self.second.view];
@@ -458,7 +464,10 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.resizeHandle=[self button:@"↘" action:@selector(noop)];
     [self.resizeHandle addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(resizeWindow:)]];
     [self.stage addSubview:self.bar]; [self.stage addSubview:self.closeButton]; [self.stage addSubview:self.resizeHandle];
-    self.floatingFrame=CGRectMake(70,180,254,420);
+    CGSize screen=UIScreen.mainScreen.bounds.size;
+    double winW=MIN(MAX(screen.width*0.68,220),screen.width-40);
+    // 保持屏幕比例，App 排版不会被拉扁或裁切。
+    self.floatingFrame=CGRectMake((screen.width-winW)/2,screen.height*0.22,winW,winW*(screen.height/screen.width));
     self.launcher.hidden=YES;
     // 挂到窗口本体上（不是 rootViewController.view），这样单窗模式把触摸透回桌面时
     // 事件能正常交给下一层窗口。
@@ -514,14 +523,18 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.closeButton.frame=CGRectMake(usable.x+MAX(0,usable.w-72),usable.y,fmin(72,usable.w),toolbar);
     safe.top+=toolbar;
     if (self.floating && !self.second) {
-        // 单应用悬浮：只有一个可拖动的小窗，桌面上其它地方照常可点。
+        // 单应用悬浮：窗口按屏幕比例自适应，按住顶部条即可拖动，右下角缩放。
         self.floatingFrame=cg(JBSFloatingRect(bounds,safe,jr(self.floatingFrame)));
         self.paneA.frame=self.floatingFrame;
         self.paneA.layer.cornerRadius=14;
         self.divider.hidden=YES; self.resizeHandle.hidden=NO;
         CGRect f=self.floatingFrame;
         self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-40,CGRectGetMaxY(f)-40,40,40);
-        [self.bar setTitle:@"拖动小窗移动 · 点此关闭" forState:UIControlStateNormal];
+        self.grip.hidden=NO;
+        self.grip.frame=CGRectMake(0,0,f.size.width,28);
+        self.bar.enabled=NO;   // 标题条只显示状态，不再"点一下就关"
+        [self.bar setTitle:[NSString stringWithFormat:@"%@ · 按住窗顶拖动",
+                            JBSAppDisplayName(self.first.bundleID)] forState:UIControlStateNormal];
         self.first.view.transform=CGAffineTransformIdentity;
         self.first.view.frame=self.paneA.bounds;
         [self.first setPaneFrame:self.paneA.bounds];
@@ -534,12 +547,15 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         CGRect f=self.floatingFrame;
         self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-44,CGRectGetMaxY(f)-44,44,44);
         // Toolbar pan moves the window; pane remains interactive for the app.
+        self.grip.hidden=YES;
         [self.bar setTitle:@"拖动小窗 · 点此分屏" forState:UIControlStateNormal];
     } else {
         JBSLayout layout=JBSSplitLayout(bounds,safe,self.ratio,22);
         self.paneA.frame=cg(layout.first); self.paneB.frame=cg(layout.second);
         self.divider.frame=cg(layout.divider); self.divider.hidden=NO;
         self.paneB.layer.cornerRadius=0; self.resizeHandle.hidden=YES;
+        self.grip.hidden=YES;
+        self.bar.enabled=YES;
         [self.bar setTitle:@"切换为悬浮小窗" forState:UIControlStateNormal];
     }
     // 0.2.0：scene 由我们自己创建，直接把面板尺寸作为 scene 的 frame 下发，
@@ -552,7 +568,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     }
 }
 - (void)toggleMode {
-    if (!self.second) { [self closeSession]; return; }   // 单窗模式下这条按钮就是关闭
+    if (!self.second) return;   // 单窗模式没有可切换的对象
     self.floating=!self.floating; [self layoutStage];
 }
 - (void)dragDivider:(UIPanGestureRecognizer *)g {
@@ -584,7 +600,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     if (firstStopped) self.first=nil;
     if (secondStopped) self.second=nil;
     [self.stage removeFromSuperview]; self.stage=nil;
-    self.paneA=nil; self.paneB=nil; self.bar=nil; self.closeButton=nil; self.resizeHandle=nil; self.divider=nil;
+    self.paneA=nil; self.paneB=nil; self.bar=nil; self.closeButton=nil; self.resizeHandle=nil; self.divider=nil; self.grip=nil;
     BOOL restored=JBSCleanupFinishSession(&_session,token,firstStopped,secondStopped);
     self.recoveryFailed=!restored;
     self.launcher.hidden=NO;
