@@ -667,7 +667,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 - (CGRect)fitFloating:(CGRect)proposed {
     CGRect r = cg(JBSFloatingRect(jr(self.stage.bounds), [self safe], jr(proposed)));
     CGFloat ratio = [self floatingRatio];
-    CGFloat h = r.size.height, w = r.size.width;
+    CGFloat h = r.size.height;
     CGFloat limit = MIN(r.size.width, h / ratio);
     if (limit > 100) { r.size.width = limit; r.size.height = limit * ratio; }
     CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
