@@ -232,16 +232,13 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
         self.paneB.layer.cornerRadius=0; self.resizeHandle.hidden=YES;
         [self.bar setTitle:@"切换为悬浮小窗" forState:UIControlStateNormal];
     }
-    // Scaling changes host display geometry only; it does not certify the
-    // private host's touch transform or make applications support iPad layout.
+    // 0.2.0：scene 由我们自己创建，直接把面板尺寸作为 scene 的 frame 下发，
+    // 应用会按面板真实尺寸重新布局，不再用 transform 缩放整幅画面。
     for (UIView *pane in @[self.paneA,self.paneB]) {
-        UIView *host=pane==self.paneA ? self.first.view : self.second.view;
-        host.transform=CGAffineTransformIdentity;
-        CGSize logical=UIScreen.mainScreen.bounds.size;
-        host.bounds=(CGRect){CGPointZero,logical};
-        CGFloat scale=MIN(pane.bounds.size.width/MAX(1,logical.width),pane.bounds.size.height/MAX(1,logical.height));
-        host.transform=CGAffineTransformMakeScale(scale,scale);
-        host.center=CGPointMake(CGRectGetMidX(pane.bounds),CGRectGetMidY(pane.bounds));
+        JBSHostedApp *hosted=pane==self.paneA ? self.first : self.second;
+        hosted.view.transform=CGAffineTransformIdentity;
+        hosted.view.frame=pane.bounds;
+        [hosted setPaneFrame:pane.bounds];
     }
 }
 - (void)toggleMode { self.floating=!self.floating; [self layoutStage]; }

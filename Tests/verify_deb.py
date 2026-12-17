@@ -41,7 +41,7 @@ def verify(deb,scheme):
     assert arch==expected_arch,(arch,expected_arch)
     assert run('dpkg-deb','-f',str(deb),'Package').strip()=='com.jiboteng.split'
     assert run('dpkg-deb','-f',str(deb),'Name').strip()=='季伯分屏'
-    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.1.0~alpha5'
+    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.2.0~alpha1'
     data=subprocess.check_output(['dpkg-deb','--fsys-tarfile',str(deb)])
     with tarfile.open(fileobj=io.BytesIO(data),mode='r:') as tar:
         members=tar.getmembers()
@@ -71,7 +71,7 @@ def verify(deb,scheme):
         assert e['bundle']=='JBSplitPrefs' and e['label']==p['title']=='季伯分屏'
         assert e['detail']==info['NSPrincipalClass']=='JBSplitPrefsController'
         assert 'CFBundleExecutable' not in info,'bundle must stay binary-free'
-        assert e['icon']=='JBSplitIcon-v3.png' and info['CFBundleVersion']=='5'
+        assert e['icon']=='JBSplitIcon-v3.png' and info['CFBundleVersion']=='1'
         for name,size in [('JBSplitIcon-v3.png',29),('JBSplitIcon-v3@2x.png',58),('JBSplitIcon-v3@3x.png',87)]:
             b=(bundle/name).read_bytes()
             assert b[:8]==b'\x89PNG\r\n\x1a\n' and int.from_bytes(b[16:20],'big')==size and int.from_bytes(b[20:24],'big')==size

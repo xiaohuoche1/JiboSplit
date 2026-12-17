@@ -35,7 +35,7 @@ ok('CFBundleExecutable' not in info,'binary-free bundle')
 ok(info['NSPrincipalClass']==e['detail']==m.PREFS_CLASS=='JBSplitPrefsController','class names consistent')
 ok(page['title']==e['label']=='季伯分屏','name consistent')
 ok('Name: 季伯分屏\n' in m.CONTROL,'package name exact')
-ok(m.DEBIAN_VERSION=='0.1.0~alpha5' and m.FILE_VERSION=='0.1.0-alpha5' and info['CFBundleVersion']=='5','upgrade version')
+ok(m.DEBIAN_VERSION=='0.2.0~alpha1' and m.FILE_VERSION=='0.2.0-alpha1' and info['CFBundleVersion']=='1','upgrade version')
 ok(e['icon']=='JBSplitIcon-v3.png','cache-busting unique icon name')
 ok('entrydir/name' in (p/'generate_metadata.py').read_text(),'icons in source dir and bundle')
 for asset,suffix,size,digest in m.ICONS:

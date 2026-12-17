@@ -1,14 +1,13 @@
-# 季伯分屏 · 0.1.0-alpha4
+# 季伯分屏 · 0.2.0-alpha1
 
-## 本轮：设置包不再带可执行文件，页面类改由注入 Preferences 的 dylib 提供
-- 现场现象：alpha2、alpha3 装上都一样，设置里点进「季伯分屏」立即显示 `There was an error loading the preference bundle for 季伯分屏: (null)`，页面代码一次都没执行过。
-- alpha3 只处理了「依赖缺失」（去掉硬链的私有 `Preferences.framework` 和隐根包的 `libroothide`），现场证明这个判断不成立：依赖干净了，`[bundle load]` 依然失败。
-- 重新对照同一台机器上**确实能打开**的季伯状态栏（1.0.34+）：它的 `PreferenceBundles/JiboBatteryIcon.bundle` 里**只有 Info.plist、Root.plist 和图标，没有任何可执行文件**；`NSPrincipalClass` 指定的页面类编译在**注入 `com.apple.Preferences` 的 dylib**里。Preferences 加载 bundle 时只是读 plist、拿类名、在已加载的镜像里找类，全程不需要在设置进程里 dlopen 一个第三方 Mach-O。
-- 另一处差异：季伯归类的设置包确实有可执行文件，但它是 **ldid + entitlements**（`platform-application`、`com.apple.private.skip-library-validation`、`no-container`、`no-sandbox` 等）签名；alpha2/alpha3 的面板是 macOS `codesign` 的 ad-hoc 签名、无 entitlements。iOS 对 `dlopen` 进 Preferences 的第三方二进制有库校验，ad-hoc 无特权签名会被拒。
-- alpha4 两条一起改：① 新增 `JBSplitPrefs` tweak（filter `com.apple.Preferences`）承载 `JBSplitPrefsController`，bundle 只留 plist 和图标，`Info.plist` 不再写 `CFBundleExecutable`；② 两个 dylib 都由 Theos 用 **ldid + entitlements** 签名。页面用 `[super specifiers]` + `setSpecifiers:`，不写父类 `_specifiers` ivar；bundle 路径由 `dladdr` 从 dylib 位置推导，rootless/roothide 都适用。
-- 这只改设置页的加载方式，不改变分屏功能：scene 宿主、触摸、键盘、恢复仍全部未实机验证。
-- 用户指定的完整“季伯 / 分屏”图案仍用独有文件名 `JBSplitIcon-v2.png` 及 @2x/@3x，在设置 bundle 和 PreferenceLoader 入口目录各放一套。
-- 保留可关闭的赞助卡及 QQ 群 934601686。收款码不在公开仓库；本地完整包在封印 bundle 外另附旧版用户资源。
+## 本轮：分屏引擎重写（自己造 scene，不再借前台 App 的窗口）
+- 结论先摆明：0.1.x 的实现不可能工作。它做的是 `SBApplicationController → app.mainScene.hostManager → enableHostingForRequester:`，即"借"目标应用**已经存在**的那个窗口再挂一个宿主。iPhone 上一次只有一个前台 App，后台应用的 scene 会被系统断开，所以要么 `mainScene` 为空，要么挂出来的宿主视图是空的；`FBSceneHostWrapperView` 也只接受系统自己注册的宿主。
+- 0.2.0 改成按系统内部真正的做法：**给目标应用新造一个 scene，再把它的 `presentationView` 放进我们的面板**。调用链参考开源实现 FrontBoardAppLauncher（LiveContainer 的 MultitaskSupport 即基于它）：
+  `launchApplicationWithIdentifier:suspended:` → `RBSProcessHandle` → `FBProcessManager registerProcessForAuditToken:` → `FBSMutableSceneDefinition`（`FBSSceneIdentity` / `FBSSceneClientIdentity` / `UIApplicationSceneSpecification`）→ `UIMutableApplicationSceneSettings`（frame / foreground / level）→ `FBSceneManager createSceneWithDefinition:initialParameters:` → `scene.uiPresentationManager createPresenterWithIdentifier:` → `activate` → `presentationView`。
+- 面板尺寸变化时直接把新 frame 下发给 scene（`updateSettings:withTransitionContext:`），应用按面板真实大小重排，不再用 `transform` 整体缩放画面。
+- SpringBoard 侧 dylib 补齐了 `com.apple.frontboard.launchapplications`、`com.apple.runningboard.*`、`com.apple.backboard.client`、`QuartzCore.displayable-context`、`platform-application` 等权限，否则系统会拒绝创建别的应用的 scene。
+- 已知限制（与开源实现一致，必须真机确认）：单场景应用适配差；窗口在上层时键盘位置可能偏；关闭时要 `destroyScene` 并把我们自己拉起的进程 SIGTERM。本轮全部未实机验证。
+- 设置页：0.1.0-alpha5 起改为「无可执行文件的 PreferenceBundle + 注入 com.apple.Preferences 的页面类」，与同机可用的季伯状态栏同构；图标换成矢量稿出图的 29/58/87 三档（不再从 87px 缩）。
 
 **实验工程，不是已验证可用的分屏插件。** 目标 iOS 15.0–17.3.1；没有任一版本的真实双应用交互验收记录。即使 GitHub Actions 构建为绿色，也仅证明源码编译、包结构和签名检查通过，不证明场景、触摸、键盘和恢复可用。
 

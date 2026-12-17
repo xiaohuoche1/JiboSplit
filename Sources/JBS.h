@@ -53,6 +53,8 @@ static inline bool JBSCleanupFinishSession(JBSSession *session, uint64_t token,
 + (nullable NSString *)unavailableReason;
 - (instancetype)initWithBundleID:(NSString *)bundleID;
 - (void)startWithCompletion:(void (^)(NSError * _Nullable))completion;
+// 面板尺寸变化时同步 scene 的 frame，让应用按面板大小重新布局（不再整体缩放）。
+- (void)setPaneFrame:(CGRect)frame;
 // YES only after all owned native changes have been restored; NO is retryable.
 @property(nonatomic, readonly) BOOL recoveryFailed;
 - (BOOL)stop;
