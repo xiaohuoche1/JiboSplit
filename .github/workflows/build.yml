@@ -1,0 +1,83 @@
+name: JiboSplit dual experimental build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: jibosplit-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      HOMEBREW_NO_ANALYTICS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Portable regressions and metadata
+        run: |
+          set -euo pipefail
+          umask 022
+          mkdir -p dist
+          sh Tests/run.sh | tee dist/core-tests.log
+          python3 generate_metadata.py
+          git diff --exit-code -- JiboSplit.plist control Prefs/Resources layout/
+      - name: Packaging tools (bottles only)
+        run: |
+          set -euo pipefail
+          if ! command -v ldid >/dev/null || ! command -v dpkg-deb >/dev/null; then
+            brew install --force-bottle ldid dpkg 2>&1 | tee dist/packaging-tools.log
+          fi
+          command -v ldid
+          dpkg-deb --version | head -1
+      - name: Pinned RootHide Theos and Apple SDK
+        run: |
+          set -euo pipefail
+          export THEOS="$HOME/theos"
+          git init -q "$THEOS"
+          git -C "$THEOS" remote add origin https://github.com/roothide/theos.git
+          git -C "$THEOS" fetch --depth=1 origin 2a9e8847f54822c242f7efed039b632a9f92152c
+          git -C "$THEOS" checkout --detach FETCH_HEAD
+          test "$(git -C "$THEOS" rev-parse 'HEAD^{tree}')" = f04c0b38acbe20d2cf6756263cee05231f31f0e9
+          git -C "$THEOS" submodule update --init --recursive --depth 1
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          SDK_VER=$(xcrun --sdk iphoneos --show-sdk-version)
+          mkdir -p "$THEOS/sdks"
+          ln -sfn "$SDK_PATH" "$THEOS/sdks/iPhoneOS${SDK_VER}.sdk"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+          { sw_vers; xcodebuild -version; xcrun clang --version; echo "SDK $SDK_VER"; git -C "$THEOS" rev-parse HEAD; } | tee dist/toolchain.txt
+          git -C "$THEOS" submodule status --recursive > dist/theos-submodules.txt
+      - name: Requested rootless build
+        run: |
+          set -euo pipefail
+          rm -rf packages
+          make clean package THEOS_PACKAGE_SCHEME=rootless THEOS_PACKAGE_DEBUG=0 2>&1 | tee dist/rootless-build.log
+          python3 Tests/repack_deb.py rootless
+          python3 Tests/verify_deb.py dist/JiboSplit_0.1.0-alpha1_rootless.deb rootless 2>&1 | tee dist/rootless-verification.log
+      - name: Requested roothide build
+        run: |
+          set -euo pipefail
+          rm -rf packages
+          make clean package THEOS_PACKAGE_SCHEME=roothide THEOS_PACKAGE_DEBUG=0 2>&1 | tee dist/roothide-build.log
+          python3 Tests/repack_deb.py roothide
+          python3 Tests/verify_deb.py dist/JiboSplit_0.1.0-alpha1_roothide.deb roothide 2>&1 | tee dist/roothide-verification.log
+      - name: Source and honest status
+        run: |
+          set -euo pipefail
+          git archive --format=zip HEAD > dist/JiboSplit_0.1.0-alpha1_source.zip
+          cp README.md dist/
+          git rev-parse HEAD > dist/SOURCE_COMMIT
+          printf '%s\n' 'CI package checks passed. EXPERIMENTAL. No installation, scene hosting, touch, keyboard or recovery tested on a device. iOS 15.0-17.3.1 is a target, NOT validated compatibility.' > dist/STATUS.txt
+          (cd dist && shasum -a 256 JiboSplit_*.deb JiboSplit_*source.zip > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JiboSplit-experimental-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/
+          retention-days: 14
+          if-no-files-found: warn
