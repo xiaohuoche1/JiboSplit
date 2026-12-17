@@ -581,12 +581,12 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     JBSRect bounds=jr(self.stage.bounds); JBSInsets safe=[self safe];
     // Reserve a 44pt toolbar so close is never obscured by hosted app content.
     JBSRect usable=JBSUsableRect(bounds,safe);
+    double toolbar=fmin(44,usable.h);
     self.statusFill.frame=CGRectMake(0,0,bounds.w,usable.y+toolbar);
     self.statusFill.hidden=NO;
-    // 状态栏那条只做底色，不拦触摸：下拉控制中心要能从这里开始。
+    // 磨砂条只做材质，不拦触摸：下拉控制中心要能从这里开始。
     self.statusFill.userInteractionEnabled=NO;
     ((JBSStageView *)self.stage).topPassHeight=usable.y;
-    double toolbar=fmin(44,usable.h);
     CGFloat killW=fmin(64,usable.w);
     CGFloat closeW=fmin(72,usable.w);
     self.bar.frame=CGRectMake(usable.x,usable.y,MAX(0,usable.w-killW-closeW),toolbar);
