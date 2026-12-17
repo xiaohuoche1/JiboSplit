@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha33";
+static NSString *const JBSBuildTag = @"0.2.0-alpha34";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -254,6 +254,10 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [edge addGestureRecognizer:edgePan];
     self.edgeHot=edge;
     self.edgePan=edgePan;
+    UILongPressGestureRecognizer *edgeLong=[[UILongPressGestureRecognizer alloc]
+                                            initWithTarget:self action:@selector(toggleEdgeSide:)];
+    edgeLong.minimumPressDuration=0.45;
+    [edge addGestureRecognizer:edgeLong];
     [root.view addSubview:edge];
     // 短柄本体（只做视觉，不接事件）
     UIView *handle=[[UIView alloc] initWithFrame:CGRectMake(rightEdge ? hotW-8 : 4, hotH/2-24, 4, 48)];
@@ -666,7 +670,6 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.collapseTag.titleLabel.font=[UIFont systemFontOfSize:9];
     self.collapseTag.titleLabel.textAlignment=NSTextAlignmentCenter;
     [self.stage addSubview:self.collapseTag];
-    [self installKeyboardRelay];
     // 底部小白条：上滑退出分屏（热区在 Home 指示条上方，不抢系统手势）。
     self.exitHot=[UIView new];
     self.exitHot.backgroundColor=UIColor.clearColor;
@@ -712,6 +715,33 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 - (void)rememberSwipeHandleY:(CGFloat)y {
     CFPreferencesSetAppValue(CFSTR("SwipeEdgeY"), (__bridge CFPropertyListRef)@(y), CFSTR("com.jiboteng.split"));
     CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
+}
+
+// 长按短柄：左右换边，立刻生效并记住。
+- (void)toggleEdgeSide:(UILongPressGestureRecognizer *)g {
+    if (g.state!=UIGestureRecognizerStateBegan) return;
+    id pref=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("SwipeEdgeRight"),
+                                                            CFSTR("com.jiboteng.split"));
+    BOOL wasRight = pref ? [pref boolValue] : YES;
+    BOOL nowRight = !wasRight;
+    CFPreferencesSetAppValue(CFSTR("SwipeEdgeRight"), (__bridge CFPropertyListRef)@(nowRight),
+                             CFSTR("com.jiboteng.split"));
+    CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
+    [self placeEdgeHandleRight:nowRight];
+    UIImpactFeedbackGenerator *fb=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [fb impactOccurred];
+    JBSStatus(@"手势",nowRight ? @"短柄已换到右边缘" : @"短柄已换到左边缘");
+}
+
+- (void)placeEdgeHandleRight:(BOOL)right {
+    UIView *hot=self.edgeHot;
+    if (!hot) return;
+    CGSize screen=self.window.bounds.size;
+    CGFloat hotW=hot.bounds.size.width, hotH=hot.bounds.size.height;
+    CGFloat cy=hot.center.y;
+    hot.frame=CGRectMake(right ? screen.width-hotW : 0, cy-hotH/2, hotW, hotH);
+    UIView *handle=self.edgeHandle;
+    if (handle) handle.frame=CGRectMake(right ? hotW-8 : 4, hotH/2-24, 4, 48);
 }
 
 - (void)edgePan:(UIPanGestureRecognizer *)g {
