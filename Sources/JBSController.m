@@ -15,7 +15,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha22";
+static NSString *const JBSBuildTag = @"0.2.0-alpha23";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -507,6 +507,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
                 [hosted reattachIfEmpty];
         });
     }
+    [self watchSystemOverlays];
     [self layoutStage];
 }
 - (void)cornerPan:(UIPanGestureRecognizer *)gesture {
@@ -536,8 +537,39 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 }
 - (JBSInsets)safe {
     UIEdgeInsets i=self.window.safeAreaInsets;
+    if (i.top < 20) {
+        // 我们自己建的 overlay 窗口不是 App 窗口，safeAreaInsets 常常是 0，
+        // 结果顶栏压到状态栏上、还把下拉控制中心的手势区盖住。退到桌面窗口/状态栏高度。
+        for (UIWindow *w in UIApplication.sharedApplication.windows) {
+            if (w == self.window || w.isHidden) continue;
+            UIEdgeInsets other = w.safeAreaInsets;
+            if (other.top > i.top) { i = other; break; }
+        }
+        if (i.top < 20) {
+            CGFloat bar = UIApplication.sharedApplication.statusBarFrame.size.height;
+            i.top = bar >= 20 ? bar : 54;
+        }
+        if (i.bottom < 20) i.bottom = 34;
+    }
     return (JBSInsets){i.top,i.left,i.bottom,i.right};
 }
+
+// 控制中心/通知中心弹出来时把我们这一层收起来，否则它会盖在系统 UI 上面。
+- (void)watchSystemOverlays {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    for (NSString *name in @[@"SBControlCenterControllerWillPresentNotification",
+                             @"SBControlCenterPresentationDidBeginNotification",
+                             @"SBCoverSheetWillPresentNotification"]) {
+        [center addObserver:self selector:@selector(systemOverlayWillShow:) name:name object:nil];
+    }
+    for (NSString *name in @[@"SBControlCenterControllerDidDismissNotification",
+                             @"SBControlCenterPresentationDidEndNotification",
+                             @"SBCoverSheetDidDismissNotification"]) {
+        [center addObserver:self selector:@selector(systemOverlayDidHide:) name:name object:nil];
+    }
+}
+- (void)systemOverlayWillShow:(NSNotification *)note { self.stage.hidden = YES; }
+- (void)systemOverlayDidHide:(NSNotification *)note { self.stage.hidden = NO; }
 - (void)layoutStage {
     if (!self.stage) return;
     JBSRect bounds=jr(self.stage.bounds); JBSInsets safe=[self safe];
@@ -722,6 +754,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     if (secondStopped) self.second=nil;
     [self.stage removeFromSuperview]; self.stage=nil;
     self.paneA=nil; self.paneB=nil; self.bar=nil; self.closeButton=nil; self.killButton=nil;
+    [NSNotificationCenter.defaultCenter removeObserver:self];
     self.statusFill=nil; self.dividerPill=nil; self.resizeHandle=nil; self.divider=nil; self.grip=nil;
     BOOL restored=JBSCleanupFinishSession(&_session,token,firstStopped,secondStopped);
     self.recoveryFailed=!restored;
