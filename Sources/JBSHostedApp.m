@@ -103,7 +103,6 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
 @property(nonatomic) NSInteger pid;
 @property(nonatomic) BOOL launchedByUs;
 @property(nonatomic) CGRect paneFrame;
-@property(nonatomic) NSInteger sceneLevel;
 @end
 
 @implementation JBSHostedApp
