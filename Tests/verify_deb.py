@@ -71,7 +71,7 @@ def verify(deb,scheme):
         assert e['bundle']=='JBSplitPrefs' and e['label']==p['title']=='季伯分屏'
         assert e['detail']==info['NSPrincipalClass']=='JBSplitPrefsController'
         assert 'CFBundleExecutable' not in info,'bundle must stay binary-free'
-        assert e['icon']=='JBSplitIcon-v2.png' and info['CFBundleVersion']=='4'
+        assert e['icon']=='JBSplitIcon-v3.png' and info['CFBundleVersion']=='5'
         for name,size in [('JBSplitIcon-v3.png',29),('JBSplitIcon-v3@2x.png',58),('JBSplitIcon-v3@3x.png',87)]:
             b=(bundle/name).read_bytes()
             assert b[:8]==b'\x89PNG\r\n\x1a\n' and int.from_bytes(b[16:20],'big')==size and int.from_bytes(b[20:24],'big')==size
