@@ -580,7 +580,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         JBSHostedApp *h = weakHosted; typeof(self) self = weakSelf;
-        if (!self || !h || (h != self.first) && (h != self.second)) return;
+        if (!self || !h || !((h == self.first) || (h == self.second))) return;
         // contentState 到 2 才说明 App 自己的界面接上了；停在启动图时这里还是 1。
         if ([h sceneIsReady]) return;
         NSString *name = JBSAppDisplayName(h.bundleID);
