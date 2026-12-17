@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""CI package checks only; never installs or launches a package."""
+import hashlib, io, json, os, plistlib, subprocess, sys, tarfile, tempfile
+from pathlib import Path
+
+def run(*args):
+    r=subprocess.run(args,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,check=True)
+    print('$', ' '.join(map(str,args))); print(r.stdout.strip())
+    return r.stdout
+
+def verify(deb,scheme):
+    deb=Path(deb).resolve()
+    expected_arch={'rootless':'iphoneos-arm64','roothide':'iphoneos-arm64e'}[scheme]
+    arch=run('dpkg-deb','-f',str(deb),'Architecture').strip()
+    assert arch==expected_arch,(arch,expected_arch)
+    assert run('dpkg-deb','-f',str(deb),'Package').strip()=='com.jiboteng.split'
+    data=subprocess.check_output(['dpkg-deb','--fsys-tarfile',str(deb)])
+    with tarfile.open(fileobj=io.BytesIO(data),mode='r:') as tar:
+        members=tar.getmembers()
+        assert members and all(m.uid==0 and m.gid==0 for m in members),'non-root package owners'
+        assert not any(m.name.startswith('/') or '..' in Path(m.name).parts or m.issym() or m.islnk() for m in members),'unsafe archive paths'
+    with tempfile.TemporaryDirectory() as td:
+        run('dpkg-deb','-x',str(deb),td)
+        root=Path(td)/('var/jb' if scheme=='rootless' else '')
+        lib=root/'Library/MobileSubstrate/DynamicLibraries'
+        bundle=root/'Library/PreferenceBundles/JBSplitPrefs.bundle'
+        entry=root/'Library/PreferenceLoader/Preferences/JiboSplit.plist'
+        dylib=lib/'JiboSplit.dylib'; panel=bundle/'JBSplitPrefs'
+        for f in [dylib,panel,lib/'JiboSplit.plist',bundle/'Info.plist',bundle/'Root.plist',entry]:assert f.is_file(),f
+        assert plistlib.loads((lib/'JiboSplit.plist').read_bytes())=={'Filter':{'Bundles':['com.apple.springboard']}}
+        p=plistlib.loads((bundle/'Root.plist').read_bytes())
+        switches={r['key']:r for r in p['items'] if r.get('cell')=='PSSwitchCell'}
+        assert set(switches)=={'Enabled','ExperimentalConsent'}
+        assert all(r.get('default') is False for r in switches.values()),'unsafe default'
+        assert all(r['defaults']=='com.jiboteng.split' for r in switches.values())
+        assert plistlib.loads(entry.read_bytes())['entry']['bundle']=='JBSplitPrefs'
+        bins=[]
+        for binary in [dylib,panel]:
+            assert os.stat(binary).st_mode & 0o111, 'not executable'
+            slices=run('lipo','-archs',str(binary)).split()
+            assert set(slices)=={'arm64','arm64e'},slices
+            run('/usr/bin/codesign','--verify','--strict','--all-architectures','--verbose=2',str(binary))
+            run('/usr/bin/codesign','-d','--verbose=4',str(binary))
+            headers=run('otool','-hv',str(binary))
+            assert 'ARM64E' in headers.upper(),'arm64e header not present'
+            deps=run('otool','-L',str(binary))
+            assert '/Users/runner/' not in deps and 'theos/vendor' not in deps,'build path in load command'
+            for cpu in ['arm64','arm64e']:
+                commands=run('otool','-arch',cpu,'-l',str(binary))
+                assert 'LC_CODE_SIGNATURE' in commands
+                assert 'minos 15.0' in commands or 'version 15.0' in commands, 'wrong deployment target'
+            bins.append({'name':binary.name,'sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),'slices':slices})
+        run('/usr/bin/codesign','--verify','--strict','--all-architectures','--verbose=2',str(bundle))
+    print(json.dumps({'scheme':scheme,'deb_sha256':hashlib.sha256(deb.read_bytes()).hexdigest(),'native_binaries':bins,'package_checks':'PASS','device_tested':False},indent=2))
+
+if __name__=='__main__':
+    if len(sys.argv)!=3:raise SystemExit('usage: verify_deb.py file.deb rootless|roothide')
+    verify(*sys.argv[1:])
