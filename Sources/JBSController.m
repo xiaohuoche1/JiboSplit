@@ -1,4 +1,5 @@
 #import "JBS.h"
+#import "JBSAppPicker.h"
 #import "../Core/JBSLayout.h"
 #import "../Core/JBSSession.h"
 #import <objc/message.h>
@@ -265,18 +266,23 @@ static void JBSStatus(NSString *key, NSString *value) {
 - (void)askApps:(BOOL)floating {
     NSString *reason=[JBSHostedApp unavailableReason];
     if (reason) { [self showError:reason]; return; }
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"选择两个应用（工程版）" message:@"先分别正常打开两个应用，再输入各自 Bundle ID。不支持同一应用双开。不支持的系统将直接拒绝启动。" preferredStyle:UIAlertControllerStyleAlert];
-    for (NSString *placeholder in @[@"主应用 Bundle ID",@"第二应用 Bundle ID"]) [a addTextFieldWithConfigurationHandler:^(UITextField *t){t.placeholder=placeholder;t.autocorrectionType=UITextAutocorrectionTypeNo;t.autocapitalizationType=UITextAutocapitalizationTypeNone;}];
+    // SpringBoard 进程没有键盘焦点：对话框里的文本框点得进去但键盘不弹，
+    // 所以不再让用户手打 Bundle ID，改为列出已安装应用点选两次。
+    JBSAppPicker *picker=[JBSAppPicker new];
+    picker.modalPresentationStyle=UIModalPresentationOverFullScreen;
     __weak typeof(self) weak=self;
-    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x){[weak restoreKey];}]];
-    __weak UIAlertController *input=a;
-    [a addAction:[UIAlertAction actionWithTitle:@"实验启动" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){
-        NSString *first=[input.textFields[0].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        NSString *second=[input.textFields[1].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        [weak restoreKey];
-        dispatch_async(dispatch_get_main_queue(),^{[weak startFirst:first second:second floating:floating];});
-    }]];
-    [self present:a];
+    picker.onCancel=^{
+        typeof(self) s=weak; if (!s) return;
+        [s.window.rootViewController dismissViewControllerAnimated:YES completion:^{ [s restoreKey]; }];
+    };
+    picker.onPick=^(NSString *first,NSString *second){
+        typeof(self) s=weak; if (!s) return;
+        [s.window.rootViewController dismissViewControllerAnimated:NO completion:^{
+            [s restoreKey];
+            [s startFirst:first second:second floating:floating];
+        }];
+    };
+    [self present:picker];
 }
 - (void)startFirst:(NSString *)a second:(NSString *)b floating:(BOOL)floating {
     if (![self optedIn]) return;
