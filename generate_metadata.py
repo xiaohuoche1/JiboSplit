@@ -3,9 +3,9 @@ import base64, hashlib, plistlib, shutil
 p=Path(__file__).resolve().parent
 
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
-DEBIAN_VERSION='0.2.0~alpha23'
-FILE_VERSION='0.2.0-alpha23'
-BUNDLE_VERSION='23'
+DEBIAN_VERSION='0.2.0~alpha24'
+FILE_VERSION='0.2.0-alpha24'
+BUNDLE_VERSION='24'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
@@ -56,19 +56,20 @@ add_plist(BUNDLE_DIR+'/Info.plist',{
     'NSPrincipalClass':PREFS_CLASS})
 base={'defaults':'com.jiboteng.split','PostNotification':'com.jiboteng.split/preferences'}
 add_plist(BUNDLE_DIR+'/Root.plist',{'title':'季伯分屏','items':[
-    {'cell':'PSGroupCell','footerText':'实验工程：编译与包校验状态请查看对应构建日志；未验证任何 iOS 版本上的真实双应用显示、触摸、键盘和恢复。不是可用发行版。双模式布局测试不能证明系统兼容。'},
+    {'cell':'PSGroupCell','footerText':'实验工程：真实双应用显示、触摸与恢复都还在真机验证中。编译与包校验结果请看对应构建日志。'},
+    {'cell':'PSGroupCell','label':'功能','footerText':'两项都开启并且解锁后，桌面上会出现“分屏”按钮。'},
     dict(base,cell='PSSwitchCell',label='启用（默认关闭）',key='Enabled',default=False),
     dict(base,cell='PSSwitchCell',label='我了解未实机验证的风险',key='ExperimentalConsent',default=False),
+    {'cell':'PSGroupCell','label':'交互','footerText':'整屏渲染：不跟随窗口的 App 也能完整显示；关掉则由 App 自己按窗口重排，画面更清晰。'},
+    dict(base,cell='PSSwitchCell',label='应用按整屏渲染再缩放',key='FullScreenRender',default=True),
     dict(base,cell='PSSwitchCell',label='应用列表用系统输入法',key='UseSystemKeyboard',default=False),
-    dict(base,cell='PSSwitchCell',label='应用按整屏渲染再缩放（不跟随窗口的 App 也能完整显示）',key='FullScreenRender',default=True),
-    dict(base,cell='PSSwitchCell',label='启动前先结束应用旧进程（部分应用会注销，谨慎开启）',key='KillBeforeLaunch',default=False),
-    {'cell':'PSGroupCell','footerText':'仅在可恢复的测试设备使用。两项均开启且解锁后桌面上出现“分屏”按钮；点按钮后从已安装应用列表里点选两个不同应用（不支持同一应用双开）。私有接口不匹配直接拒绝，不提供截图替代。'},
+    dict(base,cell='PSSwitchCell',label='启动前结束应用旧进程（部分应用会注销）',key='KillBeforeLaunch',default=False),
+    {'cell':'PSGroupCell','label':'使用方式','footerText':'上下分屏：拖动中间细线调比例（松手吸附对半/三七），双击回到对半。悬浮小窗：按住窗口顶部拖动，右下角缩放，位置和尺寸会记住。'},
     {'cell':'PSStaticTextCell','label':'模式','default':'上下分屏 / 悬浮小窗'},
-    {'cell':'PSStaticTextCell','label':'目标系统（非已验证）','default':'15.0–17.3.1'},
-    {'cell':'PSGroupCell','footerText':'锁屏、旋转、关闭或禁用触发恢复尝试；私有接口异常可能仍需注销。Rootless 与 RootHide 只解决打包路径，不代表所有系统具备注入环境。'},
+    {'cell':'PSStaticTextCell','label':'目标系统（非已验证）','default':'iOS 15.0–17.3.1'},
     {'cell':'PSGroupCell','label':'运行状态','id':'statusGroup','footerText':'这里显示 SpringBoard 侧最后一次回写。若始终显示“尚无回写”，说明插件没有进入 SpringBoard —— 先注销一次桌面。'},
     {'cell':'PSButtonCell','label':'刷新状态（并让按钮重新出现）','action':'refreshStatus'},
-    {'cell':'PSGroupCell','label':'支持与交流','footerText':'赞助完全自愿，不影响功能。QQ群：934601686；未安装 QQ 时会尝试打开 QQ 群网页。'},
+    {'cell':'PSGroupCell','label':'帮助与交流','footerText':'赞助完全自愿，不影响功能。QQ群：934601686；未安装 QQ 时会尝试打开 QQ 群网页。'},
     {'cell':'PSButtonCell','label':'赞助一下（喝杯饮料）','action':'showSponsor'},
     {'cell':'PSButtonCell','label':'加入 QQ 群（934601686）','action':'joinQQGroup'}]})
 add_plist('layout/Library/PreferenceLoader/Preferences/JiboSplit.plist',{'entry':{
@@ -92,6 +93,6 @@ def generate():
         f.write_bytes(plistlib.dumps(data,fmt=plistlib.FMT_XML,sort_keys=False))
     (p/'control').write_text(CONTROL)
     (p/'dist').mkdir(exist_ok=True)
-    print('Generated 0.2.0-alpha23 metadata and icons; no packages installed.')
+    print('Generated 0.2.0-alpha24 metadata and icons; no packages installed.')
 
 if __name__=='__main__': generate()

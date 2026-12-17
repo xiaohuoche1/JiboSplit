@@ -15,7 +15,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha23";
+static NSString *const JBSBuildTag = @"0.2.0-alpha24";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -442,7 +442,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
     [b setTitle:text forState:UIControlStateNormal];
     [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    b.backgroundColor=UIColor.systemIndigoColor;
+    b.titleLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    b.backgroundColor=UIColor.clearColor;   // 底色交给磨砂层
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside]; return b;
 }
 - (void)buildStage {
@@ -471,20 +472,19 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [self.divider addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragDivider:)]];
     [self.stage addSubview:self.divider];
     self.bar=[self button:@"拖动 · 切换模式" action:@selector(toggleMode)];
-    self.bar.backgroundColor=[UIColor colorWithRed:0.30 green:0.33 blue:0.78 alpha:1.0];
-    self.bar.layer.cornerRadius=0;
+    self.bar.backgroundColor=UIColor.clearColor;
     [self.bar addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragWindow:)]];
     self.closeButton=[self button:@"关闭" action:@selector(closeSession)];
-    self.closeButton.backgroundColor=[UIColor colorWithRed:0.30 green:0.33 blue:0.78 alpha:1.0];
-    self.closeButton.layer.cornerRadius=0;
-    self.killButton=[self button:@"杀进程" action:@selector(killHostedProcesses)];
-    self.killButton.backgroundColor=UIColor.systemRedColor;
+    self.closeButton.backgroundColor=UIColor.clearColor;
+    self.killButton=[self button:@"结束进程" action:@selector(killHostedProcesses)];
+    [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
     self.resizeHandle=[self button:@"↘" action:@selector(noop)];
     self.resizeHandle.titleLabel.font=[UIFont systemFontOfSize:12];
     self.resizeHandle.layer.cornerRadius=6;
     [self.resizeHandle addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(resizeWindow:)]];
-    self.statusFill=[UIView new];
-    self.statusFill.backgroundColor=[UIColor colorWithRed:0.30 green:0.33 blue:0.78 alpha:1.0];
+    // 原生轻磨砂：一条材质条从屏幕顶一直铺到工具条底部，状态栏和按钮都融在里面。
+    self.statusFill=[UIVisualEffectView new];
+    ((UIVisualEffectView *)self.statusFill).effect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark];
     self.statusFill.userInteractionEnabled=NO;
     [self.stage addSubview:self.statusFill];
     [self.stage addSubview:self.bar]; [self.stage addSubview:self.closeButton];
@@ -493,6 +493,12 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     double winW=MIN(MAX(screen.width*0.68,220),screen.width-40);
     // 保持屏幕比例，App 排版不会被拉扁或裁切。
     self.floatingFrame=CGRectMake((screen.width-winW)/2,screen.height*0.22,winW,winW*(screen.height/screen.width));
+    // 记住上次的位置和尺寸。
+    id saved=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("FloatingFrame"), CFSTR("com.jiboteng.split"));
+    if ([saved isKindOfClass:NSString.class]) {
+        CGRect restored=CGRectFromString(saved);
+        if (restored.size.width > 120 && restored.size.height > 120) self.floatingFrame=restored;
+    }
     self.launcher.hidden=YES;
     // 挂到窗口本体上（不是 rootViewController.view），这样单窗模式把触摸透回桌面时
     // 事件能正常交给下一层窗口。
@@ -575,7 +581,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     JBSRect bounds=jr(self.stage.bounds); JBSInsets safe=[self safe];
     // Reserve a 44pt toolbar so close is never obscured by hosted app content.
     JBSRect usable=JBSUsableRect(bounds,safe);
-    self.statusFill.frame=CGRectMake(0,0,bounds.w,usable.y);
+    self.statusFill.frame=CGRectMake(0,0,bounds.w,usable.y+toolbar);
     self.statusFill.hidden=NO;
     // 状态栏那条只做底色，不拦触摸：下拉控制中心要能从这里开始。
     self.statusFill.userInteractionEnabled=NO;
@@ -591,12 +597,30 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         // 单应用悬浮：窗口按屏幕比例自适应，按住顶部条即可拖动，右下角缩放。
         self.floatingFrame=[self fitFloating:self.floatingFrame];
         self.paneA.frame=self.floatingFrame;
-        self.paneA.layer.cornerRadius=14;
+        self.paneA.layer.cornerRadius=22;
+        self.paneA.layer.cornerCurve=kCACornerCurveContinuous;
+        self.paneA.layer.borderWidth=0.5;
+        self.paneA.layer.borderColor=[UIColor colorWithWhite:1 alpha:0.22].CGColor;
+        self.paneA.layer.shadowColor=UIColor.blackColor.CGColor;
+        self.paneA.layer.shadowOpacity=0.22;
+        self.paneA.layer.shadowRadius=18;
+        self.paneA.layer.shadowOffset=CGSizeMake(0,8);
+        self.paneA.clipsToBounds=YES;
         self.divider.hidden=YES; self.resizeHandle.hidden=NO;
         CGRect f=self.floatingFrame;
         self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-26,CGRectGetMaxY(f)-26,26,26);
+        // 悬浮窗只留一条短横条拖动，不再压一整条粗标题栏。
         self.grip.hidden=NO;
-        self.grip.frame=CGRectMake(0,0,f.size.width,28);
+        self.grip.frame=CGRectMake(0,0,f.size.width,26);
+        self.bar.hidden=YES;
+        self.closeButton.frame=CGRectMake(CGRectGetMaxX(f)-34, CGRectGetMinY(f)+6, 28, 28);
+        self.closeButton.layer.cornerRadius=14;
+        self.closeButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
+        [self.closeButton setTitle:@"✕" forState:UIControlStateNormal];
+        self.killButton.frame=CGRectMake(CGRectGetMinX(f)+6, CGRectGetMinY(f)+6, 28, 28);
+        self.killButton.layer.cornerRadius=14;
+        self.killButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
+        [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
         self.bar.enabled=NO;   // 标题条只显示状态，不再"点一下就关"
         [self.bar setTitle:[NSString stringWithFormat:@"%@ · 按住窗顶拖动",
                             JBSAppDisplayName(self.first.bundleID)] forState:UIControlStateNormal];
@@ -615,13 +639,20 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         self.grip.hidden=YES;
         [self.bar setTitle:@"拖动小窗 · 点此分屏" forState:UIControlStateNormal];
     } else {
-        JBSLayout layout=JBSSplitLayout(bounds,safe,self.ratio,22);
+        JBSLayout layout=JBSSplitLayout(bounds,safe,self.ratio,3);
         self.paneA.frame=cg(layout.first); self.paneB.frame=cg(layout.second);
         self.divider.frame=cg(layout.divider); self.divider.hidden=NO;
         self.dividerPill.frame=CGRectMake((self.divider.bounds.size.width-44)/2,
                                           (self.divider.bounds.size.height-3)/2,44,3);
         self.paneB.layer.cornerRadius=0; self.resizeHandle.hidden=YES;
         self.grip.hidden=YES;
+        self.bar.hidden=NO;
+        self.closeButton.backgroundColor=UIColor.clearColor;
+        self.closeButton.layer.cornerRadius=0;
+        [self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];
+        self.killButton.backgroundColor=UIColor.clearColor;
+        self.killButton.layer.cornerRadius=0;
+        [self.killButton setTitle:@"结束进程" forState:UIControlStateNormal];
         self.bar.enabled=NO;   // 分屏不再提供切换按钮，标题只显示两个应用名
         [self.bar setTitle:[NSString stringWithFormat:@"%@  ⇅  %@",
                             JBSAppDisplayName(self.first.bundleID),
@@ -698,15 +729,36 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 }
 - (void)dragDivider:(UIPanGestureRecognizer *)g {
     CGPoint delta=[g translationInView:self.stage];
-    double h=MAX(1,self.stage.bounds.size.height-[self safe].top-[self safe].bottom-44-22);
-    self.ratio=JBSClamp(self.ratio+delta.y/h,.25,.75);
-    [g setTranslation:CGPointZero inView:self.stage]; [self layoutStage];
+    double h=MAX(1,self.stage.bounds.size.height-[self safe].top-[self safe].bottom-44-3);
+    self.ratio=JBSClamp(self.ratio+delta.y/h,.15,.85);
+    [g setTranslation:CGPointZero inView:self.stage];
+    if (g.state==UIGestureRecognizerStateEnded) {
+        // 松手吸附到对半 / 三七 / 七三，别停在别扭的比例上。
+        for (NSNumber *target in @[@0.3,@0.5,@0.7])
+            if (fabs(self.ratio-target.doubleValue) < 0.06) { self.ratio=target.doubleValue; break; }
+    }
+    [self layoutStage];
 }
+
+// 双击分隔条回到对半。
+- (void)resetDivider:(UITapGestureRecognizer *)g {
+    if (g.state!=UIGestureRecognizerStateEnded) return;
+    self.ratio=0.5; [self layoutStage];
+}
+- (void)rememberFloatingFrame {
+    CFPreferencesSetAppValue(CFSTR("FloatingFrame"),
+                             (__bridge CFStringRef)NSStringFromCGRect(self.floatingFrame),
+                             CFSTR("com.jiboteng.split"));
+    CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
+}
+
 - (void)dragWindow:(UIPanGestureRecognizer *)g {
     if (!self.floating) return;
     CGPoint d=[g translationInView:self.stage];
     self.floatingFrame=CGRectOffset(self.floatingFrame,d.x,d.y);
-    [g setTranslation:CGPointZero inView:self.stage]; [self layoutStage];
+    [g setTranslation:CGPointZero inView:self.stage];
+    if (g.state==UIGestureRecognizerStateEnded) [self rememberFloatingFrame];
+    [self layoutStage];
 }
 // 悬浮窗统一按屏幕比例：App 整屏渲染后缩进来刚好铺满，不会出现大黑边。
 - (CGFloat)floatingRatio {
@@ -739,6 +791,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     CGFloat cap = MIN(area.size.width - 8, (area.size.height - 8) / ratio);
     CGFloat w = JBSClamp(r.size.width + d.x, 170, cap);
     self.floatingFrame = CGRectMake(r.origin.x, r.origin.y, w, w * ratio);
+    if (g.state==UIGestureRecognizerStateEnded) [self rememberFloatingFrame];
     [self layoutStage];
 }
 - (BOOL)stopSession {
