@@ -60,8 +60,8 @@ def verify(deb,scheme):
             assert set(slices)=={'arm64','arm64e'},slices
             run('/usr/bin/codesign','--verify','--strict','--all-architectures','--verbose=2',str(binary))
             run('/usr/bin/codesign','-d','--verbose=4',str(binary))
-            headers=run('otool','-hv',str(binary))
-            assert 'ARM64E' in headers.upper(),'arm64e header not present'
+            headers=run('otool','-arch','arm64e','-hv',str(binary))
+            assert re.search(r'(?m)^MH_MAGIC_64\s+ARM64\s+E\s', headers) or 'ARM64E' in headers.upper(), 'arm64e header not present'
             deps=run('otool','-L',str(binary))
             assert '/Users/runner/' not in deps and 'theos/vendor' not in deps,'build path in load command'
             for cpu in ['arm64','arm64e']:
