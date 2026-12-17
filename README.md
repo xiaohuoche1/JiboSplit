@@ -1,10 +1,12 @@
-# 季伯分屏 · 0.1.0-alpha3
+# 季伯分屏 · 0.1.0-alpha4
 
-## 本轮：去掉设置页 bundle 的加载期硬依赖
-- 现场现象：设置里能进入「季伯分屏」，页面直接显示 `There was an error loading the preference bundle ... (null)`，即 Preferences 在 `[bundle load]` 阶段失败，页面代码一次都没执行。
-- 对比同一台设备上已能正常打开的设置页（季伯灯 / 时间卡片 / 季伯归类），它们的面板都只用系统 Foundation/UIKit，`PSListController` 由 dyld 在运行时查找，并且 roothide 包不给面板挂 `libroothide`。alpha2 的面板两者都反着来：硬链接私有 `Preferences.framework`，并在隐根包里附加 `@loader_path/.jbroot/usr/lib/libroothide.dylib`。
-- alpha3 的改动：面板改为 `-undefined dynamic_lookup`，只链 Foundation/UIKit；隐根包不再给设置面板加 `libroothide`；页面改用自有 `_jbsRows` 数组，不再用 `class_getInstanceVariable` 反射父类 `_specifiers` 写入；Info.plist 补齐 `CFBundleInfoDictionaryVersion`/`CFBundleSignature`/`MinimumOSVersion` 等标准键；不再用 macOS codesign 二次封装整个 bundle，签名只由 Theos 在链接时完成。
-- 这些改动只处理“加载期依赖”，不改变分屏功能：scene 宿主、触摸、键盘、恢复仍全部未实机验证。不能保证本次面板一定能打开；如果仍失败，下一步是取 Preferences 的 dlopen 报错原文而不是继续猜。
+## 本轮：设置包不再带可执行文件，页面类改由注入 Preferences 的 dylib 提供
+- 现场现象：alpha2、alpha3 装上都一样，设置里点进「季伯分屏」立即显示 `There was an error loading the preference bundle for 季伯分屏: (null)`，页面代码一次都没执行过。
+- alpha3 只处理了「依赖缺失」（去掉硬链的私有 `Preferences.framework` 和隐根包的 `libroothide`），现场证明这个判断不成立：依赖干净了，`[bundle load]` 依然失败。
+- 重新对照同一台机器上**确实能打开**的季伯状态栏（1.0.34+）：它的 `PreferenceBundles/JiboBatteryIcon.bundle` 里**只有 Info.plist、Root.plist 和图标，没有任何可执行文件**；`NSPrincipalClass` 指定的页面类编译在**注入 `com.apple.Preferences` 的 dylib**里。Preferences 加载 bundle 时只是读 plist、拿类名、在已加载的镜像里找类，全程不需要在设置进程里 dlopen 一个第三方 Mach-O。
+- 另一处差异：季伯归类的设置包确实有可执行文件，但它是 **ldid + entitlements**（`platform-application`、`com.apple.private.skip-library-validation`、`no-container`、`no-sandbox` 等）签名；alpha2/alpha3 的面板是 macOS `codesign` 的 ad-hoc 签名、无 entitlements。iOS 对 `dlopen` 进 Preferences 的第三方二进制有库校验，ad-hoc 无特权签名会被拒。
+- alpha4 两条一起改：① 新增 `JBSplitPrefs` tweak（filter `com.apple.Preferences`）承载 `JBSplitPrefsController`，bundle 只留 plist 和图标，`Info.plist` 不再写 `CFBundleExecutable`；② 两个 dylib 都由 Theos 用 **ldid + entitlements** 签名。页面用 `[super specifiers]` + `setSpecifiers:`，不写父类 `_specifiers` ivar；bundle 路径由 `dladdr` 从 dylib 位置推导，rootless/roothide 都适用。
+- 这只改设置页的加载方式，不改变分屏功能：scene 宿主、触摸、键盘、恢复仍全部未实机验证。
 - 用户指定的完整“季伯 / 分屏”图案仍用独有文件名 `JBSplitIcon-v2.png` 及 @2x/@3x，在设置 bundle 和 PreferenceLoader 入口目录各放一套。
 - 保留可关闭的赞助卡及 QQ 群 934601686。收款码不在公开仓库；本地完整包在封印 bundle 外另附旧版用户资源。
 
@@ -24,7 +26,7 @@ make clean package THEOS_PACKAGE_SCHEME=rootless THEOS_PACKAGE_DEBUG=0
 make clean package THEOS_PACKAGE_SCHEME=roothide THEOS_PACKAGE_DEBUG=0
 ```
 
-构建前执行普通 C11 与 UBSan 回归（含失败清理所有权、停止重试和阻止会话覆盖），另运行部署版本/平台负样本检查；构建后用 Apple codesign 严格验证 arm64 / arm64e、逐加载命令精确解析的 15.0 deployment target、包路径、root:root 所有权、默认关闭的开关、SpringBoard 注入过滤。重打包不改动态库字节。
+构建前执行普通 C11 与 UBSan 回归（含失败清理所有权、停止重试和阻止会话覆盖），另运行部署版本/平台负样本检查；构建后用 `lipo`/`otool`/`nm` 检查双切片 arm64+arm64e、逐加载命令精确解析的 15.0 deployment target、包路径、root:root 所有权、默认关闭的开关、两个注入过滤，并断言设置 bundle 内**不含任何 Mach-O**、面板 dylib 里确实定义了页面类且只把 `PSListController` 留作未定义符号。重打包不改动态库字节。
 
 Artifacts 包含两份 DEB、源码 ZIP、构建日志、签名检查、工具链与源码提交记录；失败时只上传已经产生的日志或文件，不能将失败构建残留包当作验收通过。未配置自动发布 Release / 软件源，不进行设备安装或注入。
 

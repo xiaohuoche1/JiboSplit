@@ -3,15 +3,17 @@ import base64, hashlib, plistlib, shutil, subprocess
 p=Path(__file__).resolve().parent
 
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
-DEBIAN_VERSION='0.1.0~alpha3'
-FILE_VERSION='0.1.0-alpha3'
-BUNDLE_VERSION='3'
+DEBIAN_VERSION='0.1.0~alpha4'
+FILE_VERSION='0.1.0-alpha4'
+BUNDLE_VERSION='4'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
+BUNDLE_DIR='layout/Library/PreferenceBundles/JBSplitPrefs.bundle'
+
 def generate_icons():
     # User-selected artwork; preserve the full square composition at all scales.
-    resources=p/'Prefs/Resources'; resources.mkdir(parents=True,exist_ok=True)
+    resources=p/BUNDLE_DIR; resources.mkdir(parents=True,exist_ok=True)
     icon=base64.b64decode((p/'Assets/SettingsIcon87.b64').read_text(),validate=False)
     assert hashlib.sha256(icon).hexdigest()=='67384e330e0f63d2427957be49bfa096cb2434686430dca6e1230bb3cd6e8119'
     source=resources/'JBSplitIcon-v2@3x.png'; source.write_bytes(icon)
@@ -34,22 +36,27 @@ def generate_icons():
 def add_plist(path, data):
     PLISTS[path]=data
 
-add_plist('JiboSplit.plist',{'Filter':{'Bundles':['com.apple.springboard']}})
-add_plist('Prefs/Resources/Info.plist',{
-    'CFBundleDevelopmentRegion':'English',
+# Injection filters: SpringBoard runtime and the Preferences page dylib.
+add_plist('layout/Library/MobileSubstrate/DynamicLibraries/JiboSplit.plist',
+          {'Filter':{'Bundles':['com.apple.springboard']}})
+add_plist('layout/Library/MobileSubstrate/DynamicLibraries/JBSplitPrefs.plist',
+          {'Filter':{'Bundles':['com.apple.Preferences']}})
+
+# The bundle carries NO executable on purpose: Preferences finds NSPrincipalClass
+# in the injected JBSplitPrefs.dylib, so nothing inside the bundle has to dlopen.
+add_plist(BUNDLE_DIR+'/Info.plist',{
+    'CFBundleDevelopmentRegion':'zh_CN',
     'CFBundleDisplayName':'季伯分屏',
-    'CFBundleExecutable':'JBSplitPrefs',
     'CFBundleIdentifier':'com.jiboteng.split.prefs',
     'CFBundleInfoDictionaryVersion':'6.0',
-    'CFBundleName':'JBSplitPrefs',
+    'CFBundleName':'季伯分屏',
     'CFBundlePackageType':'BNDL',
     'CFBundleShortVersionString':'0.1.0',
     'CFBundleSignature':'????',
     'CFBundleVersion':BUNDLE_VERSION,
-    'MinimumOSVersion':'15.0',
     'NSPrincipalClass':PREFS_CLASS})
 base={'defaults':'com.jiboteng.split','PostNotification':'com.jiboteng.split/preferences'}
-add_plist('Prefs/Resources/Root.plist',{'title':'季伯分屏','items':[
+add_plist(BUNDLE_DIR+'/Root.plist',{'title':'季伯分屏','items':[
     {'cell':'PSGroupCell','footerText':'实验工程：编译与包校验状态请查看对应构建日志；未验证任何 iOS 版本上的真实双应用显示、触摸、键盘和恢复。不是可用发行版。双模式布局测试不能证明系统兼容。'},
     dict(base,cell='PSSwitchCell',label='启用（默认关闭）',key='Enabled',default=False),
     dict(base,cell='PSSwitchCell',label='我了解未实机验证的风险',key='ExperimentalConsent',default=False),
@@ -81,6 +88,6 @@ def generate():
         f.write_bytes(plistlib.dumps(data,fmt=plistlib.FMT_XML,sort_keys=False))
     (p/'control').write_text(CONTROL)
     (p/'dist').mkdir(exist_ok=True)
-    print('Generated alpha3 metadata and icons; no packages installed.')
+    print('Generated alpha4 metadata and icons; no packages installed.')
 
 if __name__=='__main__': generate()

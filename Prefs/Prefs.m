@@ -2,23 +2,31 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
-#import "PSListController.h"
+#include <dlfcn.h>
+#include "PSListController.h"
 
-// A real class in __objc_classlist lets NSBundle and Preferences discover the
-// page through NSPrincipalClass and detail. No one-shot constructor registration.
-//
-// alpha3: PSListController is resolved by dyld at load time (-undefined
-// dynamic_lookup) instead of a hard LC_LOAD_DYLIB on the private Preferences
-// framework, and the page keeps its own specifier array instead of writing the
-// superclass ivar. Those are the only load-time differences this bundle had
-// versus the panels that already load on device.
-@interface JBSplitPrefsController : PSListController {
-    NSMutableArray *_jbsRows;
-}
+// alpha4: this class lives in a dylib injected into com.apple.Preferences, and
+// the PreferenceBundle only ships Info.plist + Root.plist + icons (no binary).
+// That is the pattern already loading on device (季伯状态栏 1.0.34+): there is
+// nothing inside the bundle to dlopen, NSPrincipalClass resolves from this
+// injected image, so bundle loading cannot fail the way it did before.
+@interface JBSplitPrefsController : PSListController
 @end
 static NSBundle *panel;
 static char sponsorKey;
 static NSBundle *panelBundle(void) {
+    if (panel && [panel pathForResource:@"Root" ofType:@"plist"]) return panel;
+    // <jbroot>/Library/MobileSubstrate/DynamicLibraries/JBSplitPrefs.dylib
+    //   → <jbroot>/Library/PreferenceBundles/JBSplitPrefs.bundle
+    Dl_info info;
+    if (dladdr((void *)&panelBundle,&info) && info.dli_fname) {
+        NSString *dylib=[NSString stringWithUTF8String:info.dli_fname];
+        NSString *library=[[[dylib stringByDeletingLastPathComponent] stringByDeletingLastPathComponent]
+                           stringByDeletingLastPathComponent];
+        NSString *path=[library stringByAppendingPathComponent:@"PreferenceBundles/JBSplitPrefs.bundle"];
+        NSBundle *found=[NSBundle bundleWithPath:path];
+        if (found) panel=found;
+    }
     if (!panel) panel=[NSBundle bundleForClass:JBSplitPrefsController.class];
     return panel;
 }
@@ -39,12 +47,12 @@ static void closeSponsor(id object,SEL cmd) {
 static void showSponsor(id object,SEL cmd) {
     UIViewController *page=(UIViewController *)object;
     if (page.presentedViewController) return;
-    panel=panelBundle();
-    UIImage *image=[UIImage imageNamed:@"SponsorQR.png" inBundle:panel compatibleWithTraitCollection:nil];
+    NSBundle *owner=panelBundle();
+    UIImage *image=[UIImage imageNamed:@"SponsorQR.png" inBundle:owner compatibleWithTraitCollection:nil];
     if (!image) {
         // Private payment artwork is added locally OUTSIDE the sealed bundle.
         // Derive the Library path from the loaded bundle: works with both schemes.
-        NSString *library=[[panel.bundlePath stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
+        NSString *library=[[owner.bundlePath stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
         NSString *path=[library stringByAppendingPathComponent:@"PreferenceLoader/Preferences/JiboSplit/SponsorQR.png"];
         image=[UIImage imageWithContentsOfFile:path];
     }
@@ -118,13 +126,16 @@ static void joinQQ(id object,SEL cmd) {
 @implementation JBSplitPrefsController
 - (NSBundle *)bundle { return panelBundle(); }
 - (NSArray *)specifiers {
-    // Own array, never the superclass cache: PSListController resets that cache
-    // while reloading, and a subclass must not write it through a guessed offset.
-    if (!_jbsRows) {
-        NSArray *loaded=[(PSListController *)self loadSpecifiersFromPlistName:@"Root" target:self];
-        _jbsRows=[loaded mutableCopy];
+    // Read through the superclass getter so setSpecifiers: and reloads stay in
+    // sync; this class never writes the private _specifiers ivar itself.
+    NSArray *existing=[super specifiers];
+    if ([existing isKindOfClass:[NSArray class]] && existing.count) return existing;
+    NSArray *loaded=[(PSListController *)self loadSpecifiersFromPlistName:@"Root" target:self];
+    if (loaded.count) {
+        [self setSpecifiers:loaded];
+        return loaded;
     }
-    return _jbsRows;
+    return existing;
 }
 - (void)showSponsor { showSponsor(self,_cmd); }
 - (void)closeSponsorPanel { closeSponsor(self,_cmd); }

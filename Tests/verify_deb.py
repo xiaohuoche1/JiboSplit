@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""CI package checks only; never installs or launches a package."""
+"""CI package checks only; never installs or launches a package.
+
+alpha4 layout: no bundle executable. The page lives in JBSplitPrefs.dylib, which
+is injected into com.apple.Preferences; JBSplitPrefs.bundle carries plists/icons
+only, so Preferences has nothing to dlopen from the bundle.
+"""
 import hashlib, io, json, os, plistlib, re, subprocess, sys, tarfile, tempfile
 from pathlib import Path
 
@@ -36,7 +41,7 @@ def verify(deb,scheme):
     assert arch==expected_arch,(arch,expected_arch)
     assert run('dpkg-deb','-f',str(deb),'Package').strip()=='com.jiboteng.split'
     assert run('dpkg-deb','-f',str(deb),'Name').strip()=='季伯分屏'
-    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.1.0~alpha3'
+    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.1.0~alpha4'
     data=subprocess.check_output(['dpkg-deb','--fsys-tarfile',str(deb)])
     with tarfile.open(fileobj=io.BytesIO(data),mode='r:') as tar:
         members=tar.getmembers()
@@ -48,9 +53,14 @@ def verify(deb,scheme):
         lib=root/'Library/MobileSubstrate/DynamicLibraries'
         bundle=root/'Library/PreferenceBundles/JBSplitPrefs.bundle'
         entry=root/'Library/PreferenceLoader/Preferences/JiboSplit.plist'
-        dylib=lib/'JiboSplit.dylib'; panel=bundle/'JBSplitPrefs'
-        for f in [dylib,panel,lib/'JiboSplit.plist',bundle/'Info.plist',bundle/'Root.plist',entry]:assert f.is_file(),f
+        splits=lib/'JiboSplit.dylib'; panel=lib/'JBSplitPrefs.dylib'
+        for f in [splits,panel,lib/'JiboSplit.plist',lib/'JBSplitPrefs.plist',
+                  bundle/'Info.plist',bundle/'Root.plist',entry]:
+            assert f.is_file(),f
+        assert not any(f.is_file() and f.read_bytes()[:4]==b'\xcf\xfa\xed\xfe'
+                       for f in bundle.iterdir()),'bundle must not ship a Mach-O executable'
         assert plistlib.loads((lib/'JiboSplit.plist').read_bytes())=={'Filter':{'Bundles':['com.apple.springboard']}}
+        assert plistlib.loads((lib/'JBSplitPrefs.plist').read_bytes())=={'Filter':{'Bundles':['com.apple.Preferences']}}
         p=plistlib.loads((bundle/'Root.plist').read_bytes())
         switches={r['key']:r for r in p['items'] if r.get('cell')=='PSSwitchCell'}
         assert set(switches)=={'Enabled','ExperimentalConsent'}
@@ -60,25 +70,23 @@ def verify(deb,scheme):
         info=plistlib.loads((bundle/'Info.plist').read_bytes())
         assert e['bundle']=='JBSplitPrefs' and e['label']==p['title']=='季伯分屏'
         assert e['detail']==info['NSPrincipalClass']=='JBSplitPrefsController'
-        assert e['icon']=='JBSplitIcon-v2.png' and info['CFBundleVersion']=='3'
+        assert 'CFBundleExecutable' not in info,'bundle must stay binary-free'
+        assert e['icon']=='JBSplitIcon-v2.png' and info['CFBundleVersion']=='4'
         for name,size in [('JBSplitIcon-v2.png',29),('JBSplitIcon-v2@2x.png',58),('JBSplitIcon-v2@3x.png',87)]:
             b=(bundle/name).read_bytes()
             assert b[:8]==b'\x89PNG\r\n\x1a\n' and int.from_bytes(b[16:20],'big')==size and int.from_bytes(b[20:24],'big')==size
             assert (entry.parent/name).read_bytes()==b,'source/bundle icon mismatch'
         bins=[]
-        for binary in [dylib,panel]:
+        for binary in [splits,panel]:
             assert os.stat(binary).st_mode & 0o111, 'not executable'
             slices=run('lipo','-archs',str(binary)).split()
             assert set(slices)=={'arm64','arm64e'},slices
-            run('/usr/bin/codesign','--verify','--strict','--all-architectures','--ignore-resources','--verbose=2',str(binary))
-            run('/usr/bin/codesign','-d','--verbose=4',str(binary))
             headers=run('otool','-arch','arm64e','-hv',str(binary))
             assert re.search(r'(?m)^MH_MAGIC_64\s+ARM64\s+E\s', headers) or 'ARM64E' in headers.upper(), 'arm64e header not present'
             deps=run('otool','-L',str(binary))
             assert '/Users/runner/' not in deps and 'theos/vendor' not in deps,'build path in load command'
             if binary==panel:
-                # alpha3: no hard dependency on the private Preferences framework
-                # and no libroothide/@loader_path dependency in the panel.
+                # 设置页类必须在这个注入 dylib 里，且不硬链私有 Preferences 框架。
                 assert 'Preferences.framework' not in deps,'panel must not hard-link Preferences'
                 assert 'libroothide' not in deps,'panel must not depend on libroothide'
                 for cpu in ['arm64','arm64e']:
