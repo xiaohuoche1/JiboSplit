@@ -221,7 +221,7 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
  * 打开这个开关后统一按整屏尺寸渲染，再把整幅画面等比缩进面板：画面完整，代价是字小一点。
  * 默认开启；关掉则尽量让 App 按面板真实尺寸重排（适配的 App 更清晰）。 */
 - (BOOL)renderFullScreen {
-    id value = CFPreferencesCopyAppValue(CFSTR("FullScreenRender"), CFSTR("com.jiboteng.split"));
+    id value = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("FullScreenRender"), CFSTR("com.jiboteng.split"));
     return value ? [value boolValue] : YES;
 }
 
