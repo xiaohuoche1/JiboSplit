@@ -683,7 +683,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 }
 
 - (void)rememberSwipeHandleY:(CGFloat)y {
-    CFPreferencesSetAppValue(CFSTR("SwipeEdgeY"), @(y), CFSTR("com.jiboteng.split"));
+    CFPreferencesSetAppValue(CFSTR("SwipeEdgeY"), (__bridge CFPropertyListRef)@(y), CFSTR("com.jiboteng.split"));
     CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
 }
 
