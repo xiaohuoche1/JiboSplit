@@ -1,6 +1,7 @@
 #import "JBS.h"
 #import "JBSAppPicker.h"
 #import "JBSNotice.h"
+#import "JBSFavorites.h"
 #import "../Core/JBSLayout.h"
 #import "../Core/JBSSession.h"
 #import <objc/message.h>
@@ -251,12 +252,35 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     if (![self optedIn]) return;
     JBSStatus(@"动作",@"点了桌面上的分屏按钮");
     __weak typeof(self) weak=self;
+    // 第一排：启动过的常用组合，点一下直接进分屏。
+    NSMutableArray *actions=[NSMutableArray array];
+    NSInteger shown=0;
+    for (NSDictionary *pair in JBSQuickPairs()) {
+        NSString *firstID=pair[@"a"], *secondID=pair[@"b"];
+        BOOL floating=[pair[@"floating"] boolValue];
+        if ([JBSAppDisplayName(firstID) isEqualToString:firstID] ||
+            [JBSAppDisplayName(secondID) isEqualToString:secondID]) {
+            // 应用已被卸载，顺手把这条无效组合清掉。
+            JBSRemoveQuickPair(firstID, secondID, floating);
+            continue;
+        }
+        if (shown>=3) break;
+        shown++;
+        [actions addObject:@{@"title":JBSQuickPairLabel(pair), @"handler":^{
+            typeof(self) s=weak; if (!s) return;
+            [s startFirst:firstID second:secondID floating:floating];
+        }}];
+    }
+    [actions addObject:@{@"title":@"新分屏（上下）", @"handler":^{ [weak askApps:NO]; }}];
+    [actions addObject:@{@"title":@"新分屏（悬浮）", @"handler":^{ [weak askApps:YES]; }}];
+    [actions addObject:@{@"title":@"取消", @"cancel":@YES, @"handler":^{}}];
+    NSString *message = shown
+        ? @"上面是最近用过的组合，点一下直接进；新分屏会打开应用列表（右侧星标可收藏）。"
+        : @"先在应用列表里点选两个应用；点右侧星标可收藏，收藏会置顶。";
     [JBSNotice showIn:self.window.rootViewController.view
                 title:@"季伯分屏 · 尚未实机验证"
-              message:@"只在已备份且可进入安全模式的测试机上启用。应用触摸、键盘与恢复均未验证。"
-              actions:@[@{@"title":@"上下分屏",@"handler":^{ [weak askApps:NO]; }},
-                        @{@"title":@"悬浮小窗",@"handler":^{ [weak askApps:YES]; }},
-                        @{@"title":@"取消",@"cancel":@YES,@"handler":^{}}]];
+              message:message
+              actions:actions];
 }
 - (void)askApps:(BOOL)floating {
     NSString *reason=[JBSHostedApp unavailableReason];
@@ -314,6 +338,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside]; return b;
 }
 - (void)buildStage {
+    JBSAddQuickPair(self.first.bundleID, self.second.bundleID, self.floating);
     self.stage=[[UIView alloc] initWithFrame:self.window.bounds];
     self.stage.backgroundColor=UIColor.blackColor;
     self.paneA=[UIView new]; self.paneB=[UIView new];

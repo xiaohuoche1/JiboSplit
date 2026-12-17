@@ -1,0 +1,95 @@
+#import "JBSFavorites.h"
+#import <objc/message.h>
+
+/* 收藏应用与快捷组合都写在偏好域 com.jiboteng.split 里，和开关同一个域，
+ * 设置页、SpringBoard 两边读到的永远是同一份。 */
+static NSString *const JBSFavDomain=@"com.jiboteng.split";
+static NSString *const JBSFavStarsKey=@"StarredApps";
+static NSString *const JBSFavPairsKey=@"QuickPairs";
+
+static NSArray *JBSPrefArray(NSString *key) {
+    CFPropertyListRef value=CFPreferencesCopyAppValue((__bridge CFStringRef)key,
+                                                       (__bridge CFStringRef)JBSFavDomain);
+    NSArray *result=@[];
+    if (value) {
+        if (CFGetTypeID(value)==CFArrayGetTypeID()) result=[(__bridge NSArray *)value copy];
+        CFRelease(value);
+    }
+    return result;
+}
+static void JBSSetPrefArray(NSString *key, NSArray *array) {
+    CFPreferencesSetAppValue((__bridge CFStringRef)key,
+                             (__bridge CFPropertyListRef)array,
+                             (__bridge CFStringRef)JBSFavDomain);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)JBSFavDomain);
+}
+
+NSString *JBSAppDisplayName(NSString *bundleID) {
+    Class proxyClass=NSClassFromString(@"LSApplicationProxy");
+    SEL makeSel=NSSelectorFromString(@"applicationProxyForIdentifier:");
+    if (proxyClass && [proxyClass respondsToSelector:makeSel]) {
+        id proxy=((id (*)(id, SEL, id))objc_msgSend)((id)proxyClass, makeSel, bundleID);
+        SEL nameSel=NSSelectorFromString(@"localizedName");
+        if (proxy && [proxy respondsToSelector:nameSel]) {
+            NSString *name=((id (*)(id, SEL))objc_msgSend)(proxy, nameSel);
+            if ([name isKindOfClass:NSString.class] && name.length) return name;
+        }
+    }
+    return bundleID;
+}
+
+NSArray<NSString *> *JBSStarredApps(void) {
+    NSMutableArray<NSString *> *result=[NSMutableArray array];
+    for (id item in JBSPrefArray(JBSFavStarsKey))
+        if ([item isKindOfClass:NSString.class] && [item length]) [result addObject:item];
+    return result;
+}
+BOOL JBSIsStarred(NSString *bundleID) {
+    return bundleID.length && [JBSStarredApps() containsObject:bundleID];
+}
+void JBSToggleStar(NSString *bundleID) {
+    if (!bundleID.length) return;
+    NSMutableArray *stars=[JBSStarredApps() mutableCopy];
+    if ([stars containsObject:bundleID]) [stars removeObject:bundleID];
+    else [stars insertObject:bundleID atIndex:0];
+    JBSSetPrefArray(JBSFavStarsKey, stars);
+}
+
+NSArray<NSDictionary *> *JBSQuickPairs(void) {
+    NSMutableArray<NSDictionary *> *result=[NSMutableArray array];
+    for (id item in JBSPrefArray(JBSFavPairsKey)) {
+        if (![item isKindOfClass:NSDictionary.class]) continue;
+        NSString *a=item[@"a"], *b=item[@"b"];
+        if (![a isKindOfClass:NSString.class] || ![b isKindOfClass:NSString.class]) continue;
+        if (!a.length || !b.length) continue;
+        [result addObject:@{@"a":a,@"b":b,@"floating":@([item[@"floating"] boolValue])}];
+    }
+    return result;
+}
+void JBSAddQuickPair(NSString *first, NSString *second, BOOL floating) {
+    if (!first.length || !second.length || [first isEqualToString:second]) return;
+    NSMutableArray<NSDictionary *> *pairs=[NSMutableArray array];
+    for (NSDictionary *pair in JBSQuickPairs()) {
+        if ([pair[@"a"] isEqualToString:first] && [pair[@"b"] isEqualToString:second] &&
+            [pair[@"floating"] boolValue]==floating) continue;
+        [pairs addObject:pair];
+    }
+    [pairs insertObject:@{@"a":first,@"b":second,@"floating":@(floating)} atIndex:0];
+    while (pairs.count>5) [pairs removeLastObject];
+    JBSSetPrefArray(JBSFavPairsKey, pairs);
+}
+void JBSRemoveQuickPair(NSString *first, NSString *second, BOOL floating) {
+    NSMutableArray<NSDictionary *> *pairs=[NSMutableArray array];
+    for (NSDictionary *pair in JBSQuickPairs()) {
+        if ([pair[@"a"] isEqualToString:first] && [pair[@"b"] isEqualToString:second] &&
+            [pair[@"floating"] boolValue]==floating) continue;
+        [pairs addObject:pair];
+    }
+    JBSSetPrefArray(JBSFavPairsKey, pairs);
+}
+NSString *JBSQuickPairLabel(NSDictionary *pair) {
+    NSString *a=JBSAppDisplayName(pair[@"a"]);
+    NSString *b=JBSAppDisplayName(pair[@"b"]);
+    return [NSString stringWithFormat:@"%@ + %@ · %@", a, b,
+                     [pair[@"floating"] boolValue] ? @"悬浮" : @"上下"];
+}

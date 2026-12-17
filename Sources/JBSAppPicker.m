@@ -1,5 +1,9 @@
 #import "JBSAppPicker.h"
+#import "JBSFavorites.h"
 #import <objc/message.h>
+#import <objc/runtime.h>
+
+static char JBSStarBundleKey;
 
 /* 应用清单直接从 SpringBoard 的 LSApplicationWorkspace 取，不依赖键盘输入。
  * 图标拿不到时退回首字母色块，保证列表永远可用。 */
@@ -60,6 +64,7 @@ static UIImage *JBSLetterIcon(NSString *name) {
 
 @interface JBSAppPicker () <UITableViewDataSource,UITableViewDelegate> {
     NSArray *_apps;
+    NSArray *_starred;
     NSString *_firstID;
     NSString *_firstName;
 }
@@ -74,6 +79,7 @@ static UIImage *JBSLetterIcon(NSString *name) {
         self.backgroundColor=[UIColor colorWithRed:0.12 green:0.12 blue:0.14 alpha:0.88];
         self.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
         _apps=JBSInstalledApps();
+        [self rebuildStarred];
 
         CGFloat cardW=MIN(360,frame.size.width-28);
         CGFloat cardH=MIN(560,frame.size.height*0.78);
@@ -94,7 +100,7 @@ static UIImage *JBSLetterIcon(NSString *name) {
         [card addSubview:self.titleLabel];
 
         self.hintLabel=[UILabel new];
-        self.hintLabel.text=@"点一个应用，再点第二个；不支持同一应用双开";
+        self.hintLabel.text=@"点应用两次；点右侧星标可收藏，收藏会置顶";
         self.hintLabel.font=[UIFont systemFontOfSize:12];
         self.hintLabel.textColor=UIColor.secondaryLabelColor;
         self.hintLabel.textAlignment=NSTextAlignmentCenter;
@@ -138,12 +144,41 @@ static UIImage *JBSLetterIcon(NSString *name) {
     [self hide];
     if (cancel) cancel();
 }
-- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section { return (NSInteger)_apps.count; }
+- (NSArray *)appsForSection:(NSInteger)section {
+    if (!_starred.count) return _apps;
+    return section==0 ? _starred : _apps;
+}
+- (void)rebuildStarred {
+    NSMutableArray *list=[NSMutableArray array];
+    for (NSString *bid in JBSStarredApps()) {
+        for (NSDictionary *app in _apps) {
+            if ([app[@"id"] isEqualToString:bid]) { [list addObject:app]; break; }
+        }
+    }
+    _starred=list;
+}
+- (void)starTapped:(UIButton *)button {
+    NSString *bid=objc_getAssociatedObject(button,&JBSStarBundleKey);
+    if (!bid.length) return;
+    JBSToggleStar(bid);
+    [self rebuildStarred];
+    self.hintLabel.text=JBSIsStarred(bid) ? @"已加入收藏，排在列表最上面" : @"已取消收藏";
+    self.hintLabel.textColor=UIColor.secondaryLabelColor;
+    [self.table reloadData];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return _starred.count ? 2 : 1; }
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)section {
+    if (!_starred.count) return @"全部应用";
+    return section==0 ? @"收藏" : @"全部应用";
+}
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section {
+    return (NSInteger)[self appsForSection:section].count;
+}
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     NSString *reuse=@"jbs-app";
     UITableViewCell *cell=[tv dequeueReusableCellWithIdentifier:reuse];
     if (!cell) cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuse];
-    NSDictionary *app=_apps[(NSUInteger)ip.row];
+    NSDictionary *app=[self appsForSection:ip.section][(NSUInteger)ip.row];
     cell.textLabel.text=app[@"name"];
     cell.textLabel.font=[UIFont systemFontOfSize:16];
     cell.detailTextLabel.text=app[@"id"];
@@ -156,13 +191,20 @@ static UIImage *JBSLetterIcon(NSString *name) {
     }
     cell.imageView.image=icon;
     BOOL chosen=[app[@"id"] isEqualToString:_firstID];
-    cell.accessoryType=chosen ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     cell.contentView.alpha=chosen ? 0.45 : 1.0;
+    BOOL starred=JBSIsStarred(app[@"id"]);
+    UIButton *star=[UIButton buttonWithType:UIButtonTypeSystem];
+    star.frame=CGRectMake(0,0,44,44);
+    [star setImage:[UIImage systemImageNamed:starred?@"star.fill":@"star"] forState:UIControlStateNormal];
+    star.tintColor=starred ? UIColor.systemYellowColor : UIColor.tertiaryLabelColor;
+    objc_setAssociatedObject(star,&JBSStarBundleKey,app[@"id"],OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [star addTarget:self action:@selector(starTapped:) forControlEvents:UIControlEventTouchUpInside];
+    cell.accessoryView=star;
     return cell;
 }
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
-    NSDictionary *app=_apps[(NSUInteger)ip.row];
+    NSDictionary *app=[self appsForSection:ip.section][(NSUInteger)ip.row];
     NSString *bid=app[@"id"];
     if (!_firstID) {
         _firstID=[bid copy];
