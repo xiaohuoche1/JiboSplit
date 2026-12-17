@@ -1,12 +1,31 @@
 #!/usr/bin/env python3
 """CI package checks only; never installs or launches a package."""
-import hashlib, io, json, os, plistlib, subprocess, sys, tarfile, tempfile
+import hashlib, io, json, os, plistlib, re, subprocess, sys, tarfile, tempfile
 from pathlib import Path
 
 def run(*args):
     r=subprocess.run(args,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,check=True)
     print('$', ' '.join(map(str,args))); print(r.stdout.strip())
     return r.stdout
+
+def deployment_targets(commands):
+    """Read only deployment load commands, never dylib current/compat versions."""
+    result = []
+    for block in re.split(r'(?m)^\s*Load command \d+\s*$', commands)[1:]:
+        cmd = re.search(r'(?m)^\s*cmd\s+(LC_\w+)\s*$', block)
+        if not cmd or cmd.group(1) not in ('LC_BUILD_VERSION', 'LC_VERSION_MIN_IPHONEOS'):
+            continue
+        modern = cmd.group(1) == 'LC_BUILD_VERSION'
+        if modern:
+            platforms = re.findall(r'(?m)^\s*platform\s+(\S+)\s*$', block)
+            assert len(platforms) == 1 and platforms[0].upper() in ('2', 'IOS'), 'not iPhoneOS platform'
+        field = 'minos' if modern else 'version'
+        versions = re.findall(r'(?m)^\s*' + field + r'\s+(\d+(?:\.\d+){0,2})\s*$', block)
+        assert len(versions) == 1, 'missing or ambiguous deployment version'
+        parts = tuple(int(p) for p in versions[0].split('.'))
+        result.append(parts + (0,) * (3-len(parts)))
+    assert len(result) == 1, 'missing or ambiguous deployment load command'
+    return result
 
 def verify(deb,scheme):
     deb=Path(deb).resolve()
@@ -48,7 +67,7 @@ def verify(deb,scheme):
             for cpu in ['arm64','arm64e']:
                 commands=run('otool','-arch',cpu,'-l',str(binary))
                 assert 'LC_CODE_SIGNATURE' in commands
-                assert 'minos 15.0' in commands or 'version 15.0' in commands, 'wrong deployment target'
+                assert deployment_targets(commands) == [(15, 0, 0)], 'wrong deployment target'
             bins.append({'name':binary.name,'sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),'slices':slices})
         run('/usr/bin/codesign','--verify','--strict','--all-architectures','--verbose=2',str(bundle))
     print(json.dumps({'scheme':scheme,'deb_sha256':hashlib.sha256(deb.read_bytes()).hexdigest(),'native_binaries':bins,'package_checks':'PASS','device_tested':False},indent=2))
