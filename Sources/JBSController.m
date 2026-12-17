@@ -15,7 +15,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha21";
+static NSString *const JBSBuildTag = @"0.2.0-alpha22";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -100,6 +100,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 @property(nonatomic) UIButton *bar;
 @property(nonatomic) UIButton *closeButton;
 @property(nonatomic) UIButton *killButton;   // 一键结束我们拉起的应用进程
+@property(nonatomic) UIView *statusFill;     // 状态栏那条底色，和顶栏融成一体
+@property(nonatomic) UIView *dividerPill;    // 分隔条中间的小抓手
 @property(nonatomic) UIButton *resizeHandle;
 @property(nonatomic) JBSHostedApp *first;
 @property(nonatomic) JBSHostedApp *second;
@@ -469,14 +471,22 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [self.divider addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragDivider:)]];
     [self.stage addSubview:self.divider];
     self.bar=[self button:@"拖动 · 切换模式" action:@selector(toggleMode)];
+    self.bar.backgroundColor=[UIColor colorWithRed:0.30 green:0.33 blue:0.78 alpha:1.0];
+    self.bar.layer.cornerRadius=0;
     [self.bar addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragWindow:)]];
     self.closeButton=[self button:@"关闭" action:@selector(closeSession)];
+    self.closeButton.backgroundColor=[UIColor colorWithRed:0.30 green:0.33 blue:0.78 alpha:1.0];
+    self.closeButton.layer.cornerRadius=0;
     self.killButton=[self button:@"杀进程" action:@selector(killHostedProcesses)];
     self.killButton.backgroundColor=UIColor.systemRedColor;
     self.resizeHandle=[self button:@"↘" action:@selector(noop)];
     self.resizeHandle.titleLabel.font=[UIFont systemFontOfSize:12];
     self.resizeHandle.layer.cornerRadius=6;
     [self.resizeHandle addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(resizeWindow:)]];
+    self.statusFill=[UIView new];
+    self.statusFill.backgroundColor=[UIColor colorWithRed:0.30 green:0.33 blue:0.78 alpha:1.0];
+    self.statusFill.userInteractionEnabled=NO;
+    [self.stage addSubview:self.statusFill];
     [self.stage addSubview:self.bar]; [self.stage addSubview:self.closeButton];
     [self.stage addSubview:self.killButton]; [self.stage addSubview:self.resizeHandle];
     CGSize screen=UIScreen.mainScreen.bounds.size;
@@ -533,7 +543,11 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     JBSRect bounds=jr(self.stage.bounds); JBSInsets safe=[self safe];
     // Reserve a 44pt toolbar so close is never obscured by hosted app content.
     JBSRect usable=JBSUsableRect(bounds,safe);
-    ((JBSStageView *)self.stage).topPassHeight=usable.y;   // 状态栏那条高度让给系统手势
+    self.statusFill.frame=CGRectMake(0,0,bounds.w,usable.y);
+    self.statusFill.hidden=NO;
+    // 状态栏那条只做底色，不拦触摸：下拉控制中心要能从这里开始。
+    self.statusFill.userInteractionEnabled=NO;
+    ((JBSStageView *)self.stage).topPassHeight=usable.y;
     double toolbar=fmin(44,usable.h);
     CGFloat killW=fmin(64,usable.w);
     CGFloat closeW=fmin(72,usable.w);
@@ -572,10 +586,15 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         JBSLayout layout=JBSSplitLayout(bounds,safe,self.ratio,22);
         self.paneA.frame=cg(layout.first); self.paneB.frame=cg(layout.second);
         self.divider.frame=cg(layout.divider); self.divider.hidden=NO;
+        self.dividerPill.frame=CGRectMake((self.divider.bounds.size.width-44)/2,
+                                          (self.divider.bounds.size.height-3)/2,44,3);
         self.paneB.layer.cornerRadius=0; self.resizeHandle.hidden=YES;
         self.grip.hidden=YES;
-        self.bar.enabled=NO;   // 分屏不再提供切换按钮，标题只显示状态
-        [self.bar setTitle:@"上下分屏 · 拖分隔条调比例" forState:UIControlStateNormal];
+        self.bar.enabled=NO;   // 分屏不再提供切换按钮，标题只显示两个应用名
+        [self.bar setTitle:[NSString stringWithFormat:@"%@  ⇅  %@",
+                            JBSAppDisplayName(self.first.bundleID),
+                            JBSAppDisplayName(self.second.bundleID)]
+                  forState:UIControlStateNormal];
     }
     // 0.2.0：scene 由我们自己创建，直接把面板尺寸作为 scene 的 frame 下发，
     // 应用会按面板真实尺寸重新布局，不再用 transform 缩放整幅画面。
@@ -702,7 +721,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     if (firstStopped) self.first=nil;
     if (secondStopped) self.second=nil;
     [self.stage removeFromSuperview]; self.stage=nil;
-    self.paneA=nil; self.paneB=nil; self.bar=nil; self.closeButton=nil; self.killButton=nil; self.resizeHandle=nil; self.divider=nil; self.grip=nil;
+    self.paneA=nil; self.paneB=nil; self.bar=nil; self.closeButton=nil; self.killButton=nil;
+    self.statusFill=nil; self.dividerPill=nil; self.resizeHandle=nil; self.divider=nil; self.grip=nil;
     BOOL restored=JBSCleanupFinishSession(&_session,token,firstStopped,secondStopped);
     self.recoveryFailed=!restored;
     self.launcher.hidden=NO;

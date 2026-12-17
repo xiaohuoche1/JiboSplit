@@ -290,8 +290,22 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
     [self fitPresentationView];
 }
 
+/* 这些应用在我们的私有 scene 里会把 SpringBoard 带崩（点了就注销），直接拒绝。 */
+static BOOL JBSIsBlockedBundle(NSString *bundle) {
+    static NSSet *blocked;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        blocked = [NSSet setWithArray:@[@"com.tencent.xin", @"com.tencent.xinWeChat"]];
+    });
+    return bundle && [blocked containsObject:bundle];
+}
+
 - (void)startWithCompletion:(void (^)(NSError *))completion {
     NSAssert(NSThread.isMainThread, @"main queue only");
+    if (JBSIsBlockedBundle(self.bundleID)) {
+        completion(JBSError(@"微信在小窗/分屏里会被系统踢回桌面（注销），已跳过。要用微信请全屏打开。"));
+        return;
+    }
     if (self.scene || !JBSCleanupCanStart(&_cleanup)) {
         completion(JBSError(@"此面板仍有未恢复的会话，请先关闭再重试。"));
         return;

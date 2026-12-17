@@ -3,9 +3,9 @@ import base64, hashlib, plistlib, shutil
 p=Path(__file__).resolve().parent
 
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
-DEBIAN_VERSION='0.2.0~alpha21'
-FILE_VERSION='0.2.0-alpha21'
-BUNDLE_VERSION='21'
+DEBIAN_VERSION='0.2.0~alpha22'
+FILE_VERSION='0.2.0-alpha22'
+BUNDLE_VERSION='22'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
@@ -92,6 +92,6 @@ def generate():
         f.write_bytes(plistlib.dumps(data,fmt=plistlib.FMT_XML,sort_keys=False))
     (p/'control').write_text(CONTROL)
     (p/'dist').mkdir(exist_ok=True)
-    print('Generated 0.2.0-alpha21 metadata and icons; no packages installed.')
+    print('Generated 0.2.0-alpha22 metadata and icons; no packages installed.')
 
 if __name__=='__main__': generate()
