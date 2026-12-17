@@ -65,6 +65,8 @@ static inline bool JBSCleanupFinishSession(JBSSession *session, uint64_t token,
 - (NSInteger)contentLayerCount;
 // 空面板就重挂一次呈现器。
 - (void)reattachIfEmpty;
+// 按 scene 实际尺寸把画面铺满/等比缩放到面板里。
+- (void)fitPresentationView;
 // YES only after all owned native changes have been restored; NO is retryable.
 @property(nonatomic, readonly) BOOL recoveryFailed;
 - (BOOL)stop;

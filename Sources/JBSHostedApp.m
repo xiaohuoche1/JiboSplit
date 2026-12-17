@@ -217,6 +217,33 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
     return (NSInteger)presentation.layer.sublayers.count;
 }
 
+// scene 的实际尺寸（系统可能不理我们的 frame）。
+- (CGSize)sceneSize {
+    id settings = JBSObj(self.scene, @"settings");
+    id value = [settings respondsToSelector:@selector(valueForKey:)] ? [settings valueForKey:@"frame"] : nil;
+    return [value isKindOfClass:NSValue.class] ? [value CGRectValue].size : CGSizeZero;
+}
+
+/* 如果系统把 scene 固定在整屏尺寸，App 就永远按整屏排版——窗口里只能看到一部分。
+ * 这时把呈现视图等比缩放到窗口大小，至少能看全；能拿到小尺寸时则原样铺满。 */
+- (void)fitPresentationView {
+    UIView *presentation = JBSObj(self.presenter, @"presentationView");
+    if (![presentation isKindOfClass:UIView.class]) return;
+    CGSize box = self.view.bounds.size;
+    CGSize scene = [self sceneSize];
+    if (box.width < 40 || box.height < 40 || scene.width < 40 || scene.height < 40) return;
+    BOOL matches = fabs(scene.width - box.width) < 2 && fabs(scene.height - box.height) < 2;
+    presentation.transform = CGAffineTransformIdentity;
+    if (matches) {
+        presentation.frame = self.view.bounds;
+        return;
+    }
+    CGFloat scale = MIN(box.width / scene.width, box.height / scene.height);
+    presentation.bounds = CGRectMake(0, 0, scene.width, scene.height);
+    presentation.center = CGPointMake(box.width / 2, box.height / 2);
+    presentation.transform = CGAffineTransformMakeScale(scale, scale);
+}
+
 // 空的面板把呈现器重新挂一次，很多"scene 就绪但没内容"的情况这一步能救回来。
 - (void)reattachIfEmpty {
     if (!self.presenter) return;
@@ -243,6 +270,7 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
     self.view.frame = frame;
     self.view.subviews.firstObject.frame = self.view.bounds;
     [self applyFrame:frame];
+    [self fitPresentationView];
 }
 
 - (void)startWithCompletion:(void (^)(NSError *))completion {
@@ -462,7 +490,9 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
         // 就绪后不删，缩成底部一行小字：真黑的时候截图仍能看出状态。
         probe.font = [UIFont systemFontOfSize:9];
         probe.textColor = [UIColor colorWithWhite:1 alpha:0.45];
-        probe.text = [NSString stringWithFormat:@"就绪 pid %ld · 层 %ld", (long)self.pid, (long)[self contentLayerCount]];
+        CGSize scene = [self sceneSize];
+        probe.text = [NSString stringWithFormat:@"就绪 pid %ld · 层 %ld · 场景 %.0fx%.0f",
+                     (long)self.pid, (long)[self contentLayerCount], scene.width, scene.height];
         probe.frame = CGRectMake(8, self.view.bounds.size.height-16,
                                  self.view.bounds.size.width-16, 14);
         probe.textAlignment = NSTextAlignmentLeft;

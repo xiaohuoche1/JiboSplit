@@ -3,9 +3,9 @@ import base64, hashlib, plistlib, shutil
 p=Path(__file__).resolve().parent
 
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
-DEBIAN_VERSION='0.2.0~alpha14'
-FILE_VERSION='0.2.0-alpha14'
-BUNDLE_VERSION='14'
+DEBIAN_VERSION='0.2.0~alpha15'
+FILE_VERSION='0.2.0-alpha15'
+BUNDLE_VERSION='15'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
@@ -59,6 +59,7 @@ add_plist(BUNDLE_DIR+'/Root.plist',{'title':'季伯分屏','items':[
     {'cell':'PSGroupCell','footerText':'实验工程：编译与包校验状态请查看对应构建日志；未验证任何 iOS 版本上的真实双应用显示、触摸、键盘和恢复。不是可用发行版。双模式布局测试不能证明系统兼容。'},
     dict(base,cell='PSSwitchCell',label='启用（默认关闭）',key='Enabled',default=False),
     dict(base,cell='PSSwitchCell',label='我了解未实机验证的风险',key='ExperimentalConsent',default=False),
+    dict(base,cell='PSSwitchCell',label='应用列表用系统输入法',key='UseSystemKeyboard',default=False),
     {'cell':'PSGroupCell','footerText':'仅在可恢复的测试设备使用。两项均开启且解锁后桌面上出现“分屏”按钮；点按钮后从已安装应用列表里点选两个不同应用（不支持同一应用双开）。私有接口不匹配直接拒绝，不提供截图替代。'},
     {'cell':'PSStaticTextCell','label':'模式','default':'上下分屏 / 悬浮小窗'},
     {'cell':'PSStaticTextCell','label':'目标系统（非已验证）','default':'15.0–17.3.1'},
@@ -89,6 +90,6 @@ def generate():
         f.write_bytes(plistlib.dumps(data,fmt=plistlib.FMT_XML,sort_keys=False))
     (p/'control').write_text(CONTROL)
     (p/'dist').mkdir(exist_ok=True)
-    print('Generated 0.2.0-alpha14 metadata and icons; no packages installed.')
+    print('Generated 0.2.0-alpha15 metadata and icons; no packages installed.')
 
 if __name__=='__main__': generate()

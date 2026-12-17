@@ -165,6 +165,7 @@ static UIImage *JBSLetterIcon(NSString *name) {
 @property(nonatomic) UILabel *titleLabel;
 @property(nonatomic) UILabel *hintLabel;
 @property(nonatomic) UITextField *searchField;
+@property(nonatomic) BOOL systemKeyboard;
 @property(nonatomic) UIView *keypad;
 @property(nonatomic) UIView *card;
 @property(nonatomic) CGFloat cardH;
@@ -222,8 +223,10 @@ static UIImage *JBSLetterIcon(NSString *name) {
         self.searchField.leftView.frame=CGRectMake(0,0,28,20);
         self.searchField.leftView.contentMode=UIViewContentModeCenter;
         [self.searchField addTarget:self action:@selector(searchChanged:) forControlEvents:UIControlEventEditingChanged];
-        // SpringBoard 里系统键盘弹不出来，所以自己做一个小键盘（26 字母 + 删除 + 清空）。
-        // 点输入框不会进入编辑态（不弹系统键盘），只把自建键盘拉出来。
+        // 默认用自建小键盘（系统键盘在 SpringBoard 里不一定能弹）；
+        // 设置页打开“使用系统输入法”后，点输入框就直接进系统键盘。
+        self.systemKeyboard=CFPreferencesGetAppBooleanValue(CFSTR("UseSystemKeyboard"),
+                                                           CFSTR("com.jiboteng.split"),NULL);
         self.searchField.delegate=self;
         [card addSubview:self.searchField];
 
@@ -303,8 +306,13 @@ static UIImage *JBSLetterIcon(NSString *name) {
     self.keypad=pad;
 }
 - (BOOL)textFieldShouldBeginEditing:(UITextField *)field {
+    if (self.systemKeyboard) {
+        // 键盘只挂到 key window 上，这里临时把 key 拿过来（关闭时系统会自己收回去）。
+        if (self.window && !self.window.isKeyWindow) [self.window makeKeyWindow];
+        return YES;
+    }
     [self toggleKeypad];
-    return NO;   // 永远不进入系统编辑态
+    return NO;   // 不进入系统编辑态，改用自建键盘
 }
 - (void)toggleKeypad {
     [self buildKeypad];
