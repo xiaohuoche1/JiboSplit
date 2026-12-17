@@ -15,7 +15,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha28";
+static NSString *const JBSBuildTag = @"0.2.0-alpha29";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -106,6 +106,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 @property(nonatomic) UIButton *resizeHandle;
 @property(nonatomic) UIButton *collapseTag;  // 悬浮窗贴边后收起的图标标签
 @property(nonatomic) BOOL collapsed;
+@property(nonatomic) UITapGestureRecognizer *statusBarTap;   // 双击状态栏呼出
 @property(nonatomic) BOOL soloPane;          // 拖到顶/底退出单侧后，剩下那个铺满
 @property(nonatomic) JBSHostedApp *first;
 @property(nonatomic) JBSHostedApp *second;
@@ -228,6 +229,41 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
                      w.windowLevel, scene?@"有":@"无",
                      (unsigned long)UIApplication.sharedApplication.connectedScenes.count]);
 }
+// 双击状态栏呼出：不占任何屏幕空间，也不会被系统手势抢走。
+- (void)installStatusBarGesture {
+    if (self.statusBarTap) {
+        if (self.statusBarTap.view && self.statusBarTap.view.window) return;
+        [self.statusBarTap.view removeGestureRecognizer:self.statusBarTap];
+        self.statusBarTap=nil;
+    }
+    CFStringRef domain=CFSTR("com.jiboteng.split");
+    if (!CFPreferencesGetAppBooleanValue(CFSTR("StatusBarDoubleTap"),domain,NULL)) return;
+    UIWindow *target=nil;
+    for (UIWindow *w in UIApplication.sharedApplication.windows) {
+        NSString *name=NSStringFromClass(w.class);
+        if ([name containsString:@"StatusBar"]) { target=w; break; }
+        if (w.windowLevel==UIWindowLevelStatusBar && w.bounds.size.height>0 && w.bounds.size.height<90) {
+            if (!target) target=w;
+        }
+    }
+    if (!target) return;
+    UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                       action:@selector(statusBarDoubleTapped:)];
+    tap.numberOfTapsRequired=2;
+    tap.cancelsTouchesInView=NO;
+    tap.delaysTouchesEnded=NO;
+    [target addGestureRecognizer:tap];
+    self.statusBarTap=tap;
+    JBSStatus(@"手势",@"双击状态栏已接管");
+}
+
+- (void)statusBarDoubleTapped:(UITapGestureRecognizer *)g {
+    if (g.state!=UIGestureRecognizerStateEnded) return;
+    if (![self optedIn]) return;
+    if (self.stage) return;   // 已经在分屏里就别再叠一层
+    [self showMenu];
+}
+
 - (void)attachLauncherToHostWindow {
     if (!self.launcher) return;
     UIWindow *host=[self hostWindow];
@@ -248,6 +284,17 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 - (void)placeLauncher {
     if (!self.window || !self.launcher) return;
     self.cornerHot.hidden=(self.stage!=nil);
+    [self installStatusBarGesture];
+    CFStringRef domain=CFSTR("com.jiboteng.split");
+    CFPreferencesAppSynchronize(domain);
+    BOOL showButton=CFPreferencesGetAppBooleanValue(CFSTR("ShowLauncher"),domain,NULL);
+    if (!showButton) {
+        // 桌面按钮太碍事：默认藏起来，双击状态栏呼出。
+        self.launcher.hidden=YES;
+        self.launcher.userInteractionEnabled=NO;
+        return;
+    }
+    self.launcher.userInteractionEnabled=YES;
     if (self.stage) { self.launcher.hidden=YES; return; }
     UIWindow *host=[self hostWindow];
     UIView *own=self.window.rootViewController.view;

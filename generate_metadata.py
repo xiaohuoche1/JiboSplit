@@ -3,9 +3,9 @@ import base64, hashlib, plistlib, shutil
 p=Path(__file__).resolve().parent
 
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
-DEBIAN_VERSION='0.2.0~alpha28'
-FILE_VERSION='0.2.0-alpha28'
-BUNDLE_VERSION='28'
+DEBIAN_VERSION='0.2.0~alpha29'
+FILE_VERSION='0.2.0-alpha29'
+BUNDLE_VERSION='29'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
@@ -64,7 +64,9 @@ add_plist(BUNDLE_DIR+'/Root.plist',{'title':'季伯分屏','items':[
     dict(base,cell='PSSwitchCell',label='应用按整屏渲染再缩放',key='FullScreenRender',default=True),
     dict(base,cell='PSSwitchCell',label='应用列表用系统输入法',key='UseSystemKeyboard',default=False),
     dict(base,cell='PSSwitchCell',label='启动前结束应用旧进程（部分应用会注销）',key='KillBeforeLaunch',default=False),
-    {'cell':'PSGroupCell','label':'使用方式','footerText':'上下分屏：拖动中间细线调比例（松手吸附对半/三七），双击回到对半。悬浮小窗：按住窗口顶部拖动，右下角缩放，位置和尺寸会记住。'},
+    dict(base,cell='PSSwitchCell',label='双击状态栏呼出',key='StatusBarDoubleTap',default=True),
+    dict(base,cell='PSSwitchCell',label='显示桌面悬浮按钮（默认隐藏）',key='ShowLauncher',default=False),
+    {'cell':'PSGroupCell','label':'使用方式','footerText':'呼出：双击状态栏（默认，桌面上不显示按钮）。也可打开下面的“显示桌面按钮”改用悬浮按钮或左下角内滑。上下分屏：拖动中间细线调比例（松手吸附对半/三七），拖到最上/最下退出那一侧，双击回到对半，单击弹出交换/小窗/结束。悬浮小窗：按住窗口顶部拖动，右下角缩放，贴住左右边缘会收成图标标签，点一下还原。'},
     {'cell':'PSStaticTextCell','label':'模式','default':'上下分屏 / 悬浮小窗'},
     {'cell':'PSStaticTextCell','label':'目标系统（非已验证）','default':'iOS 15.0–17.3.1'},
     {'cell':'PSGroupCell','label':'运行状态','id':'statusGroup','footerText':'这里显示 SpringBoard 侧最后一次回写。若始终显示“尚无回写”，说明插件没有进入 SpringBoard —— 先注销一次桌面。'},
@@ -93,6 +95,6 @@ def generate():
         f.write_bytes(plistlib.dumps(data,fmt=plistlib.FMT_XML,sort_keys=False))
     (p/'control').write_text(CONTROL)
     (p/'dist').mkdir(exist_ok=True)
-    print('Generated 0.2.0-alpha28 metadata and icons; no packages installed.')
+    print('Generated 0.2.0-alpha29 metadata and icons; no packages installed.')
 
 if __name__=='__main__': generate()
