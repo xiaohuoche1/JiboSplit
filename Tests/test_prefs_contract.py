@@ -20,8 +20,8 @@ for forbidden in ['objc_allocateClassPair','objc_registerClassPair','__attribute
 for selector in ['specifiers','bundle','showSponsor','closeSponsorPanel','joinQQGroup']:
     ok(bool(re.search(r'-\s*\([^)]*\)\s*'+selector+r'\s*\{',src)),'static method '+selector)
 # 面板类必须在注入 Preferences 的 dylib 里；设置包本身不许有可执行文件。
-ok('TWEAK_NAME = JiboSplit' in make and 'TWEAK_NAME += JBSplitPrefs' not in make,'only the SpringBoard tweak')
-ok('BUNDLE_NAME = JBSplitPrefs' in make and 'bundle.mk' in make,'panel ships its own executable')
+ok('TWEAK_NAME = JiboSplit' in make and 'TWEAK_NAME += JBSplitPrefs' in make,'panel compiled as loadable image')
+ok('after-stage' in make and 'PreferenceBundles/JBSplitPrefs.bundle' in make and 'bundle/JBSplitPrefs' in make,'panel moved into the bundle as its executable')
 ok(re.search(r'JBSplitPrefs_FILES\s*=\s*Prefs/Prefs\.m',make) is not None,'panel sources in bundle')
 ok('dynamic_lookup' in re.search(r'JBSplitPrefs_LDFLAGS\s*=([^\n]+)',make).group(1),'superclass resolved at load time')
 ok('JBSplitPrefs_CODESIGN_FLAGS' in make and 'JiboSplit_CODESIGN_FLAGS' in make,'ldid entitlements per target')
