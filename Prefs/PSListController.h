@@ -10,5 +10,8 @@
 - (NSArray *)specifiers;
 - (void)setSpecifiers:(NSArray *)specifiers;
 - (NSBundle *)bundle;
+// 状态区用：按 Root.plist 里的 id 取分组，再刷新它的 footerText。
+- (id)specifierForID:(NSString *)identifier;
+- (void)reloadSpecifier:(id)specifier;
 @end
 #endif

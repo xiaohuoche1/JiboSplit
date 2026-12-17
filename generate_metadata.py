@@ -3,9 +3,9 @@ import base64, hashlib, plistlib, shutil
 p=Path(__file__).resolve().parent
 
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
-DEBIAN_VERSION='0.2.0~alpha2'
-FILE_VERSION='0.2.0-alpha2'
-BUNDLE_VERSION='2'
+DEBIAN_VERSION='0.2.0~alpha3'
+FILE_VERSION='0.2.0-alpha3'
+BUNDLE_VERSION='3'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
@@ -63,6 +63,8 @@ add_plist(BUNDLE_DIR+'/Root.plist',{'title':'季伯分屏','items':[
     {'cell':'PSStaticTextCell','label':'模式','default':'上下分屏 / 悬浮小窗'},
     {'cell':'PSStaticTextCell','label':'目标系统（非已验证）','default':'15.0–17.3.1'},
     {'cell':'PSGroupCell','footerText':'锁屏、旋转、关闭或禁用触发恢复尝试；私有接口异常可能仍需注销。Rootless 与 RootHide 只解决打包路径，不代表所有系统具备注入环境。'},
+    {'cell':'PSGroupCell','label':'运行状态','id':'statusGroup','footerText':'这里显示 SpringBoard 侧最后一次回写。若始终显示“尚无回写”，说明插件没有进入 SpringBoard —— 先注销一次桌面。'},
+    {'cell':'PSButtonCell','label':'刷新状态（并让按钮重新出现）','action':'refreshStatus'},
     {'cell':'PSGroupCell','label':'支持与交流','footerText':'赞助完全自愿，不影响功能。QQ群：934601686；未安装 QQ 时会尝试打开 QQ 群网页。'},
     {'cell':'PSButtonCell','label':'赞助一下（喝杯饮料）','action':'showSponsor'},
     {'cell':'PSButtonCell','label':'加入 QQ 群（934601686）','action':'joinQQGroup'}]})
@@ -87,6 +89,6 @@ def generate():
         f.write_bytes(plistlib.dumps(data,fmt=plistlib.FMT_XML,sort_keys=False))
     (p/'control').write_text(CONTROL)
     (p/'dist').mkdir(exist_ok=True)
-    print('Generated 0.2.0-alpha2 metadata and icons; no packages installed.')
+    print('Generated 0.2.0-alpha3 metadata and icons; no packages installed.')
 
 if __name__=='__main__': generate()

@@ -115,6 +115,17 @@ static void showSponsor(id object,SEL cmd) {
     objc_setAssociatedObject(object,&sponsorKey,vc,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [page presentViewController:vc animated:YES completion:nil];
 }
+// ---- 运行状态：读 SpringBoard 侧回写到 com.jiboteng.split/LastStatus 的文本 ----
+static NSString *currentStatus(void) {
+    CFPropertyListRef v=CFPreferencesCopyAppValue((__bridge CFStringRef)@"LastStatus",
+                                                  (__bridge CFStringRef)@"com.jiboteng.split");
+    NSString *text=nil;
+    if (v) {
+        if (CFGetTypeID(v)==CFStringGetTypeID()) text=[(__bridge NSString *)v copy];
+        CFRelease(v);
+    }
+    return text;
+}
 static void joinQQ(id object,SEL cmd) {
     NSURL *qq=[NSURL URLWithString:@"mqqapi://card/show_pslcard?src_type=internal&version=1&uin=934601686&card_type=group&source=qrcode"];
     [[UIApplication sharedApplication] openURL:qq options:@{} completionHandler:^(BOOL ok) {
@@ -137,6 +148,28 @@ static void joinQQ(id object,SEL cmd) {
         return loaded;
     }
     return existing;
+}
+- (void)applyStatus {
+    id group=[self specifierForID:@"statusGroup"];
+    if (!group) return;
+    NSString *text=currentStatus();
+    // 完全没有回写 = SpringBoard 侧从未跑到 reloadPreferences，最常见原因是装完没注销。
+    if (!text.length) text=@"尚无回写：SpringBoard 侧还没加载本插件，或两项开关未开启。装完 deb 后必须注销一次桌面（respring），再回这里点“刷新状态”。";
+    [group setProperty:text forKey:@"footerText"];
+    [self reloadSpecifier:group];
+}
+- (void)refreshStatus {
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         (__bridge CFStringRef)@"com.jiboteng.split/preferences",NULL,NULL,true);
+    [self applyStatus];
+    __weak typeof(self) weak=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        [weak applyStatus];
+    });
+}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self applyStatus];
 }
 - (void)showSponsor { showSponsor(self,_cmd); }
 - (void)closeSponsorPanel { closeSponsor(self,_cmd); }

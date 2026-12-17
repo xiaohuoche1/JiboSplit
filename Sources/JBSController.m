@@ -7,6 +7,32 @@
 static CGRect cg(JBSRect r) { return CGRectMake(r.x,r.y,r.w,r.h); }
 static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.width,r.size.height}; }
 
+// 0.2.0-alpha3
+// 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
+// 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
+// 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
+static NSString *const JBSBuildTag = @"0.2.0-alpha3";
+static NSString *const JBSDomainName = @"com.jiboteng.split";
+static NSMutableDictionary *gJBStatus;
+
+static NSString *JBSOnOff(BOOL v) { return v ? @"开" : @"关"; }
+
+static void JBSStatus(NSString *key, NSString *value) {
+    if (!gJBStatus) gJBStatus = [NSMutableDictionary dictionary];
+    if (value.length) gJBStatus[key] = value; else [gJBStatus removeObjectForKey:key];
+    NSDateFormatter *fmt = [NSDateFormatter new];
+    fmt.dateFormat = @"HH:mm:ss";
+    NSMutableString *out = [NSMutableString stringWithFormat:@"%@ 已注入 %@", [fmt stringFromDate:NSDate.date], JBSBuildTag];
+    for (NSString *k in @[@"开关", @"窗口", @"按钮", @"动作"]) {
+        NSString *v = gJBStatus[k];
+        if (v.length) [out appendFormat:@"\n%@：%@", k, v];
+    }
+    CFPreferencesSetAppValue((__bridge CFStringRef)@"LastStatus",
+                             (__bridge CFStringRef)[NSString stringWithString:out],
+                             (__bridge CFStringRef)JBSDomainName);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)JBSDomainName);
+}
+
 @interface JBSOverlayWindow : UIWindow @end
 @implementation JBSOverlayWindow
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
@@ -70,29 +96,102 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
     BOOL consent=CFPreferencesGetAppBooleanValue(CFSTR("ExperimentalConsent"),domain,NULL);
     return enabled && consent && ![self locked];
 }
+// iOS 13 之后窗口要挂到 scene 上才会参与合成；SpringBoard 里拿不到 scene 时，
+// 孤儿窗口在部分系统上完全不显示 —— 这就是"开关开了却没有按钮"的一种可能。
+- (UIWindowScene *)activeScene {
+    UIWindowScene *fallback=nil;
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
+        if (![s isKindOfClass:UIWindowScene.class]) continue;
+        if (s.activationState==UISceneActivationStateForegroundActive) return (UIWindowScene *)s;
+        if (!fallback) fallback=(UIWindowScene *)s;
+    }
+    return fallback;
+}
+// 兜底：把自己的窗口挂不上 scene 时，直接把按钮塞进 SpringBoard 当前可见的窗口。
+- (UIWindow *)hostWindow {
+    UIWindow *best=nil;
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
+        if (![s isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *w in ((UIWindowScene *)s).windows) {
+            if (w==self.window || w.isHidden || w.alpha<0.01 || w.bounds.size.height<200) continue;
+            if (!best || w.windowLevel>best.windowLevel) best=w;
+        }
+    }
+    if (!best) for (UIWindow *w in UIApplication.sharedApplication.windows)
+        if (w!=self.window && !w.isHidden && w.bounds.size.height>=200) { best=w; break; }
+    return best;
+}
+- (void)ensureWindow {
+    if (self.window) return;
+    UIWindowScene *scene=[self activeScene];
+    JBSOverlayWindow *w = scene ? [[JBSOverlayWindow alloc] initWithWindowScene:scene]
+                               : [[JBSOverlayWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    w.frame=UIScreen.mainScreen.bounds;
+    // 2001 高于桌面图标、Dock 与 App 窗口，按钮才不会被压在最底下。
+    w.windowLevel=UIWindowLevelAlert+1.0;
+    w.backgroundColor=UIColor.clearColor;
+    UIViewController *root=[UIViewController new];
+    root.view.backgroundColor=UIColor.clearColor;
+    w.rootViewController=root;
+    self.window=w;
+    UIButton *launcher=[UIButton buttonWithType:UIButtonTypeSystem];
+    launcher.frame=CGRectMake(12,190,64,46);
+    launcher.backgroundColor=UIColor.systemIndigoColor;
+    launcher.layer.cornerRadius=15;
+    launcher.layer.shadowColor=UIColor.blackColor.CGColor;
+    launcher.layer.shadowOpacity=0.28;
+    launcher.layer.shadowRadius=7;
+    launcher.layer.shadowOffset=CGSizeMake(0,2);
+    launcher.titleLabel.font=[UIFont boldSystemFontOfSize:16];
+    [launcher setTitle:@"分屏" forState:UIControlStateNormal];
+    [launcher setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    launcher.accessibilityLabel=@"季伯分屏实验控制";
+    [launcher addTarget:self action:@selector(showMenu) forControlEvents:UIControlEventTouchUpInside];
+    self.launcher=launcher;
+    [root.view addSubview:launcher];
+    JBSStatus(@"窗口",[NSString stringWithFormat:@"新建 层=%.0f 场景=%@ 场景总数=%lu",
+                     w.windowLevel, scene?@"有":@"无",
+                     (unsigned long)UIApplication.sharedApplication.connectedScenes.count]);
+}
+- (void)attachLauncherToHostWindow {
+    if (!self.launcher) return;
+    UIWindow *host=[self hostWindow];
+    if (!host || !host.rootViewController) { JBSStatus(@"按钮",@"找不到可挂靠的桌面窗口"); return; }
+    if (self.launcher.superview!=host.rootViewController.view) {
+        [self.launcher removeFromSuperview];
+        [host.rootViewController.view addSubview:self.launcher];
+    }
+    CGRect b=host.bounds, f=self.launcher.frame;
+    f.origin.x=MAX(8,MIN(f.origin.x,b.size.width-f.size.width-8));
+    f.origin.y=MAX(80,MIN(f.origin.y,b.size.height-f.size.height-20));
+    self.launcher.frame=f;
+    JBSStatus(@"按钮",[NSString stringWithFormat:@"挂到桌面窗口 %.0f,%.0f 层=%.0f",f.origin.x,f.origin.y,host.windowLevel]);
+}
 - (void)reloadPreferences {
     NSAssert(NSThread.isMainThread,@"main queue only");
-    if (![self optedIn]) {
+    BOOL enabled=CFPreferencesGetAppBooleanValue(CFSTR("Enabled"),CFSTR("com.jiboteng.split"),NULL);
+    BOOL consent=CFPreferencesGetAppBooleanValue(CFSTR("ExperimentalConsent"),CFSTR("com.jiboteng.split"),NULL);
+    BOOL in=[self optedIn];
+    JBSStatus(@"开关",[NSString stringWithFormat:@"启用=%@ 风险=%@ 锁定=%@ 判定=%@",
+                     JBSOnOff(enabled),JBSOnOff(consent),JBSOnOff([self locked]),in?@"通过":@"不通过"]);
+    if (!in) {
         [self stopSession];
         self.window.hidden=!(self.recoveryFailed && ![self locked]);
         return;
     }
-    if (!self.window) {
-        self.window=[[JBSOverlayWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-        self.window.windowLevel=UIWindowLevelNormal+10;
-        UIViewController *root=[UIViewController new]; root.view.backgroundColor=UIColor.clearColor;
-        self.window.rootViewController=root;
-        self.launcher=[UIButton buttonWithType:UIButtonTypeSystem];
-        self.launcher.frame=CGRectMake(12,180,56,44);
-        self.launcher.backgroundColor=UIColor.systemIndigoColor;
-        self.launcher.layer.cornerRadius=15;
-        [self.launcher setTitle:@"分屏" forState:UIControlStateNormal];
-        [self.launcher setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        self.launcher.accessibilityLabel=@"季伯分屏实验控制";
-        [self.launcher addTarget:self action:@selector(showMenu) forControlEvents:UIControlEventTouchUpInside];
-        [root.view addSubview:self.launcher];
-    }
+    [self ensureWindow];
     self.window.hidden=NO;
+    if (!self.window.windowScene) {
+        [self attachLauncherToHostWindow];
+    } else {
+        JBSStatus(@"按钮",[NSString stringWithFormat:@"随悬浮层显示 %.0f,%.0f",self.launcher.frame.origin.x,self.launcher.frame.origin.y]);
+    }
+    // 窗口刚建好时 scene 可能还没绑上，2 秒后再确认一次。
+    __weak typeof(self) weak=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        typeof(self) s=weak; if (!s || s.window.hidden) return;
+        if (!s.window.windowScene) [s attachLauncherToHostWindow];
+    });
 }
 - (void)present:(UIViewController *)vc {
     if (![self optedIn] && !(self.recoveryFailed && ![self locked])) return;
@@ -104,6 +203,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 }
 - (void)restoreKey { if (self.previousKey && !self.previousKey.hidden) [self.previousKey makeKeyWindow]; self.previousKey=nil; }
 - (void)showError:(NSString *)text {
+    JBSStatus(@"动作",[NSString stringWithFormat:@"被拒绝：%@",text]);
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"季伯分屏 · 实验工程" message:text preferredStyle:UIAlertControllerStyleAlert];
     __weak typeof(self) weak=self;
     [a addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x){[weak restoreKey];}]];
@@ -151,6 +251,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
     }
     uint64_t token=JBSSessionBeginStart(&_session);
     if (!token) return;
+    JBSStatus(@"动作",[NSString stringWithFormat:@"启动 %@ + %@（%@）",a,b,floating?@"悬浮小窗":@"上下分屏"]);
     self.floating=floating;
     self.first=[[JBSHostedApp alloc] initWithBundleID:a];
     self.second=[[JBSHostedApp alloc] initWithBundleID:b];
@@ -272,7 +373,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
     BOOL restored=JBSCleanupFinishSession(&_session,token,firstStopped,secondStopped);
     self.recoveryFailed=!restored;
     self.launcher.hidden=NO;
-    self.launcher.frame=CGRectMake(12,180,restored ? 56 : 104,44);
+    self.launcher.frame=CGRectMake(12,190,restored ? 64 : 104,46);
     [self.launcher setTitle:restored ? @"分屏" : @"重试恢复" forState:UIControlStateNormal];
     [self.window.rootViewController dismissViewControllerAnimated:NO completion:nil];
     [self restoreKey];
