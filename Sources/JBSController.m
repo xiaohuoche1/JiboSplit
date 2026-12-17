@@ -14,7 +14,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha16";
+static NSString *const JBSBuildTag = @"0.2.0-alpha17";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -42,10 +42,12 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
  * 否则整个屏幕都会被一层透明视图吃掉。 */
 @interface JBSStageView : UIView
 @property(nonatomic) BOOL passThrough;
+@property(nonatomic) CGFloat topPassHeight;   // 顶部这段不拦触摸，留给下拉控制中心
 - (BOOL)jbs_acceptsPoint:(CGPoint)point;
 @end
 @implementation JBSStageView
 - (BOOL)jbs_acceptsPoint:(CGPoint)point {
+    if (point.y < self.topPassHeight) return NO;
     if (!self.passThrough) return YES;
     for (UIView *v in self.subviews) {
         if (v.hidden || v.alpha<=0.01) continue;
@@ -183,7 +185,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
                                : [[JBSOverlayWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     w.frame=UIScreen.mainScreen.bounds;
     // 2001 高于桌面图标、Dock 与 App 窗口，按钮才不会被压在最底下。
-    w.windowLevel=UIWindowLevelAlert+1.0;
+    // 层级别压过系统 UI：只比桌面高一点，控制中心/通知中心才盖得下来。
+    w.windowLevel=UIWindowLevelNormal+1.0;
     w.backgroundColor=UIColor.clearColor;
     UIViewController *root=[UIViewController new];
     root.view.backgroundColor=UIColor.clearColor;
@@ -523,6 +526,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     JBSRect bounds=jr(self.stage.bounds); JBSInsets safe=[self safe];
     // Reserve a 44pt toolbar so close is never obscured by hosted app content.
     JBSRect usable=JBSUsableRect(bounds,safe);
+    self.stage.topPassHeight=usable.y;   // 状态栏那条高度让给系统手势
     double toolbar=fmin(44,usable.h);
     self.bar.frame=CGRectMake(usable.x,usable.y,MAX(0,usable.w-72),toolbar);
     self.closeButton.frame=CGRectMake(usable.x+MAX(0,usable.w-72),usable.y,fmin(72,usable.w),toolbar);
@@ -560,8 +564,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         self.divider.frame=cg(layout.divider); self.divider.hidden=NO;
         self.paneB.layer.cornerRadius=0; self.resizeHandle.hidden=YES;
         self.grip.hidden=YES;
-        self.bar.enabled=YES;
-        [self.bar setTitle:@"切换为悬浮小窗" forState:UIControlStateNormal];
+        self.bar.enabled=NO;   // 分屏不再提供切换按钮，标题只显示状态
+        [self.bar setTitle:@"上下分屏 · 拖分隔条调比例" forState:UIControlStateNormal];
     }
     // 0.2.0：scene 由我们自己创建，直接把面板尺寸作为 scene 的 frame 下发，
     // 应用会按面板真实尺寸重新布局，不再用 transform 缩放整幅画面。

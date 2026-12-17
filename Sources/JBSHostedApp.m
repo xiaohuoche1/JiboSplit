@@ -291,6 +291,18 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
         if (!predicate) { completion(JBSError(@"无法生成进程查询条件。")); return; }
 
         id handle = [self waitForHandle:predicate timeout:0.3];
+        if (handle) {
+            // 应用已经在后台跑着（微信、App Store 这类常驻应用）：它的界面已经绑在旧的
+            // 会话/scene 上，我们再建一个 scene 基本接不上，表现就是停在启动图或全黑。
+            // 先结束旧进程，再干净地拉起一次。
+            pid_t pid = ((pid_t (*)(id, SEL))objc_msgSend)(handle, NSSelectorFromString(@"pid"));
+            if (pid > 0) {
+                JBSTrace([NSString stringWithFormat:@"结束 %@ 的旧进程 %d", self.bundleID, (int)pid]);
+                kill(pid, SIGKILL);
+                for (int i = 0; i < 30 && [self waitForHandle:predicate timeout:0.05]; i++) {}
+            }
+            handle = nil;
+        }
         if (!handle) {
             // 关键：不能 suspended 启动。挂起的进程不会为 scene 出画面（面板永远黑屏），
             // 必须按 FrontBoard 的方式先把进程真正拉起来，再登记、建 scene。
