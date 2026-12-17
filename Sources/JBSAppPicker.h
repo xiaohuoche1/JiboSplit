@@ -3,12 +3,16 @@
 
 #import <UIKit/UIKit.h>
 
-/* SpringBoard 进程没有键盘焦点：UIAlertController 的文本框点得进去、键盘不弹，
- * 所以 Bundle ID 不让用户手打，直接列出已安装应用让用户点两次。
- * 同一个应用不能选两次（不支持双开）。 */
-@interface JBSAppPicker : UIViewController
+@class JBSAppPicker;
+
+/* SpringBoard 进程没有键盘焦点（文本框弹不出键盘），也没有可靠的 modal 环境
+ * （present/dismiss 会把桌面带崩）。所以这个选择器是普通 UIView：
+ * addSubview 显示、removeFromSuperview 关闭，全程不碰 key window。 */
+@interface JBSAppPicker : UIView
 @property(nonatomic, copy) void (^onPick)(NSString *first, NSString *second);
 @property(nonatomic, copy) void (^onCancel)(void);
+- (void)showIn:(UIView *)host;
+- (void)hide;
 @end
 
 #endif

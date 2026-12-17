@@ -1,5 +1,6 @@
 #import "JBS.h"
 #import "JBSAppPicker.h"
+#import "JBSNotice.h"
 #import "../Core/JBSLayout.h"
 #import "../Core/JBSSession.h"
 #import <objc/message.h>
@@ -48,7 +49,6 @@ static void JBSStatus(NSString *key, NSString *value) {
     JBSSession _session;
 }
 @property(nonatomic) JBSOverlayWindow *window;
-@property(nonatomic,weak) UIWindow *previousKey;
 @property(nonatomic) UIButton *launcher;
 @property(nonatomic) UIView *stage;
 @property(nonatomic) UIView *paneA;
@@ -232,21 +232,12 @@ static void JBSStatus(NSString *key, NSString *value) {
         if (!s.window.windowScene) [s attachLauncherToHostWindow];
     });
 }
-- (void)present:(UIViewController *)vc {
-    if (![self optedIn] && !(self.recoveryFailed && ![self locked])) return;
-    if (self.window.rootViewController.presentedViewController) return;
-    self.previousKey=nil;
-    for (UIWindow *w in UIApplication.sharedApplication.windows) if (w.isKeyWindow && w!=self.window) self.previousKey=w;
-    [self.window makeKeyAndVisible];
-    [self.window.rootViewController presentViewController:vc animated:YES completion:nil];
-}
-- (void)restoreKey { if (self.previousKey && !self.previousKey.hidden) [self.previousKey makeKeyWindow]; self.previousKey=nil; }
 - (void)showError:(NSString *)text {
     JBSStatus(@"动作",[NSString stringWithFormat:@"被拒绝：%@",text]);
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"季伯分屏 · 实验工程" message:text preferredStyle:UIAlertControllerStyleAlert];
-    __weak typeof(self) weak=self;
-    [a addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x){[weak restoreKey];}]];
-    [self present:a];
+    [JBSNotice showIn:self.window.rootViewController.view
+                title:@"季伯分屏 · 实验工程"
+              message:text
+              actions:@[@{@"title":@"知道了",@"handler":^{}}]];
 }
 - (void)showMenu {
     if (self.recoveryFailed) {
@@ -256,33 +247,28 @@ static void JBSStatus(NSString *key, NSString *value) {
         return;
     }
     if (![self optedIn]) return;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"季伯分屏 · 尚未实机验证" message:@"只在已备份且可进入安全模式的测试机上启用。应用触摸、键盘与恢复均未验证。" preferredStyle:UIAlertControllerStyleAlert];
+    JBSStatus(@"动作",@"点了桌面上的分屏按钮");
     __weak typeof(self) weak=self;
-    [a addAction:[UIAlertAction actionWithTitle:@"上下分屏" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[weak restoreKey]; dispatch_async(dispatch_get_main_queue(),^{[weak askApps:NO];});}]];
-    [a addAction:[UIAlertAction actionWithTitle:@"悬浮小窗" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[weak restoreKey]; dispatch_async(dispatch_get_main_queue(),^{[weak askApps:YES];});}]];
-    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x){[weak restoreKey];}]];
-    [self present:a];
+    [JBSNotice showIn:self.window.rootViewController.view
+                title:@"季伯分屏 · 尚未实机验证"
+              message:@"只在已备份且可进入安全模式的测试机上启用。应用触摸、键盘与恢复均未验证。"
+              actions:@[@{@"title":@"上下分屏",@"handler":^{ [weak askApps:NO]; }},
+                        @{@"title":@"悬浮小窗",@"handler":^{ [weak askApps:YES]; }},
+                        @{@"title":@"取消",@"cancel":@YES,@"handler":^{}}]];
 }
 - (void)askApps:(BOOL)floating {
     NSString *reason=[JBSHostedApp unavailableReason];
     if (reason) { [self showError:reason]; return; }
-    // SpringBoard 进程没有键盘焦点：对话框里的文本框点得进去但键盘不弹，
-    // 所以不再让用户手打 Bundle ID，改为列出已安装应用点选两次。
-    JBSAppPicker *picker=[JBSAppPicker new];
-    picker.modalPresentationStyle=UIModalPresentationOverFullScreen;
+    // SpringBoard 没有键盘焦点、modal 也不可靠：直接用普通视图列出已安装应用点选两次。
+    JBSStatus(@"动作",floating?@"选择应用（悬浮小窗）":@"选择应用（上下分屏）");
+    JBSAppPicker *picker=[[JBSAppPicker alloc] initWithFrame:self.window.rootViewController.view.bounds];
     __weak typeof(self) weak=self;
-    picker.onCancel=^{
-        typeof(self) s=weak; if (!s) return;
-        [s.window.rootViewController dismissViewControllerAnimated:YES completion:^{ [s restoreKey]; }];
-    };
+    picker.onCancel=^{ JBSStatus(@"动作",@"取消选择应用"); };
     picker.onPick=^(NSString *first,NSString *second){
         typeof(self) s=weak; if (!s) return;
-        [s.window.rootViewController dismissViewControllerAnimated:NO completion:^{
-            [s restoreKey];
-            [s startFirst:first second:second floating:floating];
-        }];
+        [s startFirst:first second:second floating:floating];
     };
-    [self present:picker];
+    [picker showIn:self.window.rootViewController.view];
 }
 - (void)startFirst:(NSString *)a second:(NSString *)b floating:(BOOL)floating {
     if (![self optedIn]) return;
@@ -419,8 +405,6 @@ static void JBSStatus(NSString *key, NSString *value) {
     self.launcher.hidden=NO;
     self.launcher.frame=CGRectMake(12,190,restored ? 64 : 104,46);
     [self.launcher setTitle:restored ? @"分屏" : @"重试恢复" forState:UIControlStateNormal];
-    [self.window.rootViewController dismissViewControllerAnimated:NO completion:nil];
-    [self restoreKey];
     [self placeLauncher];
     return restored;
 }

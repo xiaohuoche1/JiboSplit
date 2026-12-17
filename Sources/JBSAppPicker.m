@@ -69,63 +69,73 @@ static UIImage *JBSLetterIcon(NSString *name) {
 @end
 
 @implementation JBSAppPicker
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.view.backgroundColor=[UIColor colorWithRed:0.12 green:0.12 blue:0.14 alpha:0.88];
-    _apps=JBSInstalledApps();
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self=[super initWithFrame:frame])) {
+        self.backgroundColor=[UIColor colorWithRed:0.12 green:0.12 blue:0.14 alpha:0.88];
+        self.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        _apps=JBSInstalledApps();
 
-    CGFloat cardW=MIN(360,self.view.bounds.size.width-28);
-    CGFloat cardH=MIN(560,self.view.bounds.size.height*0.78);
-    UIView *card=[UIView new];
-    card.backgroundColor=UIColor.secondarySystemBackgroundColor;
-    card.layer.cornerRadius=18;
-    card.clipsToBounds=YES;
-    card.frame=CGRectMake((self.view.bounds.size.width-cardW)/2,
-                          (self.view.bounds.size.height-cardH)/2,cardW,cardH);
-    card.autoresizingMask=UIViewAutoresizingFlexibleLeftMargin|UIViewAutoresizingFlexibleRightMargin|
-                          UIViewAutoresizingFlexibleTopMargin|UIViewAutoresizingFlexibleBottomMargin;
-    [self.view addSubview:card];
+        CGFloat cardW=MIN(360,frame.size.width-28);
+        CGFloat cardH=MIN(560,frame.size.height*0.78);
+        UIView *card=[UIView new];
+        card.backgroundColor=UIColor.secondarySystemBackgroundColor;
+        card.layer.cornerRadius=18;
+        card.clipsToBounds=YES;
+        card.frame=CGRectMake((frame.size.width-cardW)/2,(frame.size.height-cardH)/2,cardW,cardH);
+        card.autoresizingMask=UIViewAutoresizingFlexibleLeftMargin|UIViewAutoresizingFlexibleRightMargin|
+                              UIViewAutoresizingFlexibleTopMargin|UIViewAutoresizingFlexibleBottomMargin;
+        [self addSubview:card];
 
-    self.titleLabel=[UILabel new];
-    self.titleLabel.text=@"选择第一个应用";
-    self.titleLabel.font=[UIFont boldSystemFontOfSize:17];
-    self.titleLabel.textAlignment=NSTextAlignmentCenter;
-    self.titleLabel.frame=CGRectMake(16,14,cardW-32,22);
-    [card addSubview:self.titleLabel];
+        self.titleLabel=[UILabel new];
+        self.titleLabel.text=@"选择第一个应用";
+        self.titleLabel.font=[UIFont boldSystemFontOfSize:17];
+        self.titleLabel.textAlignment=NSTextAlignmentCenter;
+        self.titleLabel.frame=CGRectMake(16,14,cardW-32,22);
+        [card addSubview:self.titleLabel];
 
-    self.hintLabel=[UILabel new];
-    self.hintLabel.text=@"点一个应用，再点第二个；不支持同一应用双开";
-    self.hintLabel.font=[UIFont systemFontOfSize:12];
-    self.hintLabel.textColor=UIColor.secondaryLabelColor;
-    self.hintLabel.textAlignment=NSTextAlignmentCenter;
-    self.hintLabel.numberOfLines=0;
-    self.hintLabel.frame=CGRectMake(16,38,cardW-32,30);
-    [card addSubview:self.hintLabel];
+        self.hintLabel=[UILabel new];
+        self.hintLabel.text=@"点一个应用，再点第二个；不支持同一应用双开";
+        self.hintLabel.font=[UIFont systemFontOfSize:12];
+        self.hintLabel.textColor=UIColor.secondaryLabelColor;
+        self.hintLabel.textAlignment=NSTextAlignmentCenter;
+        self.hintLabel.numberOfLines=0;
+        self.hintLabel.frame=CGRectMake(16,38,cardW-32,30);
+        [card addSubview:self.hintLabel];
 
-    CGFloat tableY=74, tableH=cardH-tableY-54;
-    self.table=[[UITableView alloc] initWithFrame:CGRectMake(0,tableY,cardW,tableH)
-                                            style:UITableViewStylePlain];
-    self.table.backgroundColor=UIColor.clearColor;
-    self.table.dataSource=self;
-    self.table.delegate=self;
-    self.table.rowHeight=54;
-    [card addSubview:self.table];
+        CGFloat tableY=74, tableH=cardH-tableY-54;
+        self.table=[[UITableView alloc] initWithFrame:CGRectMake(0,tableY,cardW,tableH)
+                                                style:UITableViewStylePlain];
+        self.table.backgroundColor=UIColor.clearColor;
+        self.table.dataSource=self;
+        self.table.delegate=self;
+        self.table.rowHeight=54;
+        [card addSubview:self.table];
 
-    UIView *line=[UIView new];
-    line.backgroundColor=UIColor.separatorColor;
-    line.frame=CGRectMake(0,cardH-54,cardW,0.5);
-    [card addSubview:line];
+        UIView *line=[UIView new];
+        line.backgroundColor=UIColor.separatorColor;
+        line.frame=CGRectMake(0,cardH-54,cardW,0.5);
+        [card addSubview:line];
 
-    UIButton *cancel=[UIButton buttonWithType:UIButtonTypeSystem];
-    cancel.frame=CGRectMake(0,cardH-54,cardW,54);
-    [cancel setTitle:@"取消" forState:UIControlStateNormal];
-    cancel.titleLabel.font=[UIFont systemFontOfSize:17];
-    cancel.tag=1;
-    [cancel addTarget:self action:@selector(cancelTapped) forControlEvents:UIControlEventTouchUpInside];
-    [card addSubview:cancel];
+        UIButton *cancel=[UIButton buttonWithType:UIButtonTypeSystem];
+        cancel.frame=CGRectMake(0,cardH-54,cardW,54);
+        [cancel setTitle:@"取消" forState:UIControlStateNormal];
+        cancel.titleLabel.font=[UIFont systemFontOfSize:17];
+        [cancel addTarget:self action:@selector(cancelTapped) forControlEvents:UIControlEventTouchUpInside];
+        [card addSubview:cancel];
+    }
+    return self;
 }
+- (void)showIn:(UIView *)host {
+    if (!host) return;
+    self.frame=host.bounds;
+    self.alpha=0;
+    [host addSubview:self];
+    [UIView animateWithDuration:0.18 animations:^{ self.alpha=1; }];
+}
+- (void)hide { [self removeFromSuperview]; }
 - (void)cancelTapped {
     void (^cancel)(void)=self.onCancel;
+    [self hide];
     if (cancel) cancel();
 }
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section { return (NSInteger)_apps.count; }
@@ -167,6 +177,7 @@ static UIImage *JBSLetterIcon(NSString *name) {
         return;
     }
     void (^pick)(NSString *,NSString *)=self.onPick;
+    [self hide];
     if (pick) pick(_firstID,bid);
 }
 @end
