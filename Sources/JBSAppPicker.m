@@ -140,7 +140,7 @@ static UIImage *JBSLetterIcon(NSString *name) {
     return image;
 }
 
-@interface JBSAppPicker () <UITableViewDataSource,UITableViewDelegate> {
+@interface JBSAppPicker () <UITableViewDataSource,UITableViewDelegate,UITextFieldDelegate> {
     NSArray *_apps;
     NSArray *_sections;
     NSArray *_starred;
@@ -150,6 +150,7 @@ static UIImage *JBSLetterIcon(NSString *name) {
 @property(nonatomic) UITableView *table;
 @property(nonatomic) UILabel *titleLabel;
 @property(nonatomic) UILabel *hintLabel;
+@property(nonatomic) UITextField *searchField;
 @end
 
 @implementation JBSAppPicker
@@ -185,16 +186,36 @@ static UIImage *JBSLetterIcon(NSString *name) {
         self.hintLabel.textColor=UIColor.secondaryLabelColor;
         self.hintLabel.textAlignment=NSTextAlignmentCenter;
         self.hintLabel.numberOfLines=0;
-        self.hintLabel.frame=CGRectMake(16,38,cardW-32,30);
+        self.hintLabel.frame=CGRectMake(16,38,cardW-32,26);
         [card addSubview:self.hintLabel];
 
-        CGFloat tableY=74, tableH=cardH-tableY-54;
+        // 搜索：SpringBoard 里键盘能不能弹取决于系统，所以除了输入框还留了右侧 A–Z 索引，
+        // 键盘不弹也能跳着找。
+        self.searchField=[[UITextField alloc] initWithFrame:CGRectMake(16,68,cardW-32,36)];
+        self.searchField.backgroundColor=UIColor.tertiarySystemBackgroundColor;
+        self.searchField.layer.cornerRadius=10;
+        self.searchField.font=[UIFont systemFontOfSize:14];
+        self.searchField.placeholder=@"搜索应用名或 Bundle ID";
+        self.searchField.clearButtonMode=UITextFieldViewModeWhileEditing;
+        self.searchField.returnKeyType=UIReturnKeyDone;
+        self.searchField.leftView=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];
+        self.searchField.leftViewMode=UITextFieldViewModeAlways;
+        self.searchField.leftView.frame=CGRectMake(0,0,28,20);
+        self.searchField.leftView.contentMode=UIViewContentModeCenter;
+        [self.searchField addTarget:self action:@selector(searchChanged:) forControlEvents:UIControlEventEditingChanged];
+        self.searchField.delegate=(id)self;
+        [card addSubview:self.searchField];
+
+        CGFloat tableY=112, tableH=cardH-tableY-54;
         self.table=[[UITableView alloc] initWithFrame:CGRectMake(0,tableY,cardW,tableH)
                                                 style:UITableViewStylePlain];
         self.table.backgroundColor=UIColor.clearColor;
         self.table.dataSource=self;
         self.table.delegate=self;
         self.table.rowHeight=54;
+        self.table.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;
+        self.table.sectionIndexBackgroundColor=UIColor.clearColor;
+        self.table.sectionIndexColor=UIColor.systemIndigoColor;
         [card addSubview:self.table];
 
         UIView *line=[UIView new];
@@ -223,6 +244,9 @@ static UIImage *JBSLetterIcon(NSString *name) {
     self.frame=host.bounds;
     self.alpha=0;
     [host addSubview:self];
+    // 键盘只会挂到 key window 上；这里只把层级提升成 key，不做 makeKeyAndVisible
+    // （那个会把桌面的窗口状态搞乱，点关闭时表现为注销）。
+    if (self.window && !self.window.isKeyWindow) [self.window makeKeyWindow];
     [UIView animateWithDuration:0.18 animations:^{ self.alpha=1; }];
 }
 - (void)hide { [self removeFromSuperview]; }
@@ -251,6 +275,24 @@ static UIImage *JBSLetterIcon(NSString *name) {
     }
     _starred=list;
 }
+- (void)searchChanged:(UITextField *)field {
+    NSString *query=[field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    NSArray *apps=_apps;
+    if (query.length) {
+        NSPredicate *predicate=[NSPredicate predicateWithBlock:^BOOL(NSDictionary *app,NSDictionary *bindings){
+            return [app[@"name"] localizedCaseInsensitiveContainsString:query] ||
+                   [app[@"id"] localizedCaseInsensitiveContainsString:query];
+        }];
+        apps=[_apps filteredArrayUsingPredicate:predicate];
+    }
+    _sections=JBSSectionsFromApps(apps);
+    [self.table reloadData];
+    self.hintLabel.text=query.length
+        ? [NSString stringWithFormat:@"找到 %lu 个", (unsigned long)apps.count]
+        : @"点应用选择；点右侧星标可收藏，收藏会置顶";
+    self.hintLabel.textColor=UIColor.secondaryLabelColor;
+}
+- (BOOL)textFieldShouldReturn:(UITextField *)field { [field resignFirstResponder]; return YES; }
 - (void)starTapped:(UIButton *)button {
     NSString *bid=objc_getAssociatedObject(button,&JBSStarBundleKey);
     if (!bid.length) return;

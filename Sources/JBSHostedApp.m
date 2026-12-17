@@ -257,7 +257,7 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
         if (manager && token) JBSCallWithStruct(manager, @"registerProcessForAuditToken:", token);
 
         step = @"构造 scene 定义";
-        self.sceneID = [NSString stringWithFormat:@"sceneID:%@-jibo", self.bundleID];
+        self.sceneID = [NSString stringWithFormat:@"sceneID:%@-default", self.bundleID];
         id definitionClass = (id)NSClassFromString(@"FBSMutableSceneDefinition");
         id definition = JBSObj(definitionClass, @"definition");
         if (!definition) { completion(JBSError(@"FBSMutableSceneDefinition 不可用。")); return; }
@@ -421,7 +421,17 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
         if ([scene respondsToSelector:NSSelectorFromString(@"contentState")])
             state = ((NSInteger (*)(id, SEL))objc_msgSend)(scene, NSSelectorFromString(@"contentState"));
     } @catch (id ignored) {}
-    if (state == 2) { [probe removeFromSuperview]; return; }
+    if (state == 2 && self.pid > 0) {
+        // 就绪后不删，缩成底部一行小字：真黑的时候截图仍能看出状态。
+        probe.font = [UIFont systemFontOfSize:9];
+        probe.textColor = [UIColor colorWithWhite:1 alpha:0.45];
+        probe.text = [NSString stringWithFormat:@"就绪 pid %ld", (long)self.pid];
+        probe.frame = CGRectMake(8, self.view.bounds.size.height-16,
+                                 self.view.bounds.size.width-16, 14);
+        probe.textAlignment = NSTextAlignmentLeft;
+        probe.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleTopMargin;
+        return;
+    }
     probe.text = [NSString stringWithFormat:@"画面还没出来\n%@", [self sceneStateText]];
 }
 
