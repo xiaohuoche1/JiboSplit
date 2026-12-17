@@ -14,7 +14,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha15";
+static NSString *const JBSBuildTag = @"0.2.0-alpha16";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -62,6 +62,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 
 @interface JBSOverlayWindow : UIWindow @end
 @implementation JBSOverlayWindow
+// 系统键盘只挂到 key window 上：允许本窗口短暂接管 key，输入法才有机会弹出来。
+- (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
     if (self.rootViewController.presentedViewController) return [super pointInside:p withEvent:e];
     UIView *root=self.rootViewController.view;
@@ -411,6 +413,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
             if (!first.view || ![owner optedIn]) { [owner closeSession]; return; }
             if (!JBSSessionCompleteStart(&owner->_session,token,true)) { [owner closeSession]; return; }
             [owner buildStage];
+            [owner watchForHang:first];
             return;
         }
         [second startWithCompletion:^(NSError *error2){
@@ -423,6 +426,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
             }
             if (!JBSSessionCompleteStart(&controller->_session,token,true)) { [controller closeSession]; return; }
             [controller buildStage];
+            [controller watchForHang:first];
+            [controller watchForHang:second];
         }];
     }];
 }
@@ -567,6 +572,24 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         [hosted setPaneFrame:pane.bounds];
     }
 }
+// 有些 App（微信这类安全校验重的）在我们的私有 scene 里会停在启动图。
+// 12 秒还没有内容层就直说，别让用户对着白屏等。
+- (void)watchForHang:(JBSHostedApp *)hosted {
+    __weak typeof(self) weakSelf = self;
+    __weak JBSHostedApp *weakHosted = hosted;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        JBSHostedApp *h = weakHosted; typeof(self) self = weakSelf;
+        if (!self || !h || h != self.first && h != self.second) return;
+        if ([h contentLayerCount] > 0) return;
+        NSString *name = JBSAppDisplayName(h.bundleID);
+        [JBSNotice showIn:self.window.rootViewController.view
+                    title:@"这个 App 起不来"
+                  message:[NSString stringWithFormat:@"%@ 在小窗里没有画面（多见于微信这类安全校验重的应用）。点“关闭”结束这次分屏，换一个应用。", name]
+                  actions:@[@{@"title":@"知道了",@"cancel":@YES}]];
+    });
+}
+
 - (void)toggleMode {
     if (!self.second) return;   // 单窗模式没有可切换的对象
     self.floating=!self.floating; [self layoutStage];
@@ -585,7 +608,13 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 }
 - (void)resizeWindow:(UIPanGestureRecognizer *)g {
     CGPoint d=[g translationInView:self.stage]; CGRect r=self.floatingFrame;
-    r.size.width+=d.x; r.size.height+=d.y; self.floatingFrame=r;
+    if (r.size.width < 1) { [g setTranslation:CGPointZero inView:self.stage]; return; }
+    // 等比缩放：窗口比例始终等于 scene 比例，App 内容才不会被裁成半个或出现黑边。
+    double ratio = r.size.height / r.size.width;
+    double w = JBSClamp(r.size.width + d.x, 160, self.stage.bounds.size.width - 12);
+    r.size.width = w;
+    r.size.height = w * ratio;
+    self.floatingFrame=r;
     [g setTranslation:CGPointZero inView:self.stage]; [self layoutStage];
 }
 - (BOOL)stopSession {

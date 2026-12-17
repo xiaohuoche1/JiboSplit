@@ -305,10 +305,17 @@ static UIImage *JBSLetterIcon(NSString *name) {
     [self.card addSubview:pad];
     self.keypad=pad;
 }
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    // 系统键盘要有一个 key window 可挂；面板出现时就提前接管，点输入框时键盘才能起来。
+    if (self.systemKeyboard && self.window && !self.window.isKeyWindow) [self.window makeKeyWindow];
+}
+
 - (BOOL)textFieldShouldBeginEditing:(UITextField *)field {
     if (self.systemKeyboard) {
         // 键盘只挂到 key window 上，这里临时把 key 拿过来（关闭时系统会自己收回去）。
         if (self.window && !self.window.isKeyWindow) [self.window makeKeyWindow];
+        [self buildKeypad]; self.keypad.hidden=YES;
         return YES;
     }
     [self toggleKeypad];
