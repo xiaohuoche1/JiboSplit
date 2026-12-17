@@ -14,7 +14,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha10";
+static NSString *const JBSBuildTag = @"0.2.0-alpha11";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -85,6 +85,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 }
 @property(nonatomic) JBSOverlayWindow *window;
 @property(nonatomic) UIButton *launcher;
+@property(nonatomic) UIView *cornerHot;
+@property(nonatomic) UIPanGestureRecognizer *cornerPan;
 @property(nonatomic) UIView *stage;
 @property(nonatomic) UIView *paneA;
 @property(nonatomic) UIView *paneB;
@@ -189,6 +191,15 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [launcher addTarget:self action:@selector(showMenu) forControlEvents:UIControlEventTouchUpInside];
     self.launcher=launcher;
     [root.view addSubview:launcher];
+    // 左下角向内滑呼出（不是点按，必须先滑出一段距离才触发，避免误触）。
+    UIView *corner=[[UIView alloc] initWithFrame:CGRectMake(0, w.bounds.size.height-64, 64, 64)];
+    corner.backgroundColor=UIColor.clearColor;
+    corner.autoresizingMask=UIViewAutoresizingFlexibleTopMargin|UIViewAutoresizingFlexibleRightMargin;
+    UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(cornerPan:)];
+    [corner addGestureRecognizer:pan];
+    self.cornerHot=corner;
+    self.cornerPan=pan;
+    [root.view addSubview:corner];
     JBSStatus(@"窗口",[NSString stringWithFormat:@"新建 层=%.0f 场景=%@ 场景总数=%lu",
                      w.windowLevel, scene?@"有":@"无",
                      (unsigned long)UIApplication.sharedApplication.connectedScenes.count]);
@@ -212,6 +223,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
  * 这样在设置里刚拨开开关、随后退回桌面时按钮也会出现，不需要再注销。 */
 - (void)placeLauncher {
     if (!self.window || !self.launcher) return;
+    self.cornerHot.hidden=(self.stage!=nil);
     if (self.stage) { self.launcher.hidden=YES; return; }
     UIWindow *host=[self hostWindow];
     UIView *own=self.window.rootViewController.view;
@@ -422,6 +434,15 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [self.window addSubview:self.stage];
     [self layoutStage];
 }
+- (void)cornerPan:(UIPanGestureRecognizer *)gesture {
+    if (gesture.state!=UIGestureRecognizerStateEnded) return;
+    CGPoint d=[gesture translationInView:self.window];
+    // 只有明确"往屏幕里"（向右或向上超过 40pt）才认为是呼出。
+    if (d.x<40 && d.y>-40) return;
+    JBSStatus(@"动作",@"从左下角滑入呼出");
+    [self showMenu];
+}
+
 - (void)noop {}
 
 /* 第二个应用启动时，系统会把第一个应用推到后台（面板变黑）。
