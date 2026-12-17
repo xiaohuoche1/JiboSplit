@@ -13,7 +13,8 @@ static void lockChanged(CFNotificationCenterRef center,void *observer,CFStringRe
 __attribute__((constructor)) static void loadJiboSplit(void) {
     @autoreleasepool {
         if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
-        JBSSceneGateInstall();
+        // scene 闸门已停用：实测"丢弃"系统更新会让托管 scene 卡住不渲染（更黑）。
+        // 保留实现备查，但不再安装。
         CFNotificationCenterRef c=CFNotificationCenterGetDarwinNotifyCenter();
         CFNotificationCenterAddObserver(c,NULL,reload,CFSTR("com.jiboteng.split/preferences"),NULL,CFNotificationSuspensionBehaviorDeliverImmediately);
         CFNotificationCenterAddObserver(c,NULL,lockChanged,CFSTR("com.apple.springboard.lockstate"),NULL,CFNotificationSuspensionBehaviorDeliverImmediately);

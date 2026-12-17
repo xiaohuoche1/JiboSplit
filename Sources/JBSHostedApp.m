@@ -103,6 +103,7 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
 @property(nonatomic) NSInteger pid;
 @property(nonatomic) BOOL launchedByUs;
 @property(nonatomic) CGRect paneFrame;
+@property(nonatomic) NSInteger sceneLevel;
 @end
 
 @implementation JBSHostedApp
@@ -128,6 +129,7 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
     if ((self = [super init])) {
         _bundleID = [bundleID copy];
         _pid = -1;
+        _sceneLevel = 1;
     }
     return self;
 }
@@ -183,6 +185,22 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
         return YES;
     }
     return NO;
+}
+
+// scene 是否已经真的出画面（contentState==2）。没就绪时上层可以再推一把。
+- (BOOL)sceneIsReady {
+    id scene = self.scene;
+    if (!scene) return NO;
+    @try {
+        if ([scene respondsToSelector:NSSelectorFromString(@"contentState")])
+            return ((NSInteger (*)(id, SEL))objc_msgSend)(scene, NSSelectorFromString(@"contentState")) == 2;
+    } @catch (id ignored) {}
+    return NO;
+}
+
+- (void)reassertForeground {
+    if (!self.scene) return;
+    [self applyFrame:self.paneFrame.size.width > 1 ? self.paneFrame : self.view.bounds];
 }
 
 - (void)setPaneFrame:(CGRect)frame {
@@ -268,7 +286,7 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
         @try {
             [settings setValue:@(YES) forKey:@"foreground"];
             [settings setValue:@(YES) forKey:@"canShowAlerts"];
-            [settings setValue:@1 forKey:@"level"];
+            [settings setValue:@(self.sceneLevel > 0 ? self.sceneLevel : 1) forKey:@"level"];
             [settings setValue:@(0) forKey:@"statusBarDisabled"];
             [settings setValue:@(UIInterfaceOrientationPortrait) forKey:@"interfaceOrientation"];
             [settings setValue:[NSValue valueWithCGRect:CGRectMake(0, 0, pane.size.width, pane.size.height)] forKey:@"frame"];

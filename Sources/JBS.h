@@ -55,6 +55,12 @@ static inline bool JBSCleanupFinishSession(JBSSession *session, uint64_t token,
 - (void)startWithCompletion:(void (^)(NSError * _Nullable))completion;
 // 面板尺寸变化时同步 scene 的 frame，让应用按面板大小重新布局（不再整体缩放）。
 - (void)setPaneFrame:(CGRect)frame;
+// 第二个面板用更高层级，避免两个托管 scene 同层互斥。
+@property(nonatomic) NSInteger sceneLevel;
+// scene 是否已经真的出画面（contentState==2）。
+- (BOOL)sceneIsReady;
+// 还没出画面时再推一次 frame+foreground。
+- (void)reassertForeground;
 // YES only after all owned native changes have been restored; NO is retryable.
 @property(nonatomic, readonly) BOOL recoveryFailed;
 - (BOOL)stop;

@@ -1,6 +1,7 @@
 #import "JBSAppPicker.h"
 #import "JBSFavorites.h"
 #import <objc/message.h>
+#import <CoreFoundation/CoreFoundation.h>
 #import <objc/runtime.h>
 
 static char JBSStarBundleKey;
@@ -37,6 +38,36 @@ static NSArray *JBSInstalledApps(void) {
 /* 真图标：优先 SpringBoard 自己的图标绘制（UIColor/主题都一致），
  * 再退到 LSApplicationProxy 的图标数据，最后从 App 包里直接读 PNG。
  * 顺手把 40x40 的显示尺寸作为第二返回值，避免 cell 里再缩放。 */
+/* SpringBoard 里键盘焦点不可靠（alert 里的文本框点不出键盘），所以不做输入框搜索，
+ * 改成系统原生的字母索引条：按应用名转拉丁首字母分组，右侧 A–Z 一点直达。 */
+static NSString *JBSSectionKey(NSString *name) {
+    if (!name.length) return @"#";
+    NSMutableString *latin=[name mutableCopy];
+    CFStringTransform((__bridge CFMutableStringRef)latin,NULL,kCFStringTransformToLatin,false);
+    CFStringTransform((__bridge CFMutableStringRef)latin,NULL,kCFStringTransformStripCombiningMarks,false);
+    unichar c=[latin length] ? [latin characterAtIndex:0] : '#';
+    if ((c>='a'&&c<='z')||(c>='A'&&c<='Z'))
+        return [[NSString stringWithCharacters:&c length:1] uppercaseString];
+    return @"#";
+}
+static NSArray *JBSSectionsFromApps(NSArray *apps) {
+    NSMutableDictionary *map=[NSMutableDictionary dictionary];
+    for (NSDictionary *app in apps) {
+        NSString *key=JBSSectionKey(app[@"name"]);
+        NSMutableArray *list=map[key];
+        if (!list) { list=[NSMutableArray array]; map[key]=list; }
+        [list addObject:app];
+    }
+    NSMutableArray *sections=[NSMutableArray array];
+    NSArray *keys=[map.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a,NSString *b){
+        if ([a isEqualToString:@"#"]) return NSOrderedDescending;
+        if ([b isEqualToString:@"#"]) return NSOrderedAscending;
+        return [a compare:b];
+    }];
+    for (NSString *key in keys) [sections addObject:@{@"title":key,@"apps":map[key]}];
+    return sections;
+}
+
 static UIImage *JBSSystemIconImage(NSString *bundleID) {
     if (!bundleID.length) return nil;
     Class imageClass=[UIImage class];
@@ -111,6 +142,7 @@ static UIImage *JBSLetterIcon(NSString *name) {
 
 @interface JBSAppPicker () <UITableViewDataSource,UITableViewDelegate> {
     NSArray *_apps;
+    NSArray *_sections;
     NSArray *_starred;
     NSString *_firstID;
     NSString *_firstName;
@@ -126,6 +158,7 @@ static UIImage *JBSLetterIcon(NSString *name) {
         self.backgroundColor=[UIColor colorWithRed:0.12 green:0.12 blue:0.14 alpha:0.88];
         self.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
         _apps=JBSInstalledApps();
+        _sections=JBSSectionsFromApps(_apps);
         [self rebuildStarred];
 
         CGFloat cardW=MIN(360,frame.size.width-28);
@@ -198,9 +231,16 @@ static UIImage *JBSLetterIcon(NSString *name) {
     [self hide];
     if (cancel) cancel();
 }
+/* section 结构：有收藏时 0 是收藏，其后是字母分组；没有收藏时全是字母分组。 */
+- (NSDictionary *)groupForSection:(NSInteger)section {
+    NSInteger index=section-(_starred.count?1:0);
+    if (index<0 || index>=(NSInteger)_sections.count) return nil;
+    return _sections[(NSUInteger)index];
+}
 - (NSArray *)appsForSection:(NSInteger)section {
-    if (!_starred.count) return _apps;
-    return section==0 ? _starred : _apps;
+    if (_starred.count && section==0) return _starred;
+    NSDictionary *group=[self groupForSection:section];
+    return group ? group[@"apps"] : @[];
 }
 - (void)rebuildStarred {
     NSMutableArray *list=[NSMutableArray array];
@@ -220,10 +260,22 @@ static UIImage *JBSLetterIcon(NSString *name) {
     self.hintLabel.textColor=UIColor.secondaryLabelColor;
     [self.table reloadData];
 }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return _starred.count ? 2 : 1; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv {
+    return (NSInteger)_sections.count + (_starred.count?1:0);
+}
 - (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)section {
-    if (!_starred.count) return @"全部应用";
-    return section==0 ? @"收藏" : @"全部应用";
+    if (_starred.count && section==0) return @"收藏";
+    NSDictionary *group=[self groupForSection:section];
+    return group ? group[@"title"] : nil;
+}
+- (NSArray<NSString *> *)sectionIndexTitlesForTableView:(UITableView *)tv {
+    NSMutableArray *titles=[NSMutableArray array];
+    if (_starred.count) [titles addObject:@"★"];
+    for (NSDictionary *group in _sections) [titles addObject:group[@"title"]];
+    return titles;
+}
+- (NSInteger)tableView:(UITableView *)tv sectionForSectionIndexTitle:(NSString *)title atIndex:(NSInteger)index {
+    return index;
 }
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section {
     return (NSInteger)[self appsForSection:section].count;

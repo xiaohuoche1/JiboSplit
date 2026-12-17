@@ -10,8 +10,9 @@
 // 参考实现（LiveContainer MultitaskSupport）的做法就是在这个通道上放行
 // "前台=YES" 或 "deactivationReasons=0" 的更新，其余丢弃。
 //
-// 安全性：只在有分屏会话、且 sceneID 属于我们托管的应用时才介入；
-// 解析失败一律透传，绝不吞掉看不懂的更新。
+// 0.2.0-alpha9 结论：这个思路在本机不成立。丢掉前景更新后 FrontBoard 认为场景
+// 的更新从未被应用，渲染管线随之挂起 —— 连原本能显示的第一个面板也变黑。
+// 因此 install 不再被调用（见 JBSEntry.m），文件保留备查。
 
 static NSMutableSet<NSString *> *JBSGateBundles(void) {
     static NSMutableSet *set;

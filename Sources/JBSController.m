@@ -14,7 +14,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha8";
+static NSString *const JBSBuildTag = @"0.2.0-alpha9";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -349,6 +349,9 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.floating=floating;
     self.first=[[JBSHostedApp alloc] initWithBundleID:a];
     self.second=single ? nil : [[JBSHostedApp alloc] initWithBundleID:b];
+    // 两个托管 scene 给不同层级，避免同层互斥（同层时系统只让最新的那个前台）。
+    self.first.sceneLevel=1;
+    self.second.sceneLevel=2;
     // 让被系统判成"后台"的托管 scene 也能收到前台更新（否则第二个面板永远黑）。
     JBSSceneGateClear();
     JBSSceneGateTrack(a);
@@ -413,12 +416,28 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [self.stage addSubview:self.bar]; [self.stage addSubview:self.closeButton]; [self.stage addSubview:self.resizeHandle];
     self.floatingFrame=CGRectMake(70,180,254,420);
     self.launcher.hidden=YES;
+    [self kickUnreadyScenes];
     // 挂到窗口本体上（不是 rootViewController.view），这样单窗模式把触摸透回桌面时
     // 事件能正常交给下一层窗口。
     [self.window addSubview:self.stage];
     [self layoutStage];
 }
 - (void)noop {}
+
+/* 没出画面的面板：7 秒内每 1.2 秒把 frame+foreground 再下发一次。
+ * 只推"还没就绪"的那个，就绪后立刻停手，避免和系统互相抢前台造成闪烁。 */
+- (void)kickUnreadyScenes {
+    __weak typeof(self) weak=self;
+    for (int i=1;i<=6;i++) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(i*1.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            typeof(self) s=weak;
+            if (!s || !s.stage) return;
+            for (JBSHostedApp *hosted in (s.second ? @[s.first,s.second] : @[s.first])) {
+                if (![hosted sceneIsReady]) [hosted reassertForeground];
+            }
+        });
+    }
+}
 - (JBSInsets)safe {
     UIEdgeInsets i=self.window.safeAreaInsets;
     return (JBSInsets){i.top,i.left,i.bottom,i.right};
