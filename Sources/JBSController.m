@@ -14,7 +14,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha18";
+static NSString *const JBSBuildTag = @"0.2.0-alpha19";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -470,6 +470,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [self.bar addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragWindow:)]];
     self.closeButton=[self button:@"关闭" action:@selector(closeSession)];
     self.resizeHandle=[self button:@"↘" action:@selector(noop)];
+    self.resizeHandle.titleLabel.font=[UIFont systemFontOfSize:12];
+    self.resizeHandle.layer.cornerRadius=6;
     [self.resizeHandle addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(resizeWindow:)]];
     [self.stage addSubview:self.bar]; [self.stage addSubview:self.closeButton]; [self.stage addSubview:self.resizeHandle];
     CGSize screen=UIScreen.mainScreen.bounds.size;
@@ -533,12 +535,12 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     safe.top+=toolbar;
     if (self.floating && !self.second) {
         // 单应用悬浮：窗口按屏幕比例自适应，按住顶部条即可拖动，右下角缩放。
-        self.floatingFrame=cg(JBSFloatingRect(bounds,safe,jr(self.floatingFrame)));
+        self.floatingFrame=[self fitFloating:self.floatingFrame];
         self.paneA.frame=self.floatingFrame;
         self.paneA.layer.cornerRadius=14;
         self.divider.hidden=YES; self.resizeHandle.hidden=NO;
         CGRect f=self.floatingFrame;
-        self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-40,CGRectGetMaxY(f)-40,40,40);
+        self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-26,CGRectGetMaxY(f)-26,26,26);
         self.grip.hidden=NO;
         self.grip.frame=CGRectMake(0,0,f.size.width,28);
         self.bar.enabled=NO;   // 标题条只显示状态，不再"点一下就关"
@@ -549,12 +551,12 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         [self.first setPaneFrame:self.paneA.bounds];
     } else if (self.floating) {
         self.paneA.frame=cg(JBSUsableRect(bounds,safe));
-        self.floatingFrame=cg(JBSFloatingRect(bounds,safe,jr(self.floatingFrame)));
+        self.floatingFrame=[self fitFloating:self.floatingFrame];
         self.paneB.frame=self.floatingFrame;
         self.paneB.layer.cornerRadius=14;
         self.divider.hidden=YES; self.resizeHandle.hidden=NO;
         CGRect f=self.floatingFrame;
-        self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-44,CGRectGetMaxY(f)-44,44,44);
+        self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-26,CGRectGetMaxY(f)-26,26,26);
         // Toolbar pan moves the window; pane remains interactive for the app.
         self.grip.hidden=YES;
         [self.bar setTitle:@"拖动小窗 · 点此分屏" forState:UIControlStateNormal];
@@ -624,16 +626,38 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.floatingFrame=CGRectOffset(self.floatingFrame,d.x,d.y);
     [g setTranslation:CGPointZero inView:self.stage]; [self layoutStage];
 }
+// 悬浮窗统一按屏幕比例：App 整屏渲染后缩进来刚好铺满，不会出现大黑边。
+- (CGFloat)floatingRatio {
+    CGSize screen = UIScreen.mainScreen.bounds.size;
+    if (screen.width < 100 || screen.height < 100) return 2.0;
+    return screen.height / screen.width;
+}
+
+- (CGRect)fitFloating:(CGRect)proposed {
+    CGRect r = cg(JBSFloatingRect(jr(self.stage.bounds), [self safe], jr(proposed)));
+    CGFloat ratio = [self floatingRatio];
+    CGFloat h = r.size.height, w = r.size.width;
+    CGFloat limit = MIN(r.size.width, h / ratio);
+    if (limit > 100) { r.size.width = limit; r.size.height = limit * ratio; }
+    CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
+    if (r.size.height > area.size.height) { r.size.height = area.size.height; r.size.width = r.size.height / ratio; }
+    r.origin.x = JBSClamp(r.origin.x, area.origin.x, CGRectGetMaxX(area) - r.size.width);
+    r.origin.y = JBSClamp(r.origin.y, area.origin.y, CGRectGetMaxY(area) - r.size.height);
+    return r;
+}
+
 - (void)resizeWindow:(UIPanGestureRecognizer *)g {
-    CGPoint d=[g translationInView:self.stage]; CGRect r=self.floatingFrame;
-    if (r.size.width < 1) { [g setTranslation:CGPointZero inView:self.stage]; return; }
-    // 等比缩放：窗口比例始终等于 scene 比例，App 内容才不会被裁成半个或出现黑边。
-    double ratio = r.size.height / r.size.width;
-    double w = JBSClamp(r.size.width + d.x, 160, self.stage.bounds.size.width - 12);
-    r.size.width = w;
-    r.size.height = w * ratio;
-    self.floatingFrame=r;
-    [g setTranslation:CGPointZero inView:self.stage]; [self layoutStage];
+    CGPoint d=[g translationInView:self.stage];
+    [g setTranslation:CGPointZero inView:self.stage];
+    if (!self.floating) return;
+    CGRect r = self.floatingFrame;
+    if (r.size.width < 1) return;
+    CGFloat ratio = [self floatingRatio];
+    CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
+    CGFloat cap = MIN(area.size.width - 8, (area.size.height - 8) / ratio);
+    CGFloat w = JBSClamp(r.size.width + d.x, 170, cap);
+    self.floatingFrame = CGRectMake(r.origin.x, r.origin.y, w, w * ratio);
+    [self layoutStage];
 }
 - (BOOL)stopSession {
     NSAssert(NSThread.isMainThread,@"main queue only");

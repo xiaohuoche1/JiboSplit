@@ -3,9 +3,9 @@ import base64, hashlib, plistlib, shutil
 p=Path(__file__).resolve().parent
 
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
-DEBIAN_VERSION='0.2.0~alpha18'
-FILE_VERSION='0.2.0-alpha18'
-BUNDLE_VERSION='18'
+DEBIAN_VERSION='0.2.0~alpha19'
+FILE_VERSION='0.2.0-alpha19'
+BUNDLE_VERSION='19'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
@@ -61,6 +61,7 @@ add_plist(BUNDLE_DIR+'/Root.plist',{'title':'季伯分屏','items':[
     dict(base,cell='PSSwitchCell',label='我了解未实机验证的风险',key='ExperimentalConsent',default=False),
     dict(base,cell='PSSwitchCell',label='应用列表用系统输入法',key='UseSystemKeyboard',default=False),
     dict(base,cell='PSSwitchCell',label='应用按整屏渲染再缩放（不跟随窗口的 App 也能完整显示）',key='FullScreenRender',default=True),
+    dict(base,cell='PSSwitchCell',label='启动前先结束应用旧进程（部分应用会注销，谨慎开启）',key='KillBeforeLaunch',default=False),
     {'cell':'PSGroupCell','footerText':'仅在可恢复的测试设备使用。两项均开启且解锁后桌面上出现“分屏”按钮；点按钮后从已安装应用列表里点选两个不同应用（不支持同一应用双开）。私有接口不匹配直接拒绝，不提供截图替代。'},
     {'cell':'PSStaticTextCell','label':'模式','default':'上下分屏 / 悬浮小窗'},
     {'cell':'PSStaticTextCell','label':'目标系统（非已验证）','default':'15.0–17.3.1'},
@@ -91,6 +92,6 @@ def generate():
         f.write_bytes(plistlib.dumps(data,fmt=plistlib.FMT_XML,sort_keys=False))
     (p/'control').write_text(CONTROL)
     (p/'dist').mkdir(exist_ok=True)
-    print('Generated 0.2.0-alpha18 metadata and icons; no packages installed.')
+    print('Generated 0.2.0-alpha19 metadata and icons; no packages installed.')
 
 if __name__=='__main__': generate()

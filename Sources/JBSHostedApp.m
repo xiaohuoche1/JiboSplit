@@ -306,7 +306,10 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
         if (!predicate) { completion(JBSError(@"无法生成进程查询条件。")); return; }
 
         id handle = [self waitForHandle:predicate timeout:0.3];
-        if (handle) {
+        id killPref = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("KillBeforeLaunch"),
+                                                                     CFSTR("com.jiboteng.split"));
+        BOOL killFirst = killPref ? [killPref boolValue] : NO;
+        if (handle && killFirst) {
             // 应用已经在后台跑着（微信、App Store 这类常驻应用）：它的界面已经绑在旧的
             // 会话/scene 上，我们再建一个 scene 基本接不上，表现就是停在启动图或全黑。
             // 先结束旧进程，再干净地拉起一次。

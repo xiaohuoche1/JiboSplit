@@ -36,7 +36,7 @@ ok(info['CFBundleExecutable']=='JBSplitPrefs','bundle declares its executable')
 ok(info['NSPrincipalClass']==e['detail']==m.PREFS_CLASS=='JBSplitPrefsController','class names consistent')
 ok(page['title']==e['label']=='季伯分屏','name consistent')
 ok('Name: 季伯分屏\n' in m.CONTROL,'package name exact')
-ok(m.DEBIAN_VERSION=='0.2.0~alpha18' and m.FILE_VERSION=='0.2.0-alpha18' and info['CFBundleVersion']=='18','upgrade version')
+ok(m.DEBIAN_VERSION=='0.2.0~alpha19' and m.FILE_VERSION=='0.2.0-alpha19' and info['CFBundleVersion']=='19','upgrade version')
 ok(e['icon']=='JBSplitIcon-v4.png','cache-busting unique icon name')
 ok('entrydir/name' in (p/'generate_metadata.py').read_text(),'icons in source dir and bundle')
 for asset,suffix,size,digest in m.ICONS:
@@ -45,7 +45,7 @@ for asset,suffix,size,digest in m.ICONS:
     ok(int.from_bytes(data[16:20],'big')==int.from_bytes(data[20:24],'big')==size,asset+' exact px')
 switches=[r for r in page['items'] if r.get('cell')=='PSSwitchCell']
 switches={r['key']:r['default'] for r in switches}
-ok(switches=={'Enabled':False,'ExperimentalConsent':False,'UseSystemKeyboard':False,'FullScreenRender':True},'switch set/defaults')
+ok(switches=={'Enabled':False,'ExperimentalConsent':False,'UseSystemKeyboard':False,'FullScreenRender':True,'KillBeforeLaunch':False},'switch set/defaults')
 ok({r['action'] for r in page['items'] if r.get('cell')=='PSButtonCell'}=={'showSponsor','joinQQGroup','refreshStatus'},'support actions retained')
 ok(any(r.get('id')=='statusGroup' for r in page['items']),'runtime status group present')
 pick=(p/'Sources/JBSAppPicker.m').read_text()
@@ -59,6 +59,7 @@ ok('FBApplicationProcessLaunchTransaction' in host and 'spawnProcessWithIdentity
 ok('suspended:YES' not in host,'never launch suspended (blank scene)')
 ok('fitPresentationView' in (p/'Sources/JBSHostedApp.m').read_text(),'fit presentation view')
 ok('UseSystemKeyboard' in (p/'generate_metadata.py').read_text(),'system keyboard switch')
+ok('fitFloating' in (p/'Sources/JBSController.m').read_text(),'aspect-locked floating window')
 ok('renderFullScreen' in (p/'Sources/JBSHostedApp.m').read_text(),'full-screen render option')
 ok('topPassHeight' in (p/'Sources/JBSController.m').read_text(),'top strip passes system gestures')
 ok('SIGKILL' in (p/'Sources/JBSHostedApp.m').read_text(),'kill stale app process before launch')
