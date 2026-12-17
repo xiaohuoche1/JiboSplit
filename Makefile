@@ -19,7 +19,9 @@ BUNDLE_NAME = JBSplitPrefs
 JBSplitPrefs_FILES = Prefs/Prefs.m
 JBSplitPrefs_RESOURCE_DIRS = Prefs/Resources
 JBSplitPrefs_INSTALL_PATH = /Library/PreferenceBundles
-JBSplitPrefs_FRAMEWORKS = Foundation UIKit
+JBSplitPrefs_FRAMEWORKS = Foundation UIKit Preferences
+# Link only against a declaration stub; the real framework is system-provided.
+JBSplitPrefs_LDFLAGS = -F$(THEOS_PROJECT_DIR)/FrameworkStubs
 JBSplitPrefs_CFLAGS = -fobjc-arc -fobjc-exceptions -Wall -Wextra -Wno-unused-parameter
 ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
 JiboSplit_LIBRARIES += roothide
