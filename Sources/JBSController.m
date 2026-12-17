@@ -15,7 +15,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha30";
+static NSString *const JBSBuildTag = @"0.2.0-alpha31";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -103,6 +103,9 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 @property(nonatomic) UIButton *launcher;
 @property(nonatomic) UIView *cornerHot;
 @property(nonatomic) UIPanGestureRecognizer *cornerPan;
+@property(nonatomic) UIView *edgeHot;      // 边缘呼出热区
+@property(nonatomic) UIView *edgeHandle;   // 边缘短柄
+@property(nonatomic) UIPanGestureRecognizer *edgePan;
 @property(nonatomic) UIView *stage;
 @property(nonatomic) UIView *paneA;
 @property(nonatomic) UIView *paneB;
@@ -130,6 +133,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 @property(nonatomic) NSTimer *placeTimer;
 @property(nonatomic) BOOL launcherInHost;
 @property(nonatomic) BOOL keyboardRelay;
+@property(nonatomic) CGFloat edgeStartY;
 @property(nonatomic, copy) NSString *lastPlaceNote;
 - (BOOL)stopSession;
 @end
@@ -230,16 +234,30 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.launcher=launcher;
     [root.view addSubview:launcher];
     // 左下角向内滑呼出（不是点按，必须先滑出一段距离才触发，避免误触）。
-    // 右下角向内滑呼出：位置在 Home 指示条上方，Edges 全屏尺寸，右下 120×150 都算热区。
-    UIView *corner=[[UIView alloc] initWithFrame:CGRectMake(w.bounds.size.width-130,
-                                                            w.bounds.size.height-190, 130, 150)];
-    corner.backgroundColor=UIColor.clearColor;
-    corner.autoresizingMask=UIViewAutoresizingFlexibleTopMargin|UIViewAutoresizingFlexibleLeftMargin;
-    UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(cornerPan:)];
-    [corner addGestureRecognizer:pan];
-    self.cornerHot=corner;
-    self.cornerPan=pan;
-    [root.view addSubview:corner];
+    // 屏幕边缘的一根短柄：右边缘向左轻扫呼出（可换到左侧），上下拖动调高度。
+    id edgePref=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("SwipeEdgeRight"),
+                                                                CFSTR("com.jiboteng.split"));
+    BOOL rightEdge = edgePref ? [edgePref boolValue] : YES;
+    CGFloat hotH=120, hotW=46;
+    CGFloat centerY=[self swipeHandleY];
+    CGRect hotFrame = rightEdge ? CGRectMake(w.bounds.size.width-hotW, centerY-hotH/2, hotW, hotH)
+                                : CGRectMake(0, centerY-hotH/2, hotW, hotH);
+    UIView *edge=[[UIView alloc] initWithFrame:hotFrame];
+    edge.backgroundColor=UIColor.clearColor;
+    edge.autoresizingMask=rightEdge ? (UIViewAutoresizingFlexibleTopMargin|UIViewAutoresizingFlexibleLeftMargin)
+                                    : (UIViewAutoresizingFlexibleTopMargin|UIViewAutoresizingFlexibleRightMargin);
+    UIPanGestureRecognizer *edgePan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(edgePan:)];
+    [edge addGestureRecognizer:edgePan];
+    self.edgeHot=edge;
+    self.edgePan=edgePan;
+    [root.view addSubview:edge];
+    // 短柄本体（只做视觉，不接事件）
+    UIView *handle=[[UIView alloc] initWithFrame:CGRectMake(rightEdge ? hotW-8 : 4, hotH/2-24, 4, 48)];
+    handle.backgroundColor=[UIColor colorWithWhite:1 alpha:0.38];
+    handle.layer.cornerRadius=2;
+    handle.userInteractionEnabled=NO;
+    [edge addSubview:handle];
+    self.edgeHandle=handle;
     JBSStatus(@"窗口",[NSString stringWithFormat:@"新建 层=%.0f 场景=%@ 场景总数=%lu",
                      w.windowLevel, scene?@"有":@"无",
                      (unsigned long)UIApplication.sharedApplication.connectedScenes.count]);
@@ -334,7 +352,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
  * 这样在设置里刚拨开开关、随后退回桌面时按钮也会出现，不需要再注销。 */
 - (void)placeLauncher {
     if (!self.window || !self.launcher) return;
-    self.cornerHot.hidden=(self.stage!=nil);
+    self.edgeHot.hidden=(self.stage!=nil);
     [self installStatusBarGesture];
     CFStringRef domain=CFSTR("com.jiboteng.split");
     CFPreferencesAppSynchronize(domain);
@@ -574,7 +592,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         [self.stage addSubview:self.paneB];
     }
     self.divider=[JBSDividerView new];
-    self.divider.backgroundColor=[UIColor colorWithWhite:1 alpha:0.22];
+    self.divider.backgroundColor=[UIColor colorWithWhite:1 alpha:0.07];
     self.divider.userInteractionEnabled=YES;
     UIPanGestureRecognizer *divPan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragDivider:)];
     divPan.maximumNumberOfTouches=1;
@@ -588,7 +606,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     // 中间那颗小抓手，比线亮一点，方便看清位置。
     self.dividerPill=[UIView new];
     self.dividerPill.backgroundColor=[UIColor colorWithWhite:1 alpha:0.55];
-    self.dividerPill.layer.cornerRadius=1.5;
+    self.dividerPill.layer.cornerRadius=2;
     self.dividerPill.userInteractionEnabled=NO;
     [self.divider addSubview:self.dividerPill];
     [self.stage addSubview:self.divider];
@@ -653,15 +671,48 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [self watchSystemOverlays];
     [self layoutStage];
 }
-- (void)cornerPan:(UIPanGestureRecognizer *)gesture {
-    if (gesture.state!=UIGestureRecognizerStateEnded) return;
+- (CGFloat)swipeHandleY {
+    CGFloat h=self.window.bounds.size.height;
+    id saved=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("SwipeEdgeY"),
+                                                             CFSTR("com.jiboteng.split"));
+    if ([saved isKindOfClass:NSNumber.class]) {
+        CGFloat y=[saved doubleValue];
+        if (y>60 && y<h-60) return y;
+    }
+    return h*0.46;
+}
+
+- (void)rememberSwipeHandleY:(CGFloat)y {
+    CFPreferencesSetAppValue(CFSTR("SwipeEdgeY"), @(y), CFSTR("com.jiboteng.split"));
+    CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
+}
+
+- (void)edgePan:(UIPanGestureRecognizer *)g {
+    UIView *hot=g.view;
+    CGPoint t=[g translationInView:self.window];
+    id pref=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("SwipeEdgeRight"),
+                                                            CFSTR("com.jiboteng.split"));
+    BOOL rightEdge = pref ? [pref boolValue] : YES;
+    if (g.state==UIGestureRecognizerStateBegan) {
+        self.edgeStartY=hot.center.y;
+        return;
+    }
+    if (g.state==UIGestureRecognizerStateChanged) {
+        // 上下拖只调短柄高度：只在命中区内识别，不会被当成呼出。
+        if (fabs(t.y) > fabs(t.x) && fabs(t.y) > 6) {
+            CGFloat h=self.window.bounds.size.height;
+            CGFloat ny=JBSClamp(self.edgeStartY+t.y, 90, h-150);
+            hot.center=CGPointMake(hot.center.x, ny);
+        }
+        return;
+    }
+    if (g.state!=UIGestureRecognizerStateEnded) return;
+    [self rememberSwipeHandleY:hot.center.y];
     if (!CFPreferencesGetAppBooleanValue(CFSTR("CornerSwipe"),CFSTR("com.jiboteng.split"),NULL)) return;
-    CGPoint d=[gesture translationInView:self.window];
-    // 右下角往左上滑：向左超过 36pt，或明显向上超过 50pt，都算呼出。
-    BOOL inwardLeft = d.x < -36;
-    BOOL inwardUp = d.y < -50 && fabs(d.y) > fabs(d.x);
-    if (!inwardLeft && !inwardUp) return;
-    JBSStatus(@"动作",@"从右下角滑入呼出");
+    if (!(fabs(t.x) > fabs(t.y))) return;
+    BOOL inward = rightEdge ? (t.x < -34) : (t.x > 34);
+    if (!inward) return;
+    JBSStatus(@"动作",rightEdge ? @"右边缘向内轻扫呼出" : @"左边缘向内轻扫呼出");
     UIImpactFeedbackGenerator *fb=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
     [fb impactOccurred];
     [self showMenu];
@@ -804,16 +855,18 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         self.killButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
         [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
     } else {
-        JBSLayout layout=JBSSplitLayout(bounds,safe,self.ratio,3);
+        JBSLayout layout=JBSSplitLayout(bounds,safe,self.ratio,10);
         self.paneA.frame=cg(layout.first); self.paneB.frame=cg(layout.second);
         self.divider.frame=cg(layout.divider); self.divider.hidden=NO;
         if (self.dividerPill) {
-            self.dividerPill.frame=CGRectMake((self.divider.bounds.size.width-48)/2,
-                                              (self.divider.bounds.size.height-3)/2,48,3);
+            self.dividerPill.frame=CGRectMake((self.divider.bounds.size.width-40)/2,
+                                              (self.divider.bounds.size.height-4)/2,40,4);
             [self.divider bringSubviewToFront:self.dividerPill];
         }
         [self.stage bringSubviewToFront:self.divider];
-        self.paneB.layer.cornerRadius=0; self.resizeHandle.hidden=YES;
+        self.paneA.layer.cornerRadius=12; self.paneA.layer.cornerCurve=kCACornerCurveContinuous;
+        self.paneB.layer.cornerRadius=12; self.paneB.layer.cornerCurve=kCACornerCurveContinuous;
+        self.resizeHandle.hidden=YES;
         self.grip.hidden=YES;
         self.closeButton.frame=CGRectMake(usable.x+usable.w-34, usable.y+6, 28, 28);
         self.closeButton.layer.cornerRadius=14;
@@ -900,7 +953,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 }
 - (void)dragDivider:(UIPanGestureRecognizer *)g {
     CGPoint delta=[g translationInView:self.stage];
-    double h=MAX(1,self.stage.bounds.size.height-[self safe].top-3);
+    double h=MAX(1,self.stage.bounds.size.height-[self safe].top-10);
     self.ratio=JBSClamp(self.ratio+delta.y/h,.04,.96);
     [g setTranslation:CGPointZero inView:self.stage];
     self.liveDrag=(g.state!=UIGestureRecognizerStateEnded && g.state!=UIGestureRecognizerStateCancelled);
