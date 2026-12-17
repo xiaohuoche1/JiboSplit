@@ -580,13 +580,14 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         JBSHostedApp *h = weakHosted; typeof(self) self = weakSelf;
-        if (!self || !h || h != self.first && h != self.second) return;
-        if ([h contentLayerCount] > 0) return;
+        if (!self || !h || (h != self.first) && (h != self.second)) return;
+        // contentState 到 2 才说明 App 自己的界面接上了；停在启动图时这里还是 1。
+        if ([h sceneIsReady]) return;
         NSString *name = JBSAppDisplayName(h.bundleID);
         [JBSNotice showIn:self.window.rootViewController.view
                     title:@"这个 App 起不来"
-                  message:[NSString stringWithFormat:@"%@ 在小窗里没有画面（多见于微信这类安全校验重的应用）。点“关闭”结束这次分屏，换一个应用。", name]
-                  actions:@[@{@"title":@"知道了",@"cancel":@YES}]];
+                  message:[NSString stringWithFormat:@"%@ 的画面没有接上（微信这类应用常见）。点“关闭分屏”退出来换一个应用。", name]
+                  actions:@[@{@"title":@"关闭分屏",@"handler":^{ [self stopSession]; }}, @{@"title":@"再等等",@"cancel":@YES}]];
     });
 }
 
