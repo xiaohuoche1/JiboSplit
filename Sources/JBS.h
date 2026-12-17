@@ -53,6 +53,8 @@ static inline bool JBSCleanupFinishSession(JBSSession *session, uint64_t token,
 + (nullable NSString *)unavailableReason;
 - (instancetype)initWithBundleID:(NSString *)bundleID;
 - (void)startWithCompletion:(void (^)(NSError * _Nullable))completion;
+// 先把进程拉起来（两个应用可以先后调用，进程并行启动），建 scene 时就不用再等。
+- (void)prepareProcess;
 // 面板尺寸变化时同步 scene 的 frame，让应用按面板大小重新布局（不再整体缩放）。
 - (void)setPaneFrame:(CGRect)frame;
 // 第二个面板用更高层级，避免两个托管 scene 同层互斥。

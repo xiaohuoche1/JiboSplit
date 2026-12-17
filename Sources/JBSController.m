@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha37";
+static NSString *const JBSBuildTag = @"0.2.0-alpha38";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -518,6 +518,9 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     JBSSceneGateClear();
     JBSSceneGateTrack(a);
     if (b.length) JBSSceneGateTrack(b);
+    // 先把两个进程都叫醒：它们会并行启动，建 scene 时就不用一个个等冷启动。
+    [self.first prepareProcess];
+    if (self.second) [self.second prepareProcess];
     __weak typeof(self) weak=self;
     JBSHostedApp *first=self.first, *second=self.second;
     [first startWithCompletion:^(NSError *error){

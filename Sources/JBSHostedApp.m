@@ -102,6 +102,8 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
 @property(nonatomic) id presenter;
 @property(nonatomic) NSInteger pid;
 @property(nonatomic) BOOL launchedByUs;
+@property(nonatomic) id processHandle;
+@property(nonatomic) id processIdentity;
 @property(nonatomic) CGRect paneFrame;
 @end
 
@@ -152,7 +154,7 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
             [inv getReturnValue:&handle];
         }
         if (handle) return handle;
-        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
     } while ([deadline timeIntervalSinceNow] > 0);
     return nil;
 }
@@ -303,6 +305,55 @@ static BOOL JBSIsBlockedBundle(NSString *bundle) {
     return NO;
 }
 
+// 进程只拉一次：第一次点击就把它叫醒，后面建 scene、重开会话都能直接复用。
+- (NSString *)ensureProcessReady {
+    if (self.processHandle && self.pid > 0) return nil;
+    id identity = JBSClassObj(NSClassFromString(@"RBSProcessIdentity"),
+                              @"identityForEmbeddedApplicationIdentifier:", self.bundleID);
+    if (!identity) return @"无法为这个 Bundle ID 生成进程身份。";
+    id predicate = JBSClassObj(NSClassFromString(@"RBSProcessPredicate"), @"predicateMatchingIdentity:", identity);
+    if (!predicate) return @"无法生成进程查询条件。";
+
+    id handle = [self waitForHandle:predicate timeout:0.12];
+    id killPref = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("KillBeforeLaunch"),
+                                                                 CFSTR("com.jiboteng.split"));
+    if (handle && [killPref boolValue]) {
+        pid_t old = ((pid_t (*)(id, SEL))objc_msgSend)(handle, NSSelectorFromString(@"pid"));
+        if (old > 0) {
+            JBSTrace([NSString stringWithFormat:@"结束 %@ 的旧进程 %d", self.bundleID, (int)old]);
+            kill(old, SIGKILL);
+            for (int i = 0; i < 30 && [self waitForHandle:predicate timeout:0.05]; i++) {}
+        }
+        handle = nil;
+    }
+    if (!handle) {
+        // 关键：不能 suspended 启动。挂起的进程不会为 scene 出画面（面板永远黑屏），
+        // 必须按 FrontBoard 的方式先把进程真正拉起来，再登记、建 scene。
+        JBSTrace([NSString stringWithFormat:@"拉起 %@", self.bundleID]);
+        self.launchedByUs = YES;
+        if (![self spawnProcessWithIdentity:identity]) {
+            id app = UIApplication.sharedApplication;
+            SEL launch = NSSelectorFromString(@"launchApplicationWithIdentifier:suspended:");
+            if ([app respondsToSelector:launch])
+                ((void (*)(id, SEL, id, BOOL))objc_msgSend)(app, launch, self.bundleID, NO);
+        }
+        handle = [self waitForHandle:predicate timeout:6.0];
+        // 进程刚起来时还要初始化一下才能接 scene 请求，只留很短的缓冲。
+        if (handle) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.12]];
+    }
+    if (!handle)
+        return [NSString stringWithFormat:@"拉起应用进程 失败：系统没有为该应用建立进程（%@）。请先手动打开一次再试。", self.bundleID];
+    self.processHandle = handle;
+    self.processIdentity = identity;
+    self.pid = ((int (*)(id, SEL))objc_msgSend)(handle, NSSelectorFromString(@"pid"));
+    return nil;
+}
+
+// 面板一选完应用就调用：两个应用的进程会并行启动，建 scene 时直接命中。
+- (void)prepareProcess {
+    @try { [self ensureProcessReady]; } @catch (id ignored) {}
+}
+
 - (void)startWithCompletion:(void (^)(NSError *))completion {
     NSAssert(NSThread.isMainThread, @"main queue only");
     if (JBSIsBlockedBundle(self.bundleID)) {
@@ -318,49 +369,10 @@ static BOOL JBSIsBlockedBundle(NSString *bundle) {
 
     NSString *step = @"启动应用";
     @try {
-        id identity = JBSClassObj(NSClassFromString(@"RBSProcessIdentity"),
-                                  @"identityForEmbeddedApplicationIdentifier:", self.bundleID);
-        if (!identity) { completion(JBSError(@"无法为这个 Bundle ID 生成进程身份。")); return; }
-        id predicate = JBSClassObj(NSClassFromString(@"RBSProcessPredicate"), @"predicateMatchingIdentity:", identity);
-        if (!predicate) { completion(JBSError(@"无法生成进程查询条件。")); return; }
-
-        id handle = [self waitForHandle:predicate timeout:0.3];
-        id killPref = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("KillBeforeLaunch"),
-                                                                     CFSTR("com.jiboteng.split"));
-        BOOL killFirst = killPref ? [killPref boolValue] : NO;
-        if (handle && killFirst) {
-            // 应用已经在后台跑着（微信、App Store 这类常驻应用）：它的界面已经绑在旧的
-            // 会话/scene 上，我们再建一个 scene 基本接不上，表现就是停在启动图或全黑。
-            // 先结束旧进程，再干净地拉起一次。
-            pid_t pid = ((pid_t (*)(id, SEL))objc_msgSend)(handle, NSSelectorFromString(@"pid"));
-            if (pid > 0) {
-                JBSTrace([NSString stringWithFormat:@"结束 %@ 的旧进程 %d", self.bundleID, (int)pid]);
-                kill(pid, SIGKILL);
-                for (int i = 0; i < 30 && [self waitForHandle:predicate timeout:0.05]; i++) {}
-            }
-            handle = nil;
-        }
-        if (!handle) {
-            // 关键：不能 suspended 启动。挂起的进程不会为 scene 出画面（面板永远黑屏），
-            // 必须按 FrontBoard 的方式先把进程真正拉起来，再登记、建 scene。
-            step = @"拉起应用进程";
-            JBSTrace([NSString stringWithFormat:@"拉起 %@", self.bundleID]);
-            self.launchedByUs = YES;
-            if (![self spawnProcessWithIdentity:identity]) {
-                id app = UIApplication.sharedApplication;
-                SEL launch = NSSelectorFromString(@"launchApplicationWithIdentifier:suspended:");
-                if ([app respondsToSelector:launch])
-                    ((void (*)(id, SEL, id, BOOL))objc_msgSend)(app, launch, self.bundleID, NO);
-            }
-            handle = [self waitForHandle:predicate timeout:6.0];
-            // 进程刚起来时还没准备好接 scene 请求，等它把 UI 初始化完。
-            if (handle) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
-        }
-        if (!handle) {
-            completion(JBSError([NSString stringWithFormat:@"%@ 失败：系统没有为该应用建立进程（%@）。请先手动打开一次再试。", step, self.bundleID]));
-            return;
-        }
-        self.pid = ((int (*)(id, SEL))objc_msgSend)(handle, NSSelectorFromString(@"pid"));
+        NSString *processError = [self ensureProcessReady];
+        if (processError) { completion(JBSError(processError)); return; }
+        id identity = self.processIdentity;
+        id handle = self.processHandle;
 
         step = @"登记进程";
         id manager = JBSObj((id)NSClassFromString(@"FBProcessManager"), @"sharedInstance");
@@ -458,19 +470,7 @@ static BOOL JBSIsBlockedBundle(NSString *bundle) {
         presentationView.frame = container.bounds;
         presentationView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [container addSubview:presentationView];
-        // 画面是不是真的出来了，用面板上的文字直接告诉测试者。
-        UILabel *probe=[UILabel new];
-        probe.tag=9901;
-        probe.frame=container.bounds;
-        probe.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-        probe.numberOfLines=0;
-        probe.textAlignment=NSTextAlignmentCenter;
-        probe.font=[UIFont systemFontOfSize:13];
-        probe.textColor=UIColor.whiteColor;
-        probe.text=@"正在等待应用画面…";
-        [container addSubview:probe];
         self.view = container;
-        [self scheduleSceneProbe];
 
         JBSTrace(@"面板已就绪");
         _cleanup.enabledHost = YES;
@@ -512,53 +512,6 @@ static BOOL JBSIsBlockedBundle(NSString *bundle) {
     if (![transaction respondsToSelector:begin]) return NO;
     ((void (*)(id, SEL))objc_msgSend)(transaction, begin);
     return YES;
-}
-
-- (NSString *)sceneStateText {
-    id scene = self.scene;
-    NSInteger state = -1;
-    @try {
-        if ([scene respondsToSelector:NSSelectorFromString(@"contentState")])
-            state = ((NSInteger (*)(id, SEL))objc_msgSend)(scene, NSSelectorFromString(@"contentState"));
-    } @catch (id ignored) {}
-    BOOL alive = self.pid > 0 && kill((pid_t)self.pid, 0) == 0;
-    NSString *stateText = state == 2 ? @"画面就绪" : (state == 1 ? @"准备中" : @"未知");
-    return [NSString stringWithFormat:@"scene %@ (state=%ld)\n进程 %@ (pid %ld)", stateText, (long)state,
-                     alive ? @"在跑" : @"已退出", (long)self.pid];
-}
-
-- (void)refreshSceneProbe {
-    UILabel *probe = [self.view viewWithTag:9901];
-    if (!probe) return;
-    NSInteger state = -1;
-    @try {
-        id scene = self.scene;
-        if ([scene respondsToSelector:NSSelectorFromString(@"contentState")])
-            state = ((NSInteger (*)(id, SEL))objc_msgSend)(scene, NSSelectorFromString(@"contentState"));
-    } @catch (id ignored) {}
-    if (state == 2 && self.pid > 0) {
-        // 就绪后不删，缩成底部一行小字：真黑的时候截图仍能看出状态。
-        probe.font = [UIFont systemFontOfSize:9];
-        probe.textColor = [UIColor colorWithWhite:1 alpha:0.45];
-        CGSize scene = [self sceneSize];
-        probe.text = [NSString stringWithFormat:@"就绪 pid %ld · 层 %ld · 场景 %.0fx%.0f",
-                     (long)self.pid, (long)[self contentLayerCount], scene.width, scene.height];
-        probe.frame = CGRectMake(8, self.view.bounds.size.height-16,
-                                 self.view.bounds.size.width-16, 14);
-        probe.textAlignment = NSTextAlignmentLeft;
-        probe.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleTopMargin;
-        return;
-    }
-    probe.text = [NSString stringWithFormat:@"画面还没出来\n%@", [self sceneStateText]];
-}
-
-- (void)scheduleSceneProbe {
-    __weak typeof(self) weak = self;
-    for (int i = 1; i <= 5; i++) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [weak refreshSceneProbe];
-        });
-    }
 }
 
 - (BOOL)stop {
