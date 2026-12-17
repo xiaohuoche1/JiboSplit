@@ -62,7 +62,6 @@ def verify(deb,scheme):
         switches={r['key']:r for r in p['items'] if r.get('cell')=='PSSwitchCell'}
         assert set(switches)=={'Enabled','FullScreenRender','CornerSwipe','SwipeEdgeRight','BottomSwipeExit'}
         assert switches['Enabled']['default'] is False and \
-               switches['ExperimentalConsent']['default'] is False and \
                switches['FullScreenRender']['default'] is True,'defaults'
         assert all(r['defaults']=='com.jiboteng.split' for r in switches.values())
         e=plistlib.loads(entry.read_bytes())['entry']
