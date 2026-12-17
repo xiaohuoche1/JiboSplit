@@ -64,6 +64,7 @@ static void JBSStatus(NSString *key, NSString *value) {
 @property(nonatomic) BOOL recoveryFailed;
 @property(nonatomic) NSTimer *placeTimer;
 @property(nonatomic) BOOL launcherInHost;
+@property(nonatomic, copy) NSString *lastPlaceNote;
 - (BOOL)stopSession;
 @end
 
@@ -189,11 +190,14 @@ static void JBSStatus(NSString *key, NSString *value) {
     f.origin.y=MAX(80,MIN(f.origin.y,b.size.height-f.size.height-20));
     self.launcher.frame=f;
     BOOL inHost = (target!=own);
-    if (inHost!=self.launcherInHost || !self.launcherInHost) {
-        self.launcherInHost=inHost;
-        JBSStatus(@"按钮", inHost
-                  ? [NSString stringWithFormat:@"桌面窗口内 %.0f,%.0f 层=%.0f",f.origin.x,f.origin.y,host.windowLevel]
-                  : [NSString stringWithFormat:@"仅在自有悬浮层 场景=%@",self.window.windowScene?@"有":@"无"]);
+    self.launcherInHost=inHost;
+    // 只在落点真正变化时回写一次，避免每 1.5 秒同步一次偏好域。
+    NSString *note = inHost
+        ? [NSString stringWithFormat:@"桌面窗口内 %.0f,%.0f 层=%.0f",f.origin.x,f.origin.y,host.windowLevel]
+        : [NSString stringWithFormat:@"仅在自有悬浮层 场景=%@",self.window.windowScene?@"有":@"无"];
+    if (!self.lastPlaceNote || ![note isEqualToString:self.lastPlaceNote]) {
+        self.lastPlaceNote=note;
+        JBSStatus(@"按钮",note);
     }
 }
 - (void)startPlaceTimer {
