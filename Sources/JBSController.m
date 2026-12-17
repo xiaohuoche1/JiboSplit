@@ -15,7 +15,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha29";
+static NSString *const JBSBuildTag = @"0.2.0-alpha30";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -63,6 +63,17 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 }
 @end
 
+/* 分隔条只有 3pt 高，直接点根本点不到：把纵向触摸热区扩到 ±22pt。 */
+@interface JBSDividerView : UIView @end
+@implementation JBSDividerView
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    CGRect r = self.bounds;
+    r.origin.y -= 22;
+    r.size.height += 44;
+    return CGRectContainsPoint(r, point);
+}
+@end
+
 @interface JBSOverlayWindow : UIWindow @end
 @implementation JBSOverlayWindow
 // 系统键盘只挂到 key window 上：允许本窗口短暂接管 key，输入法才有机会弹出来。
@@ -107,6 +118,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 @property(nonatomic) UIButton *collapseTag;  // 悬浮窗贴边后收起的图标标签
 @property(nonatomic) BOOL collapsed;
 @property(nonatomic) UITapGestureRecognizer *statusBarTap;   // 双击状态栏呼出
+@property(nonatomic, weak) UIWindow *keyBeforeKeyboard;
 @property(nonatomic) BOOL soloPane;          // 拖到顶/底退出单侧后，剩下那个铺满
 @property(nonatomic) JBSHostedApp *first;
 @property(nonatomic) JBSHostedApp *second;
@@ -117,6 +129,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 @property(nonatomic) BOOL crashGuard;   // 上一次会话把桌面带崩过，未确认前不再自动重试
 @property(nonatomic) NSTimer *placeTimer;
 @property(nonatomic) BOOL launcherInHost;
+@property(nonatomic) BOOL keyboardRelay;
 @property(nonatomic, copy) NSString *lastPlaceNote;
 - (BOOL)stopSession;
 @end
@@ -217,9 +230,11 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.launcher=launcher;
     [root.view addSubview:launcher];
     // 左下角向内滑呼出（不是点按，必须先滑出一段距离才触发，避免误触）。
-    UIView *corner=[[UIView alloc] initWithFrame:CGRectMake(0, w.bounds.size.height-64, 64, 64)];
+    // 右下角向内滑呼出：位置在 Home 指示条上方，Edges 全屏尺寸，右下 120×150 都算热区。
+    UIView *corner=[[UIView alloc] initWithFrame:CGRectMake(w.bounds.size.width-130,
+                                                            w.bounds.size.height-190, 130, 150)];
     corner.backgroundColor=UIColor.clearColor;
-    corner.autoresizingMask=UIViewAutoresizingFlexibleTopMargin|UIViewAutoresizingFlexibleRightMargin;
+    corner.autoresizingMask=UIViewAutoresizingFlexibleTopMargin|UIViewAutoresizingFlexibleLeftMargin;
     UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(cornerPan:)];
     [corner addGestureRecognizer:pan];
     self.cornerHot=corner;
@@ -229,6 +244,42 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
                      w.windowLevel, scene?@"有":@"无",
                      (unsigned long)UIApplication.sharedApplication.connectedScenes.count]);
 }
+/* 输入法只挂到 key window 上：App 在私有 scene 里打字时，把我们的窗口临时
+ * 变成 key，并把键盘窗口抬到面板之上，输入法才会真的弹出来。 */
+- (void)installKeyboardRelay {
+    if (self.keyboardRelay) return;
+    self.keyboardRelay=YES;
+    NSNotificationCenter *c=NSNotificationCenter.defaultCenter;
+    [c addObserver:self selector:@selector(keyboardWillShow:) name:UIKeyboardWillShowNotification object:nil];
+    [c addObserver:self selector:@selector(keyboardWillHide:) name:UIKeyboardWillHideNotification object:nil];
+}
+
+- (BOOL)keyboardRelayEnabled {
+    return CFPreferencesGetAppBooleanValue(CFSTR("KeyboardKeyWindow"),CFSTR("com.jiboteng.split"),NULL);
+}
+
+- (void)keyboardWillShow:(NSNotification *)note {
+    if (!self.stage || ![self keyboardRelayEnabled]) return;
+    UIWindow *current=UIApplication.sharedApplication.keyWindow;
+    if (current && current!=self.window) self.keyBeforeKeyboard=current;
+    [self.window makeKeyWindow];
+    [self.stage bringSubviewToFront:self.stage];
+    // 键盘是系统自己的窗口，层级常低于我们的面板，抬到面板之上才看得见。
+    for (UIWindow *w in UIApplication.sharedApplication.windows) {
+        NSString *name=NSStringFromClass(w.class);
+        if (![name containsString:@"Keyboard"]) continue;
+        if (w.windowLevel < self.window.windowLevel) w.windowLevel=self.window.windowLevel+1;
+        w.hidden=NO;
+    }
+}
+
+- (void)keyboardWillHide:(NSNotification *)note {
+    if (!self.stage) return;
+    UIWindow *old=self.keyBeforeKeyboard;
+    self.keyBeforeKeyboard=nil;
+    if (old && old!=self.window) [old makeKeyWindow];
+}
+
 // 双击状态栏呼出：不占任何屏幕空间，也不会被系统手势抢走。
 - (void)installStatusBarGesture {
     if (self.statusBarTap) {
@@ -522,8 +573,24 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         [self.paneB addSubview:self.second.view];
         [self.stage addSubview:self.paneB];
     }
-    self.divider=[UIView new]; self.divider.backgroundColor=UIColor.systemIndigoColor;
-    [self.divider addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragDivider:)]];
+    self.divider=[JBSDividerView new];
+    self.divider.backgroundColor=[UIColor colorWithWhite:1 alpha:0.22];
+    self.divider.userInteractionEnabled=YES;
+    UIPanGestureRecognizer *divPan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragDivider:)];
+    divPan.maximumNumberOfTouches=1;
+    [self.divider addGestureRecognizer:divPan];
+    UITapGestureRecognizer *divTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dividerMenu:)];
+    [self.divider addGestureRecognizer:divTap];
+    UITapGestureRecognizer *divDouble=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(resetDivider:)];
+    divDouble.numberOfTapsRequired=2;
+    [divTap requireGestureRecognizerToFail:divDouble];
+    [self.divider addGestureRecognizer:divDouble];
+    // 中间那颗小抓手，比线亮一点，方便看清位置。
+    self.dividerPill=[UIView new];
+    self.dividerPill.backgroundColor=[UIColor colorWithWhite:1 alpha:0.55];
+    self.dividerPill.layer.cornerRadius=1.5;
+    self.dividerPill.userInteractionEnabled=NO;
+    [self.divider addSubview:self.dividerPill];
     [self.stage addSubview:self.divider];
     self.bar=[self button:@"拖动 · 切换模式" action:@selector(toggleMode)];
     self.bar.backgroundColor=UIColor.clearColor;
@@ -566,6 +633,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.collapseTag.titleLabel.font=[UIFont systemFontOfSize:9];
     self.collapseTag.titleLabel.textAlignment=NSTextAlignmentCenter;
     [self.stage addSubview:self.collapseTag];
+    [self installKeyboardRelay];
     self.collapsed=NO;
     self.soloPane=NO;
     self.launcher.hidden=YES;
@@ -587,10 +655,15 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 }
 - (void)cornerPan:(UIPanGestureRecognizer *)gesture {
     if (gesture.state!=UIGestureRecognizerStateEnded) return;
+    if (!CFPreferencesGetAppBooleanValue(CFSTR("CornerSwipe"),CFSTR("com.jiboteng.split"),NULL)) return;
     CGPoint d=[gesture translationInView:self.window];
-    // 只有明确"往屏幕里"（向右或向上超过 40pt）才认为是呼出。
-    if (d.x<40 && d.y>-40) return;
-    JBSStatus(@"动作",@"从左下角滑入呼出");
+    // 右下角往左上滑：向左超过 36pt，或明显向上超过 50pt，都算呼出。
+    BOOL inwardLeft = d.x < -36;
+    BOOL inwardUp = d.y < -50 && fabs(d.y) > fabs(d.x);
+    if (!inwardLeft && !inwardUp) return;
+    JBSStatus(@"动作",@"从右下角滑入呼出");
+    UIImpactFeedbackGenerator *fb=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+    [fb impactOccurred];
     [self showMenu];
 }
 
@@ -648,8 +721,9 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 - (void)layoutStage {
     if (!self.stage) return;
     JBSRect bounds=jr(self.stage.bounds); JBSInsets safe=[self safe];
-    // Reserve a 44pt toolbar so close is never obscured by hosted app content.
-    JBSRect usable=JBSUsableRect(bounds,safe);
+    // 面板要铺到屏幕最底：只让内容避开 Home 指示条，不留桌面空白。
+    JBSInsets flush=safe; flush.bottom=0;
+    JBSRect usable=JBSUsableRect(bounds,flush);
     double toolbar=fmin(6,usable.h);      // 只留 6pt 呼吸位，不再占一整条顶栏
     self.statusFill.hidden=YES;           // 磨砂长条也不要了
     self.bar.hidden=YES;
@@ -662,9 +736,10 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.killButton.frame=CGRectMake(usable.x+MAX(0,usable.w-killW-closeW),usable.y,killW,toolbar);
     self.closeButton.frame=CGRectMake(usable.x+MAX(0,usable.w-closeW),usable.y,closeW,toolbar);
     safe.top+=toolbar;
+    safe.bottom=0;   // 分屏区域一直铺到屏幕最底，Home 指示条压在内容上也不留空白
     if (self.soloPane && self.first) {
         // 拖到最上/最下退出了一侧：剩下这个直接铺满可用区，没有分隔条。
-        self.paneA.frame=cg(JBSUsableRect(bounds,safe));
+        self.paneA.frame=cg(JBSUsableRect(bounds,flush));
         self.paneA.layer.cornerRadius=0; self.paneA.layer.shadowOpacity=0;
         self.paneA.layer.borderWidth=0; self.paneA.hidden=self.collapsed;
         if (self.paneB) self.paneB.hidden=YES;
@@ -711,7 +786,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         self.first.view.frame=self.paneA.bounds;
         [self.first setPaneFrame:self.paneA.bounds];
     } else if (self.floating) {
-        self.paneA.frame=cg(JBSUsableRect(bounds,safe));
+        self.paneA.frame=cg(JBSUsableRect(bounds,flush));
         self.floatingFrame=[self fitFloating:self.floatingFrame];
         if (self.paneB) self.paneB.frame=self.floatingFrame;
         self.paneB.layer.cornerRadius=14;
@@ -732,8 +807,12 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         JBSLayout layout=JBSSplitLayout(bounds,safe,self.ratio,3);
         self.paneA.frame=cg(layout.first); self.paneB.frame=cg(layout.second);
         self.divider.frame=cg(layout.divider); self.divider.hidden=NO;
-        self.dividerPill.frame=CGRectMake((self.divider.bounds.size.width-44)/2,
-                                          (self.divider.bounds.size.height-3)/2,44,3);
+        if (self.dividerPill) {
+            self.dividerPill.frame=CGRectMake((self.divider.bounds.size.width-48)/2,
+                                              (self.divider.bounds.size.height-3)/2,48,3);
+            [self.divider bringSubviewToFront:self.dividerPill];
+        }
+        [self.stage bringSubviewToFront:self.divider];
         self.paneB.layer.cornerRadius=0; self.resizeHandle.hidden=YES;
         self.grip.hidden=YES;
         self.closeButton.frame=CGRectMake(usable.x+usable.w-34, usable.y+6, 28, 28);
@@ -821,7 +900,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 }
 - (void)dragDivider:(UIPanGestureRecognizer *)g {
     CGPoint delta=[g translationInView:self.stage];
-    double h=MAX(1,self.stage.bounds.size.height-[self safe].top-[self safe].bottom-44-3);
+    double h=MAX(1,self.stage.bounds.size.height-[self safe].top-3);
     self.ratio=JBSClamp(self.ratio+delta.y/h,.04,.96);
     [g setTranslation:CGPointZero inView:self.stage];
     self.liveDrag=(g.state!=UIGestureRecognizerStateEnded && g.state!=UIGestureRecognizerStateCancelled);

@@ -36,7 +36,7 @@ ok(info['CFBundleExecutable']=='JBSplitPrefs','bundle declares its executable')
 ok(info['NSPrincipalClass']==e['detail']==m.PREFS_CLASS=='JBSplitPrefsController','class names consistent')
 ok(page['title']==e['label']=='季伯分屏','name consistent')
 ok('Name: 季伯分屏\n' in m.CONTROL,'package name exact')
-ok(m.DEBIAN_VERSION=='0.2.0~alpha29' and m.FILE_VERSION=='0.2.0-alpha29' and info['CFBundleVersion']=='29','upgrade version')
+ok(m.DEBIAN_VERSION=='0.2.0~alpha30' and m.FILE_VERSION=='0.2.0-alpha30' and info['CFBundleVersion']=='30','upgrade version')
 ok(e['icon']=='JBSplitIcon-v4.png','cache-busting unique icon name')
 ok('entrydir/name' in (p/'generate_metadata.py').read_text(),'icons in source dir and bundle')
 for asset,suffix,size,digest in m.ICONS:
@@ -45,7 +45,7 @@ for asset,suffix,size,digest in m.ICONS:
     ok(int.from_bytes(data[16:20],'big')==int.from_bytes(data[20:24],'big')==size,asset+' exact px')
 switches=[r for r in page['items'] if r.get('cell')=='PSSwitchCell']
 switches={r['key']:r['default'] for r in switches}
-ok(switches=={'Enabled':False,'ExperimentalConsent':False,'UseSystemKeyboard':False,'FullScreenRender':True,'KillBeforeLaunch':False,'StatusBarDoubleTap':True,'ShowLauncher':False},'switch set/defaults')
+ok(switches=={'Enabled':False,'ExperimentalConsent':False,'UseSystemKeyboard':False,'FullScreenRender':True,'KillBeforeLaunch':False,'CornerSwipe':True,'StatusBarDoubleTap':False,'ShowLauncher':False,'AllowWeChat':True,'KeyboardKeyWindow':True},'switch set/defaults')
 ok({r['action'] for r in page['items'] if r.get('cell')=='PSButtonCell'}=={'showSponsor','joinQQGroup','refreshStatus'},'support actions retained')
 ok(any(r.get('id')=='statusGroup' for r in page['items']),'runtime status group present')
 pick=(p/'Sources/JBSAppPicker.m').read_text()

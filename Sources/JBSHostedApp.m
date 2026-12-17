@@ -255,10 +255,16 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
         presentation.frame = self.view.bounds;
         return;
     }
-    CGFloat scale = MIN(box.width / scene.width, box.height / scene.height);
+    // 面板宽度已经等于屏宽，但 App 仍按整屏高度排版时：按宽度铺满，
+    // 上下多出来的部分裁掉。以前这里等比缩小，结果左右露出两条大黑边。
+    BOOL widthFirst = (scene.width >= box.width - 2) && (scene.height > box.height + 2);
+    CGFloat scale = widthFirst ? (box.width / scene.width)
+                               : MIN(box.width / scene.width, box.height / scene.height);
     presentation.bounds = CGRectMake(0, 0, scene.width, scene.height);
-    presentation.center = CGPointMake(box.width / 2, box.height / 2);
     presentation.transform = CGAffineTransformMakeScale(scale, scale);
+    presentation.center = widthFirst
+        ? CGPointMake(box.width / 2, scene.height * scale / 2)
+        : CGPointMake(box.width / 2, box.height / 2);
 }
 
 // 空的面板把呈现器重新挂一次，很多"scene 就绪但没内容"的情况这一步能救回来。
@@ -292,18 +298,19 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
 
 /* 这些应用在我们的私有 scene 里会把 SpringBoard 带崩（点了就注销），直接拒绝。 */
 static BOOL JBSIsBlockedBundle(NSString *bundle) {
-    static NSSet *blocked;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        blocked = [NSSet setWithArray:@[@"com.tencent.xin", @"com.tencent.xinWeChat"]];
-    });
-    return bundle && [blocked containsObject:bundle];
+    if (!bundle) return NO;
+    if (![bundle isEqualToString:@"com.tencent.xin"] &&
+        ![bundle isEqualToString:@"com.tencent.xinWeChat"]) return NO;
+    // 微信以前会在私有 scene 里把桌面带崩，所以默认拦住；设置里可以放开再试。
+    id allow = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("AllowWeChat"),
+                                                               CFSTR("com.jiboteng.split"));
+    return allow ? ![allow boolValue] : YES;
 }
 
 - (void)startWithCompletion:(void (^)(NSError *))completion {
     NSAssert(NSThread.isMainThread, @"main queue only");
     if (JBSIsBlockedBundle(self.bundleID)) {
-        completion(JBSError(@"微信在小窗/分屏里会被系统踢回桌面（注销），已跳过。要用微信请全屏打开。"));
+        completion(JBSError(@"微信在私有 scene 里可能把桌面带崩，已被安全开关拦住。到设置页打开“允许微信（可能注销）”再试。"));
         return;
     }
     if (self.scene || !JBSCleanupCanStart(&_cleanup)) {
