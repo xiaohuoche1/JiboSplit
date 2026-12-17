@@ -62,6 +62,8 @@ static void JBSStatus(NSString *key, NSString *value) {
 @property(nonatomic) double ratio;
 @property(nonatomic) CGRect floatingFrame;
 @property(nonatomic) BOOL recoveryFailed;
+@property(nonatomic) NSTimer *placeTimer;
+@property(nonatomic) BOOL launcherInHost;
 - (BOOL)stopSession;
 @end
 
@@ -167,6 +169,40 @@ static void JBSStatus(NSString *key, NSString *value) {
     self.launcher.frame=f;
     JBSStatus(@"按钮",[NSString stringWithFormat:@"挂到桌面窗口 %.0f,%.0f 层=%.0f",f.origin.x,f.origin.y,host.windowLevel]);
 }
+/* 唯一目标是"按钮真的显示在桌面上"：优先挂到桌面正在显示的那个窗口（真实可见、
+ * 一定参与合成），拿不到才退回自己的悬浮层。位置每 1.5 秒校准一次，
+ * 这样在设置里刚拨开开关、随后退回桌面时按钮也会出现，不需要再注销。 */
+- (void)placeLauncher {
+    if (!self.window || !self.launcher) return;
+    if (self.stage) { self.launcher.hidden=YES; return; }
+    UIWindow *host=[self hostWindow];
+    UIView *own=self.window.rootViewController.view;
+    UIView *target = host.rootViewController.view ?: own;
+    if (!target) return;
+    if (self.launcher.superview!=target) {
+        [self.launcher removeFromSuperview];
+        [target addSubview:self.launcher];
+    }
+    self.launcher.hidden=NO;
+    CGRect b=target.bounds, f=self.launcher.frame;
+    f.origin.x=MAX(8,MIN(f.origin.x,b.size.width-f.size.width-8));
+    f.origin.y=MAX(80,MIN(f.origin.y,b.size.height-f.size.height-20));
+    self.launcher.frame=f;
+    BOOL inHost = (target!=own);
+    if (inHost!=self.launcherInHost || !self.launcherInHost) {
+        self.launcherInHost=inHost;
+        JBSStatus(@"按钮", inHost
+                  ? [NSString stringWithFormat:@"桌面窗口内 %.0f,%.0f 层=%.0f",f.origin.x,f.origin.y,host.windowLevel]
+                  : [NSString stringWithFormat:@"仅在自有悬浮层 场景=%@",self.window.windowScene?@"有":@"无"]);
+    }
+}
+- (void)startPlaceTimer {
+    if (self.placeTimer) return;
+    __weak typeof(self) weak=self;
+    NSTimer *t=[NSTimer timerWithTimeInterval:1.5 repeats:YES block:^(NSTimer *timer){ [weak placeLauncher]; }];
+    [[NSRunLoop mainRunLoop] addTimer:t forMode:NSRunLoopCommonModes];
+    self.placeTimer=t;
+}
 - (void)reloadPreferences {
     NSAssert(NSThread.isMainThread,@"main queue only");
     BOOL enabled=CFPreferencesGetAppBooleanValue(CFSTR("Enabled"),CFSTR("com.jiboteng.split"),NULL);
@@ -175,17 +211,15 @@ static void JBSStatus(NSString *key, NSString *value) {
     JBSStatus(@"开关",[NSString stringWithFormat:@"启用=%@ 风险=%@ 锁定=%@ 判定=%@",
                      JBSOnOff(enabled),JBSOnOff(consent),JBSOnOff([self locked]),in?@"通过":@"不通过"]);
     if (!in) {
+        [self.placeTimer invalidate]; self.placeTimer=nil;
         [self stopSession];
         self.window.hidden=!(self.recoveryFailed && ![self locked]);
         return;
     }
     [self ensureWindow];
     self.window.hidden=NO;
-    if (!self.window.windowScene) {
-        [self attachLauncherToHostWindow];
-    } else {
-        JBSStatus(@"按钮",[NSString stringWithFormat:@"随悬浮层显示 %.0f,%.0f",self.launcher.frame.origin.x,self.launcher.frame.origin.y]);
-    }
+    [self startPlaceTimer];
+    [self placeLauncher];
     // 窗口刚建好时 scene 可能还没绑上，2 秒后再确认一次。
     __weak typeof(self) weak=self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
@@ -377,6 +411,7 @@ static void JBSStatus(NSString *key, NSString *value) {
     [self.launcher setTitle:restored ? @"分屏" : @"重试恢复" forState:UIControlStateNormal];
     [self.window.rootViewController dismissViewControllerAnimated:NO completion:nil];
     [self restoreKey];
+    [self placeLauncher];
     return restored;
 }
 - (void)closeSession {
