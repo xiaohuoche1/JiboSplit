@@ -15,7 +15,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha25";
+static NSString *const JBSBuildTag = @"0.2.0-alpha26";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -477,6 +477,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [self.stage addSubview:self.divider];
     self.bar=[self button:@"拖动 · 切换模式" action:@selector(toggleMode)];
     self.bar.backgroundColor=UIColor.clearColor;
+    self.bar.hidden=YES;   // 顶栏去掉，只保留右上角两个小圆钮
     [self.bar addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragWindow:)]];
     self.closeButton=[self button:@"关闭" action:@selector(closeSession)];
     self.closeButton.backgroundColor=UIColor.clearColor;
@@ -585,9 +586,9 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     JBSRect bounds=jr(self.stage.bounds); JBSInsets safe=[self safe];
     // Reserve a 44pt toolbar so close is never obscured by hosted app content.
     JBSRect usable=JBSUsableRect(bounds,safe);
-    double toolbar=fmin(44,usable.h);
-    self.statusFill.frame=CGRectMake(0,usable.y,bounds.w,toolbar);
-    self.statusFill.hidden=NO;
+    double toolbar=fmin(6,usable.h);      // 只留 6pt 呼吸位，不再占一整条顶栏
+    self.statusFill.hidden=YES;           // 磨砂长条也不要了
+    self.bar.hidden=YES;
     // 磨砂条只做材质，不拦触摸：下拉控制中心要能从这里开始。
     self.statusFill.userInteractionEnabled=NO;
     ((JBSStageView *)self.stage).topPassHeight=usable.y;
@@ -641,7 +642,14 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-26,CGRectGetMaxY(f)-26,26,26);
         // Toolbar pan moves the window; pane remains interactive for the app.
         self.grip.hidden=YES;
-        [self.bar setTitle:@"拖动小窗 · 点此分屏" forState:UIControlStateNormal];
+        self.closeButton.frame=CGRectMake(CGRectGetMaxX(usable)-34, usable.y+6, 28, 28);
+        self.closeButton.layer.cornerRadius=14;
+        self.closeButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
+        [self.closeButton setTitle:@"✕" forState:UIControlStateNormal];
+        self.killButton.frame=CGRectMake(CGRectGetMaxX(usable)-70, usable.y+6, 28, 28);
+        self.killButton.layer.cornerRadius=14;
+        self.killButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
+        [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
     } else {
         JBSLayout layout=JBSSplitLayout(bounds,safe,self.ratio,3);
         self.paneA.frame=cg(layout.first); self.paneB.frame=cg(layout.second);
@@ -650,18 +658,14 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
                                           (self.divider.bounds.size.height-3)/2,44,3);
         self.paneB.layer.cornerRadius=0; self.resizeHandle.hidden=YES;
         self.grip.hidden=YES;
-        self.bar.hidden=NO;
-        self.closeButton.backgroundColor=UIColor.clearColor;
-        self.closeButton.layer.cornerRadius=0;
-        [self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];
-        self.killButton.backgroundColor=UIColor.clearColor;
-        self.killButton.layer.cornerRadius=0;
-        [self.killButton setTitle:@"结束进程" forState:UIControlStateNormal];
-        self.bar.enabled=NO;   // 分屏不再提供切换按钮，标题只显示两个应用名
-        [self.bar setTitle:[NSString stringWithFormat:@"%@  ⇅  %@",
-                            JBSAppDisplayName(self.first.bundleID),
-                            JBSAppDisplayName(self.second.bundleID)]
-                  forState:UIControlStateNormal];
+        self.closeButton.frame=CGRectMake(CGRectGetMaxX(usable)-34, usable.y+6, 28, 28);
+        self.closeButton.layer.cornerRadius=14;
+        self.closeButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
+        [self.closeButton setTitle:@"✕" forState:UIControlStateNormal];
+        self.killButton.frame=CGRectMake(CGRectGetMaxX(usable)-70, usable.y+6, 28, 28);
+        self.killButton.layer.cornerRadius=14;
+        self.killButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
+        [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
     }
     // 0.2.0：scene 由我们自己创建，直接把面板尺寸作为 scene 的 frame 下发，
     // 应用会按面板真实尺寸重新布局，不再用 transform 缩放整幅画面。
