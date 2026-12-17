@@ -14,7 +14,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha12";
+static NSString *const JBSBuildTag = @"0.2.0-alpha13";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -463,6 +463,16 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     // 挂到窗口本体上（不是 rootViewController.view），这样单窗模式把触摸透回桌面时
     // 事件能正常交给下一层窗口。
     [self.window addSubview:self.stage];
+    // 空面板：1.2/2.5/4 秒各试一次重挂呈现器（只对还空着的那个动手）。
+    __weak typeof(self) weakStage=self;
+    for (NSNumber *delay in @[@1.2,@2.5,@4.0]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            typeof(self) s=weakStage;
+            if (!s || !s.stage) return;
+            for (JBSHostedApp *hosted in (s.second ? @[s.first,s.second] : @[s.first]))
+                [hosted reattachIfEmpty];
+        });
+    }
     [self layoutStage];
 }
 - (void)cornerPan:(UIPanGestureRecognizer *)gesture {

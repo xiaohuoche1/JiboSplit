@@ -61,6 +61,10 @@ static inline bool JBSCleanupFinishSession(JBSSession *session, uint64_t token,
 - (BOOL)sceneIsReady;
 // 还没出画面时再推一次 frame+foreground。
 - (void)reassertForeground;
+// presentationView 里的内容层数：0 表示 App 没接上这个 scene。
+- (NSInteger)contentLayerCount;
+// 空面板就重挂一次呈现器。
+- (void)reattachIfEmpty;
 // YES only after all owned native changes have been restored; NO is retryable.
 @property(nonatomic, readonly) BOOL recoveryFailed;
 - (BOOL)stop;

@@ -197,6 +197,26 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
     return NO;
 }
 
+// presentationView 里有没有内容层：0 = App 根本没接上这个 scene；>0 = 接上了但可能没合成。
+- (NSInteger)contentLayerCount {
+    UIView *presentation = JBSObj(self.presenter, @"presentationView");
+    return (NSInteger)presentation.layer.sublayers.count;
+}
+
+// 空的面板把呈现器重新挂一次，很多"scene 就绪但没内容"的情况这一步能救回来。
+- (void)reattachIfEmpty {
+    if (!self.presenter) return;
+    if ([self contentLayerCount] > 0) return;
+    SEL deactivate = NSSelectorFromString(@"deactivate");
+    SEL activate = NSSelectorFromString(@"activate");
+    @try {
+        if ([self.presenter respondsToSelector:deactivate])
+            ((void (*)(id, SEL))objc_msgSend)(self.presenter, deactivate);
+        if ([self.presenter respondsToSelector:activate])
+            ((void (*)(id, SEL))objc_msgSend)(self.presenter, activate);
+    } @catch (id ignored) {}
+}
+
 - (void)reassertForeground {
     if (!self.scene) return;
     [self applyFrame:self.paneFrame.size.width > 1 ? self.paneFrame : self.view.bounds];
@@ -428,7 +448,7 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
         // 就绪后不删，缩成底部一行小字：真黑的时候截图仍能看出状态。
         probe.font = [UIFont systemFontOfSize:9];
         probe.textColor = [UIColor colorWithWhite:1 alpha:0.45];
-        probe.text = [NSString stringWithFormat:@"就绪 pid %ld", (long)self.pid];
+        probe.text = [NSString stringWithFormat:@"就绪 pid %ld · 层 %ld", (long)self.pid, (long)[self contentLayerCount]];
         probe.frame = CGRectMake(8, self.view.bounds.size.height-16,
                                  self.view.bounds.size.width-16, 14);
         probe.textAlignment = NSTextAlignmentLeft;
