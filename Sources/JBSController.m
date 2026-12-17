@@ -35,6 +35,8 @@ static void JBSStatus(NSString *key, NSString *value) {
     CFPreferencesAppSynchronize((__bridge CFStringRef)JBSDomainName);
 }
 
+void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
+
 @interface JBSOverlayWindow : UIWindow @end
 @implementation JBSOverlayWindow
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {

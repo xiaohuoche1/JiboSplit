@@ -60,6 +60,9 @@ static inline bool JBSCleanupFinishSession(JBSSession *session, uint64_t token,
 - (BOOL)stop;
 @end
 
+/* 引擎每一步都回写到偏好域，设置页「运行状态」里能直接看到卡在哪一步。 */
+void JBSTrace(NSString *step);
+
 @interface JBSController : NSObject
 + (instancetype)shared;
 - (void)reloadPreferences;

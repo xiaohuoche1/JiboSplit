@@ -213,14 +213,20 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
 
         id handle = [self waitForHandle:predicate timeout:0.3];
         if (!handle) {
-            // 没在跑：以挂起方式拉起，不让它抢前台。
-            step = @"挂起启动应用";
-            id app = UIApplication.sharedApplication;
-            SEL launch = NSSelectorFromString(@"launchApplicationWithIdentifier:suspended:");
-            if ([app respondsToSelector:launch])
-                ((void (*)(id, SEL, id, BOOL))objc_msgSend)(app, launch, self.bundleID, YES);
+            // 关键：不能 suspended 启动。挂起的进程不会为 scene 出画面（面板永远黑屏），
+            // 必须按 FrontBoard 的方式先把进程真正拉起来，再登记、建 scene。
+            step = @"拉起应用进程";
+            JBSTrace([NSString stringWithFormat:@"拉起 %@", self.bundleID]);
             self.launchedByUs = YES;
-            handle = [self waitForHandle:predicate timeout:4.0];
+            if (![self spawnProcessWithIdentity:identity]) {
+                id app = UIApplication.sharedApplication;
+                SEL launch = NSSelectorFromString(@"launchApplicationWithIdentifier:suspended:");
+                if ([app respondsToSelector:launch])
+                    ((void (*)(id, SEL, id, BOOL))objc_msgSend)(app, launch, self.bundleID, NO);
+            }
+            handle = [self waitForHandle:predicate timeout:6.0];
+            // 进程刚起来时还没准备好接 scene 请求，等它把 UI 初始化完。
+            if (handle) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
         }
         if (!handle) {
             completion(JBSError([NSString stringWithFormat:@"%@ 失败：系统没有为该应用建立进程（%@）。请先手动打开一次再试。", step, self.bundleID]));
@@ -296,8 +302,17 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
         id presenter = presentationManager
             ? JBSClassObj(presentationManager, @"createPresenterWithIdentifier:", self.sceneID) : nil;
         if (!presenter) { [self stop]; completion(JBSError(@"无法为该 scene 建立呈现器。")); return; }
+        SEL modify = NSSelectorFromString(@"modifyPresentationContext:");
+        if ([presenter respondsToSelector:modify]) {
+            @try {
+                ((void (*)(id, SEL, id))objc_msgSend)(presenter, modify, ^(id context) {
+                    @try { [context setValue:@2 forKey:@"appearanceStyle"]; } @catch (id ignored) {}
+                });
+            } @catch (id ignored) {}
+        }
         ((void (*)(id, SEL))objc_msgSend)(presenter, NSSelectorFromString(@"activate"));
         self.presenter = presenter;
+        JBSTrace([NSString stringWithFormat:@"呈现器已激活 %@", self.bundleID]);
         UIView *presentationView = JBSObj(presenter, @"presentationView");
         if (![presentationView isKindOfClass:UIView.class]) {
             [self stop];
@@ -312,7 +327,19 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
         presentationView.frame = container.bounds;
         presentationView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [container addSubview:presentationView];
+        // 画面是不是真的出来了，用面板上的文字直接告诉测试者。
+        UILabel *probe=[UILabel new];
+        probe.tag=9901;
+        probe.frame=container.bounds;
+        probe.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        probe.numberOfLines=0;
+        probe.textAlignment=NSTextAlignmentCenter;
+        probe.font=[UIFont systemFontOfSize:13];
+        probe.textColor=UIColor.whiteColor;
+        probe.text=@"正在等待应用画面…";
+        [container addSubview:probe];
         self.view = container;
+        [self scheduleSceneProbe];
 
         _cleanup.enabledHost = YES;
         completion(nil);
@@ -324,6 +351,71 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
 }
 
 - (BOOL)recoveryFailed { return _cleanup.failed; }
+
+// 用 FBApplicationProcessLaunchTransaction 真正把目标 App 的进程拉起来。
+- (BOOL)spawnProcessWithIdentity:(id)identity {
+    Class txClass = NSClassFromString(@"FBApplicationProcessLaunchTransaction");
+    Class managerClass = NSClassFromString(@"FBProcessManager");
+    Class contextClass = NSClassFromString(@"FBMutableProcessExecutionContext");
+    if (!txClass || !managerClass || !contextClass) return NO;
+    id manager = JBSObj((id)managerClass, @"sharedInstance");
+    if (!manager) return NO;
+    SEL initSel = NSSelectorFromString(@"initWithProcessIdentity:executionContextProvider:");
+    if (![(id)txClass instancesRespondToSelector:initSel]) return NO;
+    id allocated = ((id (*)(id, SEL))objc_msgSend)((id)txClass, NSSelectorFromString(@"alloc"));
+    id transaction = ((id (*)(id, SEL, id, id))objc_msgSend)(allocated, initSel, identity, ^id{
+        id context = ((id (*)(id, SEL))objc_msgSend)((id)contextClass, NSSelectorFromString(@"new"));
+        if (!context) return nil;
+        @try {
+            [context setValue:identity forKey:@"identity"];
+            [context setValue:@{} forKey:@"environment"];
+            [context setValue:@4 forKey:@"launchIntent"];
+        } @catch (id ignored) {}
+        SEL launch = NSSelectorFromString(@"launchProcessWithContext:");
+        if (![manager respondsToSelector:launch]) return nil;
+        return ((id (*)(id, SEL, id))objc_msgSend)(manager, launch, context);
+    });
+    if (!transaction) return NO;
+    SEL begin = NSSelectorFromString(@"begin");
+    if (![transaction respondsToSelector:begin]) return NO;
+    ((void (*)(id, SEL))objc_msgSend)(transaction, begin);
+    return YES;
+}
+
+- (NSString *)sceneStateText {
+    id scene = self.scene;
+    NSInteger state = -1;
+    @try {
+        if ([scene respondsToSelector:NSSelectorFromString(@"contentState")])
+            state = ((NSInteger (*)(id, SEL))objc_msgSend)(scene, NSSelectorFromString(@"contentState"));
+    } @catch (id ignored) {}
+    BOOL alive = self.pid > 0 && kill((pid_t)self.pid, 0) == 0;
+    NSString *stateText = state == 2 ? @"画面就绪" : (state == 1 ? @"准备中" : @"未知");
+    return [NSString stringWithFormat:@"scene %@ (state=%ld)\n进程 %@ (pid %ld)", stateText, (long)state,
+                     alive ? @"在跑" : @"已退出", (long)self.pid];
+}
+
+- (void)refreshSceneProbe {
+    UILabel *probe = [self.view viewWithTag:9901];
+    if (!probe) return;
+    NSInteger state = -1;
+    @try {
+        id scene = self.scene;
+        if ([scene respondsToSelector:NSSelectorFromString(@"contentState")])
+            state = ((NSInteger (*)(id, SEL))objc_msgSend)(scene, NSSelectorFromString(@"contentState"));
+    } @catch (id ignored) {}
+    if (state == 2) { [probe removeFromSuperview]; return; }
+    probe.text = [NSString stringWithFormat:@"画面还没出来\n%@", [self sceneStateText]];
+}
+
+- (void)scheduleSceneProbe {
+    __weak typeof(self) weak = self;
+    for (int i = 1; i <= 5; i++) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weak refreshSceneProbe];
+        });
+    }
+}
 
 - (BOOL)stop {
     NSAssert(NSThread.isMainThread, @"main queue only");
