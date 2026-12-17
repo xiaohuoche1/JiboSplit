@@ -15,3 +15,4 @@ printf '%s\n' '== UBSan C11 =='
 "$CC" -std=c11 -Wall -Wextra -Werror -pedantic -O1 -g -fsanitize=undefined -fno-sanitize-recover=all Tests/test_cleanup.c -o "$TMP/cleanup-ubsan"
 "$TMP/cleanup-ubsan"
 python3 Tests/test_deployment.py
+python3 Tests/test_prefs_contract.py
