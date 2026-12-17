@@ -35,6 +35,8 @@ def verify(deb,scheme):
     arch=run('dpkg-deb','-f',str(deb),'Architecture').strip()
     assert arch==expected_arch,(arch,expected_arch)
     assert run('dpkg-deb','-f',str(deb),'Package').strip()=='com.jiboteng.split'
+    assert run('dpkg-deb','-f',str(deb),'Name').strip()=='季伯分屏'
+    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.1.0~alpha2'
     data=subprocess.check_output(['dpkg-deb','--fsys-tarfile',str(deb)])
     with tarfile.open(fileobj=io.BytesIO(data),mode='r:') as tar:
         members=tar.getmembers()
@@ -54,7 +56,15 @@ def verify(deb,scheme):
         assert set(switches)=={'Enabled','ExperimentalConsent'}
         assert all(r.get('default') is False for r in switches.values()),'unsafe default'
         assert all(r['defaults']=='com.jiboteng.split' for r in switches.values())
-        assert plistlib.loads(entry.read_bytes())['entry']['bundle']=='JBSplitPrefs'
+        e=plistlib.loads(entry.read_bytes())['entry']
+        info=plistlib.loads((bundle/'Info.plist').read_bytes())
+        assert e['bundle']=='JBSplitPrefs' and e['label']==p['title']=='季伯分屏'
+        assert e['detail']==info['NSPrincipalClass']=='JBSplitPrefsController'
+        assert e['icon']=='JBSplitIcon-v2.png' and info['CFBundleVersion']=='2'
+        for name,size in [('JBSplitIcon-v2.png',29),('JBSplitIcon-v2@2x.png',58),('JBSplitIcon-v2@3x.png',87)]:
+            b=(bundle/name).read_bytes()
+            assert b[:8]==b'\x89PNG\r\n\x1a\n' and int.from_bytes(b[16:20],'big')==size and int.from_bytes(b[20:24],'big')==size
+            assert (entry.parent/name).read_bytes()==b,'source/bundle icon mismatch'
         bins=[]
         for binary in [dylib,panel]:
             assert os.stat(binary).st_mode & 0o111, 'not executable'
@@ -66,6 +76,15 @@ def verify(deb,scheme):
             assert re.search(r'(?m)^MH_MAGIC_64\s+ARM64\s+E\s', headers) or 'ARM64E' in headers.upper(), 'arm64e header not present'
             deps=run('otool','-L',str(binary))
             assert '/Users/runner/' not in deps and 'theos/vendor' not in deps,'build path in load command'
+            if binary==panel:
+                framework='/System/Library/PrivateFrameworks/Preferences.framework/Preferences'
+                assert framework in deps,'missing explicit Preferences dependency'
+                for cpu in ['arm64','arm64e']:
+                    symbols=run('nm','-arch',cpu,'-g',str(binary))
+                    for symbol in ['_OBJC_CLASS_$_JBSplitPrefsController','_OBJC_METACLASS_$_JBSplitPrefsController']:
+                        assert re.search(r'(?m)^\s*[0-9a-fA-F]+\s+[A-TV-Z]\s+'+re.escape(symbol)+r'\s*$',symbols),'missing defined prefs class: '+symbol
+                    assert re.search(r'(?m)^\s*U\s+_OBJC_CLASS_\$_PSListController\s*$',symbols),'missing system superclass'
+                    assert 'objc_allocateClassPair' not in symbols,'dynamic-only page registration returned'
             for cpu in ['arm64','arm64e']:
                 commands=run('otool','-arch',cpu,'-l',str(binary))
                 assert 'LC_CODE_SIGNATURE' in commands
