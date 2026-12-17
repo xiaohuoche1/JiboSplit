@@ -1,6 +1,7 @@
 #import "JBS.h"
 #import "JBSAppPicker.h"
 #import "JBSNotice.h"
+#import "JBSSheet.h"
 #import <signal.h>
 #import "JBSFavorites.h"
 #import "../Core/JBSLayout.h"
@@ -15,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha31";
+static NSString *const JBSBuildTag = @"0.2.0-alpha32";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -122,6 +123,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 @property(nonatomic) BOOL collapsed;
 @property(nonatomic) UITapGestureRecognizer *statusBarTap;   // 双击状态栏呼出
 @property(nonatomic, weak) UIWindow *keyBeforeKeyboard;
+@property(nonatomic, copy) NSString *pendingFirst;   // 面板里先点的那个 App
 @property(nonatomic) BOOL soloPane;          // 拖到顶/底退出单侧后，剩下那个铺满
 @property(nonatomic) JBSHostedApp *first;
 @property(nonatomic) JBSHostedApp *second;
@@ -435,50 +437,61 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         return;
     }
     if (![self optedIn]) return;
-    JBSStatus(@"动作",@"点了桌面上的分屏按钮");
-    __weak typeof(self) weak=self;
-    // 第一排：启动过的常用组合，点一下直接进分屏。
-    NSMutableArray *actions=[NSMutableArray array];
-    NSInteger shown=0;
-    for (NSDictionary *pair in JBSQuickPairs()) {
-        NSString *firstID=pair[@"a"], *secondID=pair[@"b"];
-        BOOL floating=[pair[@"floating"] boolValue];
-        if ([JBSAppDisplayName(firstID) isEqualToString:firstID] ||
-            [JBSAppDisplayName(secondID) isEqualToString:secondID]) {
-            // 应用已被卸载，顺手把这条无效组合清掉。
-            JBSRemoveQuickPair(firstID, secondID, floating);
-            continue;
-        }
-        if (shown>=3) break;
-        shown++;
-        [actions addObject:@{@"title":JBSQuickPairLabel(pair), @"handler":^{
-            typeof(self) s=weak; if (!s) return;
-            [s startFirst:firstID second:secondID floating:floating];
-        }}];
+    JBSStatus(@"动作",@"呼出分屏面板");
+    // 最近使用：收藏优先，其次是从快捷组合里出现过的应用。
+    NSMutableArray<NSString *> *recent=[NSMutableArray array];
+    for (NSString *bundle in JBSStarredApps()) {
+        if (recent.count>=4) break;
+        if (bundle.length && ![recent containsObject:bundle]) [recent addObject:bundle];
     }
-    [actions addObject:@{@"title":@"新分屏（上下·两个应用）", @"handler":^{ [weak askApps:NO]; }}];
-    [actions addObject:@{@"title":@"悬浮小窗（单应用）", @"handler":^{ [weak askApps:YES]; }}];
-    [actions addObject:@{@"title":@"取消", @"cancel":@YES, @"handler":^{}}];
-    NSString *message = shown
-        ? @"上面是最近用过的组合，点一下直接进；新分屏会打开应用列表（右侧星标可收藏）。"
-        : @"先在应用列表里点选两个应用；点右侧星标可收藏，收藏会置顶。";
-    [JBSNotice showIn:self.window.rootViewController.view
-                title:@"季伯分屏 · 尚未实机验证"
-              message:message
-              actions:actions];
+    for (NSDictionary *pair in JBSQuickPairs()) {
+        if (recent.count>=4) break;
+        for (NSString *key in @[@"a",@"b"]) {
+            if (recent.count>=4) break;
+            NSString *bundle=pair[key];
+            if (![bundle isKindOfClass:NSString.class] || !bundle.length) continue;
+            if ([recent containsObject:bundle]) continue;
+            if ([JBSAppDisplayName(bundle) isEqualToString:bundle]) continue;   // 已卸载
+            [recent addObject:bundle];
+        }
+    }
+    __weak typeof(self) weak=self;
+    JBSSplitSheet *sheet=[JBSSplitSheet showIn:self.window.rootViewController.view
+                                     floating:self.floating
+                                       recent:recent];
+    sheet.onModeChange=^(BOOL floating){
+        typeof(self) s=weak; if (!s) return;
+        s.floating=floating;
+    };
+    sheet.onPickApp=^(NSString *bundleID,BOOL floating){
+        typeof(self) s=weak; if (!s) return;
+        if (floating) { [s startFirst:bundleID second:nil floating:YES]; return; }
+        // 分屏要两个应用：先记住这一个，再进应用列表挑第二个。
+        s.pendingFirst=bundleID;
+        [s askApps:NO];
+    };
 }
+
 - (void)askApps:(BOOL)floating {
     NSString *reason=[JBSHostedApp unavailableReason];
     if (reason) { [self showError:reason]; return; }
     // SpringBoard 没有键盘焦点、modal 也不可靠：直接用普通视图列出已安装应用点选两次。
     JBSStatus(@"动作",floating?@"选择应用（悬浮小窗）":@"选择应用（上下分屏）");
     JBSAppPicker *picker=[[JBSAppPicker alloc] initWithFrame:self.window.rootViewController.view.bounds];
-    picker.singlePick=floating;   // 悬浮小窗就是单应用，不再要求选两个
+    NSString *preset=self.pendingFirst;
+    picker.singlePick=(floating || preset.length>0);   // 有预选就只挑第二个
     __weak typeof(self) weak=self;
-    picker.onCancel=^{ JBSStatus(@"动作",@"取消选择应用"); };
+    picker.onCancel=^{
+        typeof(self) s=weak; if (!s) return;
+        s.pendingFirst=nil;
+        JBSStatus(@"动作",@"取消选择应用");
+    };
     picker.onPick=^(NSString *first,NSString *second){
         typeof(self) s=weak; if (!s) return;
-        [s startFirst:first second:second floating:floating];
+        NSString *a=preset.length ? preset : first;
+        NSString *b=preset.length ? first : second;
+        s.pendingFirst=nil;
+        [s startFirst:a second:b floating:floating];
     };
     [picker showIn:self.window.rootViewController.view];
 }

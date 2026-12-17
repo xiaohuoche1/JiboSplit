@@ -10,7 +10,7 @@ include $(THEOS)/makefiles/common.mk
 
 # ---- SpringBoard 侧：分屏/悬浮窗实验运行时 ----
 TWEAK_NAME = JiboSplit
-JiboSplit_FILES = Sources/JBSEntry.m Sources/JBSController.m Sources/JBSHostedApp.m Sources/JBSAppPicker.m Sources/JBSSceneGate.m Sources/JBSNotice.m Sources/JBSFavorites.m
+JiboSplit_FILES = Sources/JBSEntry.m Sources/JBSController.m Sources/JBSHostedApp.m Sources/JBSAppPicker.m Sources/JBSSceneGate.m Sources/JBSNotice.m Sources/JBSFavorites.m Sources/JBSSheet.m
 JiboSplit_FRAMEWORKS = Foundation UIKit CoreFoundation QuartzCore
 JiboSplit_CFLAGS = -fobjc-arc -fobjc-arc-exceptions -fobjc-exceptions -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations
 JiboSplit_CODESIGN_FLAGS = -SSources/JiboSplit.entitlements
