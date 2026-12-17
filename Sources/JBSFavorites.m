@@ -38,6 +38,24 @@ NSString *JBSAppDisplayName(NSString *bundleID) {
     return bundleID;
 }
 
+// 悬浮窗贴边收起后，小标签上要显示 App 图标。
+UIImage *JBSAppIconImage(NSString *bundleID) {
+    if (!bundleID.length) return nil;
+    Class proxyClass=NSClassFromString(@"LSApplicationProxy");
+    SEL makeSel=NSSelectorFromString(@"applicationProxyForIdentifier:");
+    if (!proxyClass || ![proxyClass respondsToSelector:makeSel]) return nil;
+    id proxy=((id (*)(id, SEL, id))objc_msgSend)((id)proxyClass, makeSel, bundleID);
+    SEL dataSel=NSSelectorFromString(@"iconDataForVariant:");
+    if (!proxy || ![proxy respondsToSelector:dataSel]) return nil;
+    for (int v=2;v>=0;--v) {
+        NSData *data=((id (*)(id, SEL, int))objc_msgSend)(proxy, dataSel, v);
+        if (![data isKindOfClass:NSData.class] || !data.length) continue;
+        UIImage *image=[UIImage imageWithData:data];
+        if (image) return image;
+    }
+    return nil;
+}
+
 NSArray<NSString *> *JBSStarredApps(void) {
     NSMutableArray<NSString *> *result=[NSMutableArray array];
     for (id item in JBSPrefArray(JBSFavStarsKey))

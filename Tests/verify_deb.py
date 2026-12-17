@@ -41,7 +41,7 @@ def verify(deb,scheme):
     assert arch==expected_arch,(arch,expected_arch)
     assert run('dpkg-deb','-f',str(deb),'Package').strip()=='com.jiboteng.split'
     assert run('dpkg-deb','-f',str(deb),'Name').strip()=='季伯分屏'
-    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.2.0~alpha27'
+    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.2.0~alpha28'
     data=subprocess.check_output(['dpkg-deb','--fsys-tarfile',str(deb)])
     with tarfile.open(fileobj=io.BytesIO(data),mode='r:') as tar:
         members=tar.getmembers()

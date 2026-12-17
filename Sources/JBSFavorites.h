@@ -5,6 +5,7 @@
 
 /* 收藏的应用 + 最近启动过的分屏组合，存在偏好域 com.jiboteng.split。 */
 NSString *JBSAppDisplayName(NSString *bundleID);
+UIImage *JBSAppIconImage(NSString *bundleID);
 
 NSArray<NSString *> *JBSStarredApps(void);
 BOOL JBSIsStarred(NSString *bundleID);

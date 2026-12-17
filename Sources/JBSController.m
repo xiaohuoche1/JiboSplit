@@ -15,7 +15,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha27";
+static NSString *const JBSBuildTag = @"0.2.0-alpha28";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -104,6 +104,9 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 @property(nonatomic) UIView *statusFill;     // 顶栏磨砂材质
 @property(nonatomic) UIView *dividerPill;    // 分隔条中间的小抓手
 @property(nonatomic) UIButton *resizeHandle;
+@property(nonatomic) UIButton *collapseTag;  // 悬浮窗贴边后收起的图标标签
+@property(nonatomic) BOOL collapsed;
+@property(nonatomic) BOOL soloPane;          // 拖到顶/底退出单侧后，剩下那个铺满
 @property(nonatomic) JBSHostedApp *first;
 @property(nonatomic) JBSHostedApp *second;
 @property(nonatomic) BOOL floating;
@@ -504,6 +507,20 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         CGRect restored=CGRectFromString(saved);
         if (restored.size.width > 120 && restored.size.height > 120) self.floatingFrame=restored;
     }
+    // 贴边收起后的图标标签（点一下还原）。
+    self.collapseTag=[self button:@"" action:@selector(expandFloating)];
+    self.collapseTag.hidden=YES;
+    self.collapseTag.backgroundColor=[UIColor colorWithWhite:0.1 alpha:0.86];
+    self.collapseTag.layer.cornerRadius=14;
+    self.collapseTag.layer.cornerCurve=kCACornerCurveContinuous;
+    self.collapseTag.layer.borderWidth=0.5;
+    self.collapseTag.layer.borderColor=[UIColor colorWithWhite:1 alpha:0.24].CGColor;
+    self.collapseTag.imageView.contentMode=UIViewContentModeScaleAspectFit;
+    self.collapseTag.titleLabel.font=[UIFont systemFontOfSize:9];
+    self.collapseTag.titleLabel.textAlignment=NSTextAlignmentCenter;
+    [self.stage addSubview:self.collapseTag];
+    self.collapsed=NO;
+    self.soloPane=NO;
     self.launcher.hidden=YES;
     // 挂到窗口本体上（不是 rootViewController.view），这样单窗模式把触摸透回桌面时
     // 事件能正常交给下一层窗口。
@@ -598,7 +615,19 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.killButton.frame=CGRectMake(usable.x+MAX(0,usable.w-killW-closeW),usable.y,killW,toolbar);
     self.closeButton.frame=CGRectMake(usable.x+MAX(0,usable.w-closeW),usable.y,closeW,toolbar);
     safe.top+=toolbar;
-    if (self.floating && !self.second) {
+    if (self.soloPane && self.first) {
+        // 拖到最上/最下退出了一侧：剩下这个直接铺满可用区，没有分隔条。
+        self.paneA.frame=cg(JBSUsableRect(bounds,safe));
+        self.paneA.layer.cornerRadius=0; self.paneA.layer.shadowOpacity=0;
+        self.paneA.layer.borderWidth=0; self.paneA.hidden=self.collapsed;
+        if (self.paneB) self.paneB.hidden=YES;
+        self.divider.hidden=YES; self.resizeHandle.hidden=YES;
+        self.grip.hidden=YES; self.bar.hidden=YES;
+        self.closeButton.hidden=self.collapsed; self.killButton.hidden=self.collapsed;
+        self.closeButton.frame=CGRectMake(usable.x+usable.w-34, usable.y+6, 28, 28);
+        self.killButton.frame=CGRectMake(usable.x+usable.w-70, usable.y+6, 28, 28);
+        self.closeButton.layer.cornerRadius=14; self.killButton.layer.cornerRadius=14;
+    } else if (self.floating && !self.second) {
         // 单应用悬浮：窗口按屏幕比例自适应，按住顶部条即可拖动，右下角缩放。
         self.floatingFrame=[self fitFloating:self.floatingFrame];
         self.paneA.frame=self.floatingFrame;
@@ -615,8 +644,10 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         CGRect f=self.floatingFrame;
         self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-26,CGRectGetMaxY(f)-26,26,26);
         // 悬浮窗只留一条短横条拖动，不再压一整条粗标题栏。
-        self.grip.hidden=NO;
+        self.grip.hidden=self.collapsed;
         self.grip.frame=CGRectMake(0,0,f.size.width,26);
+        self.closeButton.hidden=self.collapsed; self.killButton.hidden=self.collapsed;
+        self.paneA.hidden=self.collapsed;
         self.bar.hidden=YES;
         self.closeButton.frame=CGRectMake(CGRectGetMaxX(f)-34, CGRectGetMinY(f)+6, 28, 28);
         self.closeButton.layer.cornerRadius=14;
@@ -635,7 +666,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     } else if (self.floating) {
         self.paneA.frame=cg(JBSUsableRect(bounds,safe));
         self.floatingFrame=[self fitFloating:self.floatingFrame];
-        self.paneB.frame=self.floatingFrame;
+        if (self.paneB) self.paneB.frame=self.floatingFrame;
         self.paneB.layer.cornerRadius=14;
         self.divider.hidden=YES; self.resizeHandle.hidden=NO;
         CGRect f=self.floatingFrame;
@@ -669,7 +700,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     }
     // 0.2.0：scene 由我们自己创建，直接把面板尺寸作为 scene 的 frame 下发，
     // 应用会按面板真实尺寸重新布局，不再用 transform 缩放整幅画面。
-    for (UIView *pane in self.paneB ? @[self.paneA,self.paneB] : @[self.paneA]) {
+    NSArray<UIView *> *panes = self.paneB ? @[self.paneA,self.paneB] : @[self.paneA];
+    for (UIView *pane in panes) {
         JBSHostedApp *hosted=pane==self.paneA ? self.first : self.second;
         hosted.view.transform=CGAffineTransformIdentity;
         hosted.view.frame=pane.bounds;
@@ -743,15 +775,38 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 - (void)dragDivider:(UIPanGestureRecognizer *)g {
     CGPoint delta=[g translationInView:self.stage];
     double h=MAX(1,self.stage.bounds.size.height-[self safe].top-[self safe].bottom-44-3);
-    self.ratio=JBSClamp(self.ratio+delta.y/h,.15,.85);
+    self.ratio=JBSClamp(self.ratio+delta.y/h,.04,.96);
     [g setTranslation:CGPointZero inView:self.stage];
     self.liveDrag=(g.state!=UIGestureRecognizerStateEnded && g.state!=UIGestureRecognizerStateCancelled);
     if (g.state==UIGestureRecognizerStateEnded) {
+        // 拖到最上/最下就退出那一侧，剩下那个铺满；拖回中间则继续对半分。
+        if (self.second && self.ratio <= 0.10) { self.ratio=0.5; [self exitPaneTop:YES]; return; }
+        if (self.second && self.ratio >= 0.90) { self.ratio=0.5; [self exitPaneTop:NO]; return; }
         // 松手吸附到对半 / 三七 / 七三，别停在别扭的比例上。
         for (NSNumber *target in @[@0.3,@0.5,@0.7])
             if (fabs(self.ratio-target.doubleValue) < 0.06) { self.ratio=target.doubleValue; break; }
         self.liveDrag=NO;
     }
+    [self layoutStage];
+}
+
+// 退出单侧：top=YES 关掉上半，下半铺满；top=NO 反之。
+- (void)exitPaneTop:(BOOL)top {
+    if (!self.second) return;
+    JBSHostedApp *drop = top ? self.first : self.second;
+    JBSHostedApp *keep = top ? self.second : self.first;
+    if (!drop || !keep) return;
+    [drop stop];
+    [drop.view removeFromSuperview];
+    self.first = keep;
+    self.second = nil;
+    if (self.paneB) { [self.paneB removeFromSuperview]; self.paneB=nil; }
+    [self.paneA addSubview:keep.view];
+    keep.view.transform=CGAffineTransformIdentity;
+    self.paneA.hidden=NO;
+    self.floating=NO;
+    self.soloPane=YES;
+    self.divider.hidden=YES;
     [self layoutStage];
 }
 
@@ -795,6 +850,36 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
 }
 
+// 贴边收起：窗口藏起来，边缘留一个带 App 图标的圆角标签。
+- (void)collapseFloating {
+    if (self.second || !self.first) return;
+    CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
+    CGRect f = self.floatingFrame;
+    BOOL left = (f.origin.x - area.origin.x) <= (CGRectGetMaxX(area) - CGRectGetMaxX(f));
+    CGFloat tagW = 46, tagH = 54;
+    CGFloat y = JBSClamp(CGRectGetMidY(f)-tagH/2, area.y+8, area.y+area.h-tagH-8);
+    self.collapsed = YES;
+    self.paneA.hidden = YES;
+    self.resizeHandle.hidden = YES; self.grip.hidden = YES;
+    self.closeButton.hidden = YES; self.killButton.hidden = YES;
+    self.collapseTag.frame = CGRectMake(left ? area.x+3 : CGRectGetMaxX(area)-tagW-3, y, tagW, tagH);
+    UIImage *icon = JBSAppIconImage(self.first.bundleID);
+    [self.collapseTag setImage:icon forState:UIControlStateNormal];
+    [self.collapseTag setTitle:icon ? @"" : JBSAppDisplayName(self.first.bundleID)
+                     forState:UIControlStateNormal];
+    self.collapseTag.hidden = NO;
+    [self.stage bringSubviewToFront:self.collapseTag];
+}
+
+// 点标签展开回原来的悬浮窗。
+- (void)expandFloating {
+    if (!self.collapsed) return;
+    self.collapsed = NO;
+    self.collapseTag.hidden = YES;
+    self.paneA.hidden = NO;
+    [self layoutStage];
+}
+
 - (void)dragWindow:(UIPanGestureRecognizer *)g {
     if (!self.floating) return;
     CGPoint d=[g translationInView:self.stage];
@@ -810,6 +895,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         else if (rightGap < 28) frame.origin.x = CGRectGetMaxX(area) - frame.size.width - 8;
         self.floatingFrame = frame;
         [self rememberFloatingFrame];
+        // 完全贴住左右边缘就收成一个图标标签，点一下再展开。
+        if (!self.second && (leftGap <= 2 || rightGap <= 2)) [self collapseFloating];
     }
     [self layoutStage];
 }
@@ -871,6 +958,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [self.stage removeFromSuperview]; self.stage=nil;
     self.paneA=nil; self.paneB=nil; self.bar=nil; self.closeButton=nil; self.killButton=nil;
     [NSNotificationCenter.defaultCenter removeObserver:self];
+    self.collapseTag=nil; self.collapsed=NO; self.soloPane=NO;
     self.statusFill=nil; self.dividerPill=nil; self.resizeHandle=nil; self.divider=nil; self.grip=nil;
     BOOL restored=JBSCleanupFinishSession(&_session,token,firstStopped,secondStopped);
     self.recoveryFailed=!restored;
