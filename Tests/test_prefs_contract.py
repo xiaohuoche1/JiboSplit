@@ -20,9 +20,9 @@ for forbidden in ['objc_allocateClassPair','objc_registerClassPair','__attribute
 for selector in ['specifiers','bundle','showSponsor','closeSponsorPanel','joinQQGroup']:
     ok(bool(re.search(r'-\s*\([^)]*\)\s*'+selector+r'\s*\{',src)),'static method '+selector)
 # 面板类必须在注入 Preferences 的 dylib 里；设置包本身不许有可执行文件。
-ok('TWEAK_NAME = JiboSplit' in make and 'TWEAK_NAME += JBSplitPrefs' in make,'panel is a Preferences dylib')
-ok('BUNDLE_NAME' not in make and 'bundle.mk' not in make,'no bundle executable target')
-ok(re.search(r'JBSplitPrefs_FILES\s*=\s*Prefs/Prefs\.m',make) is not None,'panel sources in tweak')
+ok('TWEAK_NAME = JiboSplit' in make and 'TWEAK_NAME += JBSplitPrefs' not in make,'only the SpringBoard tweak')
+ok('BUNDLE_NAME = JBSplitPrefs' in make and 'bundle.mk' in make,'panel ships its own executable')
+ok(re.search(r'JBSplitPrefs_FILES\s*=\s*Prefs/Prefs\.m',make) is not None,'panel sources in bundle')
 ok('dynamic_lookup' in re.search(r'JBSplitPrefs_LDFLAGS\s*=([^\n]+)',make).group(1),'superclass resolved at load time')
 ok('JBSplitPrefs_CODESIGN_FLAGS' in make and 'JiboSplit_CODESIGN_FLAGS' in make,'ldid entitlements per target')
 ok('TARGET_CODESIGN' not in make,'Apple codesign override removed')
@@ -31,12 +31,12 @@ ok('skip-library-validation' in (p/'Sources/JiboSplit.entitlements').read_text()
 ok('dladdr' in src and 'PreferenceBundles/JBSplitPrefs.bundle' in src,'bundle located from dylib path')
 ok('[super specifiers]' in src and 'setSpecifiers:' in src,'specifiers via public getters')
 ok('class_getInstanceVariable' not in src and 'object_setIvarWithStrongDefault' not in src,'no superclass ivar writes')
-ok('CFBundleExecutable' not in info,'binary-free bundle')
+ok(info['CFBundleExecutable']=='JBSplitPrefs','bundle declares its executable')
 ok(info['NSPrincipalClass']==e['detail']==m.PREFS_CLASS=='JBSplitPrefsController','class names consistent')
 ok(page['title']==e['label']=='季伯分屏','name consistent')
 ok('Name: 季伯分屏\n' in m.CONTROL,'package name exact')
-ok(m.DEBIAN_VERSION=='0.2.0~alpha1' and m.FILE_VERSION=='0.2.0-alpha1' and info['CFBundleVersion']=='1','upgrade version')
-ok(e['icon']=='JBSplitIcon-v3.png','cache-busting unique icon name')
+ok(m.DEBIAN_VERSION=='0.2.0~alpha2' and m.FILE_VERSION=='0.2.0-alpha2' and info['CFBundleVersion']=='2','upgrade version')
+ok(e['icon']=='JBSplitIcon-v4.png','cache-busting unique icon name')
 ok('entrydir/name' in (p/'generate_metadata.py').read_text(),'icons in source dir and bundle')
 for asset,suffix,size,digest in m.ICONS:
     data=base64.b64decode((p/'Assets'/asset).read_bytes())
@@ -48,7 +48,6 @@ ok({r['action'] for r in page['items'] if r.get('cell')=='PSButtonCell'}=={'show
 ok('uin=934601686' in src and 'https://qun.qq.com/' in src,'QQ retained')
 ok('PreferenceLoader/Preferences/JiboSplit/SponsorQR.png' in src,'local payment art retained')
 import plistlib
-ok(plistlib.loads((p/'JBSplitPrefs.plist').read_bytes())['Filter']['Bundles']==['com.apple.Preferences'],'panel injected into Preferences')
 ok(plistlib.loads((p/'JiboSplit.plist').read_bytes())['Filter']['Bundles']==['com.apple.springboard'],'runtime injected into SpringBoard')
 for f in ['Tests/repack_deb.py','Tests/verify_deb.py','.github/workflows/build.yml']:
     s=(p/f).read_text();ok(m.FILE_VERSION in s or m.DEBIAN_VERSION in s,'artifact versions '+f)

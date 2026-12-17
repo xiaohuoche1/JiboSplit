@@ -1,4 +1,4 @@
-# 季伯分屏 · 0.2.0-alpha1
+# 季伯分屏 · 0.2.0-alpha2
 
 ## 本轮：分屏引擎重写（自己造 scene，不再借前台 App 的窗口）
 - 结论先摆明：0.1.x 的实现不可能工作。它做的是 `SBApplicationController → app.mainScene.hostManager → enableHostingForRequester:`，即"借"目标应用**已经存在**的那个窗口再挂一个宿主。iPhone 上一次只有一个前台 App，后台应用的 scene 会被系统断开，所以要么 `mainScene` 为空，要么挂出来的宿主视图是空的；`FBSceneHostWrapperView` 也只接受系统自己注册的宿主。
@@ -7,7 +7,8 @@
 - 面板尺寸变化时直接把新 frame 下发给 scene（`updateSettings:withTransitionContext:`），应用按面板真实大小重排，不再用 `transform` 整体缩放画面。
 - SpringBoard 侧 dylib 补齐了 `com.apple.frontboard.launchapplications`、`com.apple.runningboard.*`、`com.apple.backboard.client`、`QuartzCore.displayable-context`、`platform-application` 等权限，否则系统会拒绝创建别的应用的 scene。
 - 已知限制（与开源实现一致，必须真机确认）：单场景应用适配差；窗口在上层时键盘位置可能偏；关闭时要 `destroyScene` 并把我们自己拉起的进程 SIGTERM。本轮全部未实机验证。
-- 设置页：0.1.0-alpha5 起改为「无可执行文件的 PreferenceBundle + 注入 com.apple.Preferences 的页面类」，与同机可用的季伯状态栏同构；图标换成矢量稿出图的 29/58/87 三档（不再从 87px 缩）。
+- 设置页（真机已给出准确原因）：binary-free 的 bundle 在设备上直接报「未能载入软件包…因为未能找到其可执行文件的位置」。所以 0.2.0-alpha2 起设置包重新带上自己的可执行文件 `JBSplitPrefs`，用 ldid + entitlements 签名（季伯归类同款），不再用 macOS codesign，也不硬链 `Preferences.framework`。
+- 图标换成作者提供的矢量稿里带「季伯 / 分屏」四字的那张，29/58/87 由 1024 图的圆角版分别下采样，不再从 87px 二次缩。
 
 **实验工程，不是已验证可用的分屏插件。** 目标 iOS 15.0–17.3.1；没有任一版本的真实双应用交互验收记录。即使 GitHub Actions 构建为绿色，也仅证明源码编译、包结构和签名检查通过，不证明场景、触摸、键盘和恢复可用。
 

@@ -41,7 +41,7 @@ def verify(deb,scheme):
     assert arch==expected_arch,(arch,expected_arch)
     assert run('dpkg-deb','-f',str(deb),'Package').strip()=='com.jiboteng.split'
     assert run('dpkg-deb','-f',str(deb),'Name').strip()=='季伯分屏'
-    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.2.0~alpha1'
+    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.2.0~alpha2'
     data=subprocess.check_output(['dpkg-deb','--fsys-tarfile',str(deb)])
     with tarfile.open(fileobj=io.BytesIO(data),mode='r:') as tar:
         members=tar.getmembers()
@@ -53,14 +53,11 @@ def verify(deb,scheme):
         lib=root/'Library/MobileSubstrate/DynamicLibraries'
         bundle=root/'Library/PreferenceBundles/JBSplitPrefs.bundle'
         entry=root/'Library/PreferenceLoader/Preferences/JiboSplit.plist'
-        splits=lib/'JiboSplit.dylib'; panel=lib/'JBSplitPrefs.dylib'
-        for f in [splits,panel,lib/'JiboSplit.plist',lib/'JBSplitPrefs.plist',
+        splits=lib/'JiboSplit.dylib'; panel=bundle/'JBSplitPrefs'
+        for f in [splits,panel,lib/'JiboSplit.plist',
                   bundle/'Info.plist',bundle/'Root.plist',entry]:
             assert f.is_file(),f
-        assert not any(f.is_file() and f.read_bytes()[:4]==b'\xcf\xfa\xed\xfe'
-                       for f in bundle.iterdir()),'bundle must not ship a Mach-O executable'
         assert plistlib.loads((lib/'JiboSplit.plist').read_bytes())=={'Filter':{'Bundles':['com.apple.springboard']}}
-        assert plistlib.loads((lib/'JBSplitPrefs.plist').read_bytes())=={'Filter':{'Bundles':['com.apple.Preferences']}}
         p=plistlib.loads((bundle/'Root.plist').read_bytes())
         switches={r['key']:r for r in p['items'] if r.get('cell')=='PSSwitchCell'}
         assert set(switches)=={'Enabled','ExperimentalConsent'}
@@ -70,9 +67,9 @@ def verify(deb,scheme):
         info=plistlib.loads((bundle/'Info.plist').read_bytes())
         assert e['bundle']=='JBSplitPrefs' and e['label']==p['title']=='季伯分屏'
         assert e['detail']==info['NSPrincipalClass']=='JBSplitPrefsController'
-        assert 'CFBundleExecutable' not in info,'bundle must stay binary-free'
-        assert e['icon']=='JBSplitIcon-v3.png' and info['CFBundleVersion']=='1'
-        for name,size in [('JBSplitIcon-v3.png',29),('JBSplitIcon-v3@2x.png',58),('JBSplitIcon-v3@3x.png',87)]:
+        assert info['CFBundleExecutable']=='JBSplitPrefs','bundle executable declared'
+        assert e['icon']=='JBSplitIcon-v4.png' and info['CFBundleVersion']=='2'
+        for name,size in [('JBSplitIcon-v4.png',29),('JBSplitIcon-v4@2x.png',58),('JBSplitIcon-v4@3x.png',87)]:
             b=(bundle/name).read_bytes()
             assert b[:8]==b'\x89PNG\r\n\x1a\n' and int.from_bytes(b[16:20],'big')==size and int.from_bytes(b[20:24],'big')==size
             assert (entry.parent/name).read_bytes()==b,'source/bundle icon mismatch'

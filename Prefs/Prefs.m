@@ -5,11 +5,12 @@
 #include <dlfcn.h>
 #include "PSListController.h"
 
-// alpha4: this class lives in a dylib injected into com.apple.Preferences, and
-// the PreferenceBundle only ships Info.plist + Root.plist + icons (no binary).
-// That is the pattern already loading on device (季伯状态栏 1.0.34+): there is
-// nothing inside the bundle to dlopen, NSPrincipalClass resolves from this
-// injected image, so bundle loading cannot fail the way it did before.
+// 0.2.0-alpha2: the bundle ships this class as its own executable again.
+// The device told us exactly why the binary-free variant failed:
+// "未能载入软件包…因为未能找到其可执行文件的位置。" So PreferenceBundle gets a
+// real Mach-O named by CFBundleExecutable, signed with ldid + entitlements
+// (the pattern 季伯归类's working panel uses). superclass stays undefined here
+// and resolves from the system Preferences framework at load time.
 @interface JBSplitPrefsController : PSListController
 @end
 static NSBundle *panel;

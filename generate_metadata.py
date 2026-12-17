@@ -3,18 +3,18 @@ import base64, hashlib, plistlib, shutil
 p=Path(__file__).resolve().parent
 
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
-DEBIAN_VERSION='0.2.0~alpha1'
-FILE_VERSION='0.2.0-alpha1'
-BUNDLE_VERSION='1'
+DEBIAN_VERSION='0.2.0~alpha2'
+FILE_VERSION='0.2.0-alpha2'
+BUNDLE_VERSION='2'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
 BUNDLE_DIR='layout/Library/PreferenceBundles/JBSplitPrefs.bundle'
-ICON='JBSplitIcon-v3'
+ICON='JBSplitIcon-v4'
 # 29/58/87 三档都由矢量稿单独出图（不再从 87px 位图缩小），29pt 下线条才清楚。
-ICONS=[('SettingsIcon-v3@3x.b64','@3x',87,'96448244d18806d663968b5fc12639ac430e5179a4e62c96a25524e7c3d16f43'),
-       ('SettingsIcon-v3@2x.b64','@2x',58,'65ab1597753bdf44c27a743b08937bee5b3191f94c3e4b1ee8529206c64dd2b2'),
-       ('SettingsIcon-v3.b64','',29,'e3522ea0ff1af1189597df37de77dbfa2afb56fe14ce3b40d7c03c9eac18fcd1')]
+ICONS=[('SettingsIcon-v4@3x.b64','@3x',87,'5f6f3684022a5f6d4dea95a4037a50555c97d4f2190c347e83a9a095892e4487'),
+       ('SettingsIcon-v4@2x.b64','@2x',58,'5c5b8518d4ef50ddcb4aca0df593d2158386c80e187403675ac01ebc4b50b9a0'),
+       ('SettingsIcon-v4.b64','',29,'e58187e44722177e07f8a9da866532d5aa08a323d2ecc3862273b8dc99673229')]
 ICON_FILES=[ICON+s+'.png' for _,s,_,_ in ICONS]
 
 def generate_icons():
@@ -40,8 +40,8 @@ def add_plist(path, data):
 # root: Theos refuses to stage a tweak without one and copies it into
 # Library/MobileSubstrate/DynamicLibraries itself.
 
-# The bundle carries NO executable on purpose: Preferences finds NSPrincipalClass
-# in the injected JBSplitPrefs.dylib, so nothing inside the bundle has to dlopen.
+# 0.2.0-alpha2：真机报错已经明确到"找不到可执行文件"，所以设置包重新带上
+# 自己的可执行文件（ldid + entitlements 签名，和季伯归类同一套）。
 add_plist(BUNDLE_DIR+'/Info.plist',{
     'CFBundleDevelopmentRegion':'zh_CN',
     'CFBundleDisplayName':'季伯分屏',
@@ -52,6 +52,7 @@ add_plist(BUNDLE_DIR+'/Info.plist',{
     'CFBundleShortVersionString':'0.1.0',
     'CFBundleSignature':'????',
     'CFBundleVersion':BUNDLE_VERSION,
+    'CFBundleExecutable':'JBSplitPrefs',
     'NSPrincipalClass':PREFS_CLASS})
 base={'defaults':'com.jiboteng.split','PostNotification':'com.jiboteng.split/preferences'}
 add_plist(BUNDLE_DIR+'/Root.plist',{'title':'季伯分屏','items':[
@@ -67,7 +68,7 @@ add_plist(BUNDLE_DIR+'/Root.plist',{'title':'季伯分屏','items':[
     {'cell':'PSButtonCell','label':'加入 QQ 群（934601686）','action':'joinQQGroup'}]})
 add_plist('layout/Library/PreferenceLoader/Preferences/JiboSplit.plist',{'entry':{
     'bundle':'JBSplitPrefs','cell':'PSLinkCell','detail':PREFS_CLASS,
-    'isController':True,'label':'季伯分屏','icon':'JBSplitIcon-v3.png'}})
+    'isController':True,'label':'季伯分屏','icon':'JBSplitIcon-v4.png'}})
 CONTROL=f'''Package: com.jiboteng.split
 Name: 季伯分屏
 Version: {DEBIAN_VERSION}
@@ -86,6 +87,6 @@ def generate():
         f.write_bytes(plistlib.dumps(data,fmt=plistlib.FMT_XML,sort_keys=False))
     (p/'control').write_text(CONTROL)
     (p/'dist').mkdir(exist_ok=True)
-    print('Generated alpha6 metadata and icons; no packages installed.')
+    print('Generated 0.2.0-alpha2 metadata and icons; no packages installed.')
 
 if __name__=='__main__': generate()

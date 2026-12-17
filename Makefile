@@ -15,16 +15,15 @@ JiboSplit_FRAMEWORKS = Foundation UIKit CoreFoundation QuartzCore
 JiboSplit_CFLAGS = -fobjc-arc -fobjc-arc-exceptions -fobjc-exceptions -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations
 JiboSplit_CODESIGN_FLAGS = -SSources/JiboSplit.entitlements
 
-# ---- 设置页：注入 com.apple.Preferences 的 dylib ----
-# 设置面板不再编译成 bundle 可执行文件：JBSplitPrefs.bundle 只放 Info.plist /
-# Root.plist / 图标（由 generate_metadata.py 生成，见 layout/）。页面类由这个
-# dylib 提供，和本机已验证可打开的季伯状态栏 1.0.34+ 完全同构，Preferences 无需
-# 在设置进程里 dlopen 任何第三方二进制。
-TWEAK_NAME += JBSplitPrefs
+# ---- 设置页：标准 PreferenceBundle（带自己的可执行文件）----
+# 真机报错已经明确到"未能找到其可执行文件的位置"，binary-free 的 bundle 不行。
+# 所以设置包带自己的可执行文件，签名走 ldid + entitlements（季伯归类同一套），
+# 不用 macOS codesign，也不硬链私有 Preferences.framework。
+BUNDLE_NAME = JBSplitPrefs
 JBSplitPrefs_FILES = Prefs/Prefs.m
 JBSplitPrefs_FRAMEWORKS = Foundation UIKit
 JBSplitPrefs_CFLAGS = -fobjc-arc -fobjc-exceptions -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations
-JBSplitPrefs_LDFLAGS = -undefined dynamic_lookup -Wl,-install_name,JBSplitPrefs.dylib
+JBSplitPrefs_LDFLAGS = -undefined dynamic_lookup
 JBSplitPrefs_CODESIGN_FLAGS = -SPrefs/JBSplitPrefs.entitlements
 
 ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
@@ -33,3 +32,4 @@ else ifneq ($(THEOS_PACKAGE_SCHEME),rootless)
 $(error Select rootless or roothide)
 endif
 include $(THEOS_MAKE_PATH)/tweak.mk
+include $(THEOS_MAKE_PATH)/bundle.mk
