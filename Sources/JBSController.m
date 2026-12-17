@@ -15,7 +15,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha24";
+static NSString *const JBSBuildTag = @"0.2.0-alpha25";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -100,7 +100,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 @property(nonatomic) UIButton *bar;
 @property(nonatomic) UIButton *closeButton;
 @property(nonatomic) UIButton *killButton;   // 一键结束我们拉起的应用进程
-@property(nonatomic) UIView *statusFill;     // 状态栏那条底色，和顶栏融成一体
+@property(nonatomic) BOOL liveDrag;          // 正在拖分隔条：只动视图，不下发 scene 尺寸
+@property(nonatomic) UIView *statusFill;     // 顶栏磨砂材质
 @property(nonatomic) UIView *dividerPill;    // 分隔条中间的小抓手
 @property(nonatomic) UIButton *resizeHandle;
 @property(nonatomic) JBSHostedApp *first;
@@ -452,9 +453,12 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     JBSStageView *stage=[[JBSStageView alloc] initWithFrame:self.window.bounds];
     // 悬浮单窗：桌面要透出来，空白区域也不能拦触摸。
     stage.passThrough=single;
-    stage.backgroundColor=single ? UIColor.clearColor : UIColor.blackColor;
+    // 舞台本身透明：屏幕最顶部（状态栏那条）完全不画东西，状态栏和通知横幅才不会被挡。
+    // 需要黑的区域由两个面板自己承担。
+    stage.backgroundColor=UIColor.clearColor;
     self.stage=stage;
     self.paneA=[UIView new];
+    self.paneA.backgroundColor=UIColor.blackColor;
     self.paneA.clipsToBounds=YES;
     [self.paneA addSubview:self.first.view];
     [self.stage addSubview:self.paneA];
@@ -464,7 +468,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.grip=grip;
     [self.paneA addSubview:grip];
     if (!single) {
-        self.paneB=[UIView new]; self.paneB.clipsToBounds=YES;
+        self.paneB=[UIView new]; self.paneB.backgroundColor=UIColor.blackColor; self.paneB.clipsToBounds=YES;
         [self.paneB addSubview:self.second.view];
         [self.stage addSubview:self.paneB];
     }
@@ -582,7 +586,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     // Reserve a 44pt toolbar so close is never obscured by hosted app content.
     JBSRect usable=JBSUsableRect(bounds,safe);
     double toolbar=fmin(44,usable.h);
-    self.statusFill.frame=CGRectMake(0,0,bounds.w,usable.y+toolbar);
+    self.statusFill.frame=CGRectMake(0,usable.y,bounds.w,toolbar);
     self.statusFill.hidden=NO;
     // 磨砂条只做材质，不拦触摸：下拉控制中心要能从这里开始。
     self.statusFill.userInteractionEnabled=NO;
@@ -665,7 +669,12 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         JBSHostedApp *hosted=pane==self.paneA ? self.first : self.second;
         hosted.view.transform=CGAffineTransformIdentity;
         hosted.view.frame=pane.bounds;
-        [hosted setPaneFrame:pane.bounds];
+        if (self.liveDrag) {
+            // 拖动过程只做等比缩放，跟随手指；松手后再真的让 App 重排。
+            [hosted fitPresentationView];
+        } else {
+            [hosted setPaneFrame:pane.bounds];
+        }
     }
 }
 // 有些 App（微信这类安全校验重的）在我们的私有 scene 里会停在启动图。
@@ -732,10 +741,12 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     double h=MAX(1,self.stage.bounds.size.height-[self safe].top-[self safe].bottom-44-3);
     self.ratio=JBSClamp(self.ratio+delta.y/h,.15,.85);
     [g setTranslation:CGPointZero inView:self.stage];
+    self.liveDrag=(g.state!=UIGestureRecognizerStateEnded && g.state!=UIGestureRecognizerStateCancelled);
     if (g.state==UIGestureRecognizerStateEnded) {
         // 松手吸附到对半 / 三七 / 七三，别停在别扭的比例上。
         for (NSNumber *target in @[@0.3,@0.5,@0.7])
             if (fabs(self.ratio-target.doubleValue) < 0.06) { self.ratio=target.doubleValue; break; }
+        self.liveDrag=NO;
     }
     [self layoutStage];
 }
