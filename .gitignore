@@ -2,7 +2,6 @@
 packages/
 dist/
 control
-JiboSplit.plist
 Prefs/Resources/
 layout/
 __pycache__/

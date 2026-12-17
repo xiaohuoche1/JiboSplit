@@ -1,46 +1,44 @@
 from pathlib import Path
-import base64, hashlib, plistlib, shutil, subprocess
+import base64, hashlib, plistlib, shutil
 p=Path(__file__).resolve().parent
 
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
-DEBIAN_VERSION='0.1.0~alpha4'
-FILE_VERSION='0.1.0-alpha4'
-BUNDLE_VERSION='4'
+DEBIAN_VERSION='0.1.0~alpha5'
+FILE_VERSION='0.1.0-alpha5'
+BUNDLE_VERSION='5'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
 BUNDLE_DIR='layout/Library/PreferenceBundles/JBSplitPrefs.bundle'
+ICON='JBSplitIcon-v3'
+# 29/58/87 三档都由矢量稿单独出图（不再从 87px 位图缩小），29pt 下线条才清楚。
+ICONS=[('SettingsIcon-v3@3x.b64','@3x',87,'96448244d18806d663968b5fc12639ac430e5179a4e62c96a25524e7c3d16f43'),
+       ('SettingsIcon-v3@2x.b64','@2x',58,'65ab1597753bdf44c27a743b08937bee5b3191f94c3e4b1ee8529206c64dd2b2'),
+       ('SettingsIcon-v3.b64','',29,'e3522ea0ff1af1189597df37de77dbfa2afb56fe14ce3b40d7c03c9eac18fcd1')]
+ICON_FILES=[ICON+s+'.png' for _,s,_,_ in ICONS]
 
 def generate_icons():
-    # User-selected artwork; preserve the full square composition at all scales.
     resources=p/BUNDLE_DIR; resources.mkdir(parents=True,exist_ok=True)
-    icon=base64.b64decode((p/'Assets/SettingsIcon87.b64').read_text(),validate=False)
-    assert hashlib.sha256(icon).hexdigest()=='67384e330e0f63d2427957be49bfa096cb2434686430dca6e1230bb3cd6e8119'
-    source=resources/'JBSplitIcon-v2@3x.png'; source.write_bytes(icon)
-    for size,name in [(29,'JBSplitIcon-v2.png'),(58,'JBSplitIcon-v2@2x.png')]:
-        target=resources/name
-        if shutil.which('sips'):
-            subprocess.run(['sips','-z',str(size),str(size),str(source),'--out',str(target)],check=True,stdout=subprocess.DEVNULL)
-        else:
-            from PIL import Image
-            Image.open(source).convert('RGB').resize((size,size),Image.Resampling.LANCZOS).save(target)
+    for asset,suffix,size,digest in ICONS:
+        data=base64.b64decode((p/'Assets'/asset).read_text(),validate=False)
+        assert hashlib.sha256(data).hexdigest()==digest,asset
+        assert int.from_bytes(data[16:20],'big')==size and int.from_bytes(data[20:24],'big')==size,asset
+        (resources/(ICON+suffix+'.png')).write_bytes(data)
     # PreferenceLoader may resolve icons from the entry's source directory,
     # whereas Preferences/organizers may use the target bundle. Supply BOTH,
     # under a fresh unique basename so an old Icon.png cache cannot win.
     entrydir=p/'layout/Library/PreferenceLoader/Preferences'
     entrydir.mkdir(parents=True,exist_ok=True)
-    for name in ['JBSplitIcon-v2.png','JBSplitIcon-v2@2x.png','JBSplitIcon-v2@3x.png']:
+    for name in ICON_FILES:
         shutil.copyfile(resources/name,entrydir/name)
 
 # Importing metadata is deliberately side-effect free and needs no Pillow/SDK.
 def add_plist(path, data):
     PLISTS[path]=data
 
-# Injection filters: SpringBoard runtime and the Preferences page dylib.
-add_plist('layout/Library/MobileSubstrate/DynamicLibraries/JiboSplit.plist',
-          {'Filter':{'Bundles':['com.apple.springboard']}})
-add_plist('layout/Library/MobileSubstrate/DynamicLibraries/JBSplitPrefs.plist',
-          {'Filter':{'Bundles':['com.apple.Preferences']}})
+# Injection filters live as JiboSplit.plist / JBSplitPrefs.plist at the project
+# root: Theos refuses to stage a tweak without one and copies it into
+# Library/MobileSubstrate/DynamicLibraries itself.
 
 # The bundle carries NO executable on purpose: Preferences finds NSPrincipalClass
 # in the injected JBSplitPrefs.dylib, so nothing inside the bundle has to dlopen.
@@ -69,7 +67,7 @@ add_plist(BUNDLE_DIR+'/Root.plist',{'title':'季伯分屏','items':[
     {'cell':'PSButtonCell','label':'加入 QQ 群（934601686）','action':'joinQQGroup'}]})
 add_plist('layout/Library/PreferenceLoader/Preferences/JiboSplit.plist',{'entry':{
     'bundle':'JBSplitPrefs','cell':'PSLinkCell','detail':PREFS_CLASS,
-    'isController':True,'label':'季伯分屏','icon':'JBSplitIcon-v2.png'}})
+    'isController':True,'label':'季伯分屏','icon':'JBSplitIcon-v3.png'}})
 CONTROL=f'''Package: com.jiboteng.split
 Name: 季伯分屏
 Version: {DEBIAN_VERSION}
@@ -88,6 +86,6 @@ def generate():
         f.write_bytes(plistlib.dumps(data,fmt=plistlib.FMT_XML,sort_keys=False))
     (p/'control').write_text(CONTROL)
     (p/'dist').mkdir(exist_ok=True)
-    print('Generated alpha4 metadata and icons; no packages installed.')
+    print('Generated alpha5 metadata and icons; no packages installed.')
 
 if __name__=='__main__': generate()
