@@ -15,7 +15,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha26";
+static NSString *const JBSBuildTag = @"0.2.0-alpha27";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -755,6 +755,34 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [self layoutStage];
 }
 
+// 单击分隔条：弹出“交换 / 转小窗 / 结束分屏”。
+- (void)dividerMenu:(UITapGestureRecognizer *)g {
+    if (g.state!=UIGestureRecognizerStateEnded || !self.second) return;
+    __weak typeof(self) weakSelf = self;
+    [JBSNotice showIn:self.stage
+                title:@"分屏操作"
+              message:[NSString stringWithFormat:@"%@  ⇅  %@",
+                       JBSAppDisplayName(self.first.bundleID),
+                       JBSAppDisplayName(self.second.bundleID)]
+              actions:@[@{@"title":@"交换上下",@"handler":^{ [weakSelf swapPanes]; }},
+                        @{@"title":self.floating ? @"转上下分屏" : @"转悬浮小窗",
+                          @"handler":^{ [weakSelf toggleMode]; }},
+                        @{@"title":@"结束分屏",@"destructive":@YES,@"handler":^{ [weakSelf closeSession]; }},
+                        @{@"title":@"取消",@"cancel":@YES}]];
+}
+
+// 交换上下两个面板（连同它们的 App 一起换）。
+- (void)swapPanes {
+    JBSHostedApp *a = self.first, *b = self.second;
+    if (!a || !b) return;
+    self.first = b; self.second = a;
+    [a.view removeFromSuperview];
+    [b.view removeFromSuperview];
+    [self.paneA addSubview:self.first.view];
+    if (self.paneB) [self.paneB addSubview:self.second.view];
+    [self layoutStage];
+}
+
 // 双击分隔条回到对半。
 - (void)resetDivider:(UITapGestureRecognizer *)g {
     if (g.state!=UIGestureRecognizerStateEnded) return;
@@ -772,7 +800,16 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     CGPoint d=[g translationInView:self.stage];
     self.floatingFrame=CGRectOffset(self.floatingFrame,d.x,d.y);
     [g setTranslation:CGPointZero inView:self.stage];
-    if (g.state==UIGestureRecognizerStateEnded) [self rememberFloatingFrame];
+    if (g.state==UIGestureRecognizerStateEnded) {
+        // 松手靠近左右边缘就贴合过去，别让窗口停在半截位置。
+        CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
+        CGFloat leftGap = self.floatingFrame.origin.x - area.origin.x;
+        CGFloat rightGap = CGRectGetMaxX(area) - CGRectGetMaxX(self.floatingFrame);
+        if (leftGap < 28) self.floatingFrame.origin.x = area.origin.x + 8;
+        else if (rightGap < 28)
+            self.floatingFrame.origin.x = CGRectGetMaxX(area) - self.floatingFrame.size.width - 8;
+        [self rememberFloatingFrame];
+    }
     [self layoutStage];
 }
 // 悬浮窗统一按屏幕比例：App 整屏渲染后缩进来刚好铺满，不会出现大黑边。
@@ -806,7 +843,16 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     CGFloat cap = MIN(area.size.width - 8, (area.size.height - 8) / ratio);
     CGFloat w = JBSClamp(r.size.width + d.x, 170, cap);
     self.floatingFrame = CGRectMake(r.origin.x, r.origin.y, w, w * ratio);
-    if (g.state==UIGestureRecognizerStateEnded) [self rememberFloatingFrame];
+    if (g.state==UIGestureRecognizerStateEnded) {
+        // 松手靠近左右边缘就贴合过去，别让窗口停在半截位置。
+        CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
+        CGFloat leftGap = self.floatingFrame.origin.x - area.origin.x;
+        CGFloat rightGap = CGRectGetMaxX(area) - CGRectGetMaxX(self.floatingFrame);
+        if (leftGap < 28) self.floatingFrame.origin.x = area.origin.x + 8;
+        else if (rightGap < 28)
+            self.floatingFrame.origin.x = CGRectGetMaxX(area) - self.floatingFrame.size.width - 8;
+        [self rememberFloatingFrame];
+    }
     [self layoutStage];
 }
 - (BOOL)stopSession {
