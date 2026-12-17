@@ -17,7 +17,7 @@ ok('@interface JBSplitPrefsController : PSListController' in src,'real subclass'
 ok('@implementation JBSplitPrefsController' in src,'real implementation')
 for forbidden in ['objc_allocateClassPair','objc_registerClassPair','__attribute__((constructor))']:
     ok(forbidden not in src,'no one-shot runtime page registration')
-for selector in ['specifiers','bundle','showSponsor','closeSponsorPanel','joinQQGroup']:
+for selector in ['specifiers','bundle','showSponsor','closeSponsorPanel','joinQQGroup','applyStatus','refreshStatus']:
     ok(bool(re.search(r'-\s*\([^)]*\)\s*'+selector+r'\s*\{',src)),'static method '+selector)
 # 面板类必须在注入 Preferences 的 dylib 里；设置包本身不许有可执行文件。
 ok('TWEAK_NAME = JiboSplit' in make and 'TWEAK_NAME += JBSplitPrefs' in make,'panel compiled as loadable image')
@@ -36,7 +36,7 @@ ok(info['CFBundleExecutable']=='JBSplitPrefs','bundle declares its executable')
 ok(info['NSPrincipalClass']==e['detail']==m.PREFS_CLASS=='JBSplitPrefsController','class names consistent')
 ok(page['title']==e['label']=='季伯分屏','name consistent')
 ok('Name: 季伯分屏\n' in m.CONTROL,'package name exact')
-ok(m.DEBIAN_VERSION=='0.2.0~alpha2' and m.FILE_VERSION=='0.2.0-alpha2' and info['CFBundleVersion']=='2','upgrade version')
+ok(m.DEBIAN_VERSION=='0.2.0~alpha3' and m.FILE_VERSION=='0.2.0-alpha3' and info['CFBundleVersion']=='3','upgrade version')
 ok(e['icon']=='JBSplitIcon-v4.png','cache-busting unique icon name')
 ok('entrydir/name' in (p/'generate_metadata.py').read_text(),'icons in source dir and bundle')
 for asset,suffix,size,digest in m.ICONS:
@@ -45,7 +45,9 @@ for asset,suffix,size,digest in m.ICONS:
     ok(int.from_bytes(data[16:20],'big')==int.from_bytes(data[20:24],'big')==size,asset+' exact px')
 switches=[r for r in page['items'] if r.get('cell')=='PSSwitchCell']
 ok(len(switches)==2 and all(r['default'] is False for r in switches),'default off')
-ok({r['action'] for r in page['items'] if r.get('cell')=='PSButtonCell'}=={'showSponsor','joinQQGroup'},'support actions retained')
+ok({r['action'] for r in page['items'] if r.get('cell')=='PSButtonCell'}=={'showSponsor','joinQQGroup','refreshStatus'},'support actions retained')
+ok(any(r.get('id')=='statusGroup' for r in page['items']),'runtime status group present')
+ok('LastStatus' in src and "specifierForID:@\"statusGroup\"" in str(Path('Prefs/Prefs.m').read_text()),'status footer wired')
 ok('uin=934601686' in src and 'https://qun.qq.com/' in src,'QQ retained')
 ok('PreferenceLoader/Preferences/JiboSplit/SponsorQR.png' in src,'local payment art retained')
 import plistlib
