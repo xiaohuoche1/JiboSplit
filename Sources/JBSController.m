@@ -904,12 +904,14 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     CGRect f = self.floatingFrame;
     BOOL left = (f.origin.x - area.origin.x) <= (CGRectGetMaxX(area) - CGRectGetMaxX(f));
     CGFloat tagW = 46, tagH = 54;
-    CGFloat y = JBSClamp(CGRectGetMidY(f)-tagH/2, area.y+8, area.y+area.h-tagH-8);
+    CGFloat y = JBSClamp(CGRectGetMidY(f)-tagH/2, area.origin.y+8,
+                         CGRectGetMaxY(area)-tagH-8);
     self.collapsed = YES;
     self.paneA.hidden = YES;
     self.resizeHandle.hidden = YES; self.grip.hidden = YES;
     self.closeButton.hidden = YES; self.killButton.hidden = YES;
-    self.collapseTag.frame = CGRectMake(left ? area.x+3 : CGRectGetMaxX(area)-tagW-3, y, tagW, tagH);
+    CGFloat tagX = left ? area.origin.x+3 : CGRectGetMaxX(area)-tagW-3;
+    self.collapseTag.frame = CGRectMake(tagX, y, tagW, tagH);
     UIImage *icon = JBSAppIconImage(self.first.bundleID);
     [self.collapseTag setImage:icon forState:UIControlStateNormal];
     [self.collapseTag setTitle:icon ? @"" : JBSAppDisplayName(self.first.bundleID)
