@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha32";
+static NSString *const JBSBuildTag = @"0.2.0-alpha33";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -135,6 +135,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 @property(nonatomic) NSTimer *placeTimer;
 @property(nonatomic) BOOL launcherInHost;
 @property(nonatomic) BOOL keyboardRelay;
+@property(nonatomic) UIView *exitHot;    // 底部上滑退出的热区
+@property(nonatomic) UIView *exitBar;    // 底部小白条
 @property(nonatomic) CGFloat edgeStartY;
 @property(nonatomic, copy) NSString *lastPlaceNote;
 - (BOOL)stopSession;
@@ -605,7 +607,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         [self.stage addSubview:self.paneB];
     }
     self.divider=[JBSDividerView new];
-    self.divider.backgroundColor=[UIColor colorWithWhite:1 alpha:0.07];
+    self.divider.backgroundColor=[UIColor colorWithRed:0.10 green:0.11 blue:0.13 alpha:1.0];
     self.divider.userInteractionEnabled=YES;
     UIPanGestureRecognizer *divPan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragDivider:)];
     divPan.maximumNumberOfTouches=1;
@@ -618,7 +620,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [self.divider addGestureRecognizer:divDouble];
     // 中间那颗小抓手，比线亮一点，方便看清位置。
     self.dividerPill=[UIView new];
-    self.dividerPill.backgroundColor=[UIColor colorWithWhite:1 alpha:0.55];
+    self.dividerPill.backgroundColor=[UIColor colorWithWhite:1 alpha:0.30];
     self.dividerPill.layer.cornerRadius=2;
     self.dividerPill.userInteractionEnabled=NO;
     [self.divider addSubview:self.dividerPill];
@@ -665,6 +667,18 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.collapseTag.titleLabel.textAlignment=NSTextAlignmentCenter;
     [self.stage addSubview:self.collapseTag];
     [self installKeyboardRelay];
+    // 底部小白条：上滑退出分屏（热区在 Home 指示条上方，不抢系统手势）。
+    self.exitHot=[UIView new];
+    self.exitHot.backgroundColor=UIColor.clearColor;
+    UIPanGestureRecognizer *exitPan=[[UIPanGestureRecognizer alloc] initWithTarget:self
+                                                                          action:@selector(bottomSwipeExit:)];
+    [self.exitHot addGestureRecognizer:exitPan];
+    [self.stage addSubview:self.exitHot];
+    self.exitBar=[UIView new];
+    self.exitBar.backgroundColor=[UIColor colorWithWhite:1 alpha:0.34];
+    self.exitBar.layer.cornerRadius=2.5;
+    self.exitBar.userInteractionEnabled=NO;
+    [self.exitHot addSubview:self.exitBar];
     self.collapsed=NO;
     self.soloPane=NO;
     self.launcher.hidden=YES;
@@ -729,6 +743,17 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     UIImpactFeedbackGenerator *fb=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
     [fb impactOccurred];
     [self showMenu];
+}
+
+// 底部小白条上滑：退出分屏（回桌面，应用恢复原状）。
+- (void)bottomSwipeExit:(UIPanGestureRecognizer *)g {
+    if (g.state!=UIGestureRecognizerStateEnded) return;
+    CGPoint t=[g translationInView:self.stage];
+    if (t.y > -34) return;
+    JBSStatus(@"动作",@"底部上滑退出分屏");
+    UIImpactFeedbackGenerator *fb=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+    [fb impactOccurred];
+    [self closeSession];
 }
 
 - (void)noop {}
@@ -889,6 +914,16 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         self.killButton.layer.cornerRadius=14;
         self.killButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
         [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
+    }
+    // 底部小白条只在分屏/单侧铺满时出现，悬浮小窗时让开桌面。
+    BOOL swipeExit=CFPreferencesGetAppBooleanValue(CFSTR("BottomSwipeExit"),CFSTR("com.jiboteng.split"),NULL);
+    BOOL showExitBar = swipeExit && !self.floating && (self.second!=nil || self.soloPane);
+    self.exitHot.hidden = !showExitBar;
+    if (showExitBar) {
+        CGFloat hotW=fmin(220,usable.w);
+        self.exitHot.frame=CGRectMake(usable.x+(usable.w-hotW)/2, bounds.h-96, hotW, 66);
+        self.exitBar.frame=CGRectMake((hotW-120)/2, 46, 120, 5);
+        [self.stage bringSubviewToFront:self.exitHot];
     }
     // 0.2.0：scene 由我们自己创建，直接把面板尺寸作为 scene 的 frame 下发，
     // 应用会按面板真实尺寸重新布局，不再用 transform 缩放整幅画面。
@@ -1152,7 +1187,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [self.stage removeFromSuperview]; self.stage=nil;
     self.paneA=nil; self.paneB=nil; self.bar=nil; self.closeButton=nil; self.killButton=nil;
     [NSNotificationCenter.defaultCenter removeObserver:self];
-    self.collapseTag=nil; self.collapsed=NO; self.soloPane=NO;
+    self.collapseTag=nil; self.exitBar=nil; self.exitHot=nil;
+    self.collapsed=NO; self.soloPane=NO;
     self.statusFill=nil; self.dividerPill=nil; self.resizeHandle=nil; self.divider=nil; self.grip=nil;
     BOOL restored=JBSCleanupFinishSession(&_session,token,firstStopped,secondStopped);
     self.recoveryFailed=!restored;

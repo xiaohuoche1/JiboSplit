@@ -41,7 +41,7 @@ def verify(deb,scheme):
     assert arch==expected_arch,(arch,expected_arch)
     assert run('dpkg-deb','-f',str(deb),'Package').strip()=='com.jiboteng.split'
     assert run('dpkg-deb','-f',str(deb),'Name').strip()=='季伯分屏'
-    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.2.0~alpha32'
+    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.2.0~alpha33'
     data=subprocess.check_output(['dpkg-deb','--fsys-tarfile',str(deb)])
     with tarfile.open(fileobj=io.BytesIO(data),mode='r:') as tar:
         members=tar.getmembers()
@@ -60,7 +60,7 @@ def verify(deb,scheme):
         assert plistlib.loads((lib/'JiboSplit.plist').read_bytes())=={'Filter':{'Bundles':['com.apple.springboard']}}
         p=plistlib.loads((bundle/'Root.plist').read_bytes())
         switches={r['key']:r for r in p['items'] if r.get('cell')=='PSSwitchCell'}
-        assert set(switches)=={'Enabled','ExperimentalConsent','UseSystemKeyboard','FullScreenRender','KillBeforeLaunch','CornerSwipe','SwipeEdgeRight','StatusBarDoubleTap','ShowLauncher','AllowWeChat','KeyboardKeyWindow'}
+        assert set(switches)=={'Enabled','ExperimentalConsent','UseSystemKeyboard','FullScreenRender','KillBeforeLaunch','CornerSwipe','SwipeEdgeRight','StatusBarDoubleTap','ShowLauncher','AllowWeChat','KeyboardKeyWindow','BottomSwipeExit'}
         assert switches['Enabled']['default'] is False and \
                switches['ExperimentalConsent']['default'] is False and \
                switches['FullScreenRender']['default'] is True,'defaults'
@@ -70,7 +70,7 @@ def verify(deb,scheme):
         assert e['bundle']=='JBSplitPrefs' and e['label']==p['title']=='季伯分屏'
         assert e['detail']==info['NSPrincipalClass']=='JBSplitPrefsController'
         assert info['CFBundleExecutable']=='JBSplitPrefs','bundle executable declared'
-        assert e['icon']=='JBSplitIcon-v4.png' and info['CFBundleVersion']=='32'
+        assert e['icon']=='JBSplitIcon-v4.png' and info['CFBundleVersion']=='33'
         for name,size in [('JBSplitIcon-v4.png',29),('JBSplitIcon-v4@2x.png',58),('JBSplitIcon-v4@3x.png',87)]:
             b=(bundle/name).read_bytes()
             assert b[:8]==b'\x89PNG\r\n\x1a\n' and int.from_bytes(b[16:20],'big')==size and int.from_bytes(b[20:24],'big')==size
