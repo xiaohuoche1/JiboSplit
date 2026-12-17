@@ -642,11 +642,11 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-26,CGRectGetMaxY(f)-26,26,26);
         // Toolbar pan moves the window; pane remains interactive for the app.
         self.grip.hidden=YES;
-        self.closeButton.frame=CGRectMake(CGRectGetMaxX(usable)-34, usable.y+6, 28, 28);
+        self.closeButton.frame=CGRectMake(usable.x+usable.w-34, usable.y+6, 28, 28);
         self.closeButton.layer.cornerRadius=14;
         self.closeButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
         [self.closeButton setTitle:@"✕" forState:UIControlStateNormal];
-        self.killButton.frame=CGRectMake(CGRectGetMaxX(usable)-70, usable.y+6, 28, 28);
+        self.killButton.frame=CGRectMake(usable.x+usable.w-70, usable.y+6, 28, 28);
         self.killButton.layer.cornerRadius=14;
         self.killButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
         [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
@@ -658,11 +658,11 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
                                           (self.divider.bounds.size.height-3)/2,44,3);
         self.paneB.layer.cornerRadius=0; self.resizeHandle.hidden=YES;
         self.grip.hidden=YES;
-        self.closeButton.frame=CGRectMake(CGRectGetMaxX(usable)-34, usable.y+6, 28, 28);
+        self.closeButton.frame=CGRectMake(usable.x+usable.w-34, usable.y+6, 28, 28);
         self.closeButton.layer.cornerRadius=14;
         self.closeButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
         [self.closeButton setTitle:@"✕" forState:UIControlStateNormal];
-        self.killButton.frame=CGRectMake(CGRectGetMaxX(usable)-70, usable.y+6, 28, 28);
+        self.killButton.frame=CGRectMake(usable.x+usable.w-70, usable.y+6, 28, 28);
         self.killButton.layer.cornerRadius=14;
         self.killButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
         [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
@@ -803,11 +803,12 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     if (g.state==UIGestureRecognizerStateEnded) {
         // 松手靠近左右边缘就贴合过去，别让窗口停在半截位置。
         CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
-        CGFloat leftGap = self.floatingFrame.origin.x - area.origin.x;
-        CGFloat rightGap = CGRectGetMaxX(area) - CGRectGetMaxX(self.floatingFrame);
-        if (leftGap < 28) self.floatingFrame.origin.x = area.origin.x + 8;
-        else if (rightGap < 28)
-            self.floatingFrame.origin.x = CGRectGetMaxX(area) - self.floatingFrame.size.width - 8;
+        CGRect frame = self.floatingFrame;
+        CGFloat leftGap = frame.origin.x - area.origin.x;
+        CGFloat rightGap = CGRectGetMaxX(area) - CGRectGetMaxX(frame);
+        if (leftGap < 28) frame.origin.x = area.origin.x + 8;
+        else if (rightGap < 28) frame.origin.x = CGRectGetMaxX(area) - frame.size.width - 8;
+        self.floatingFrame = frame;
         [self rememberFloatingFrame];
     }
     [self layoutStage];
@@ -846,11 +847,12 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     if (g.state==UIGestureRecognizerStateEnded) {
         // 松手靠近左右边缘就贴合过去，别让窗口停在半截位置。
         CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
-        CGFloat leftGap = self.floatingFrame.origin.x - area.origin.x;
-        CGFloat rightGap = CGRectGetMaxX(area) - CGRectGetMaxX(self.floatingFrame);
-        if (leftGap < 28) self.floatingFrame.origin.x = area.origin.x + 8;
-        else if (rightGap < 28)
-            self.floatingFrame.origin.x = CGRectGetMaxX(area) - self.floatingFrame.size.width - 8;
+        CGRect frame = self.floatingFrame;
+        CGFloat leftGap = frame.origin.x - area.origin.x;
+        CGFloat rightGap = CGRectGetMaxX(area) - CGRectGetMaxX(frame);
+        if (leftGap < 28) frame.origin.x = area.origin.x + 8;
+        else if (rightGap < 28) frame.origin.x = CGRectGetMaxX(area) - frame.size.width - 8;
+        self.floatingFrame = frame;
         [self rememberFloatingFrame];
     }
     [self layoutStage];
