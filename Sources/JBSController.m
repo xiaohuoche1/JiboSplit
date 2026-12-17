@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha35";
+static NSString *const JBSBuildTag = @"0.2.0-alpha36";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -397,9 +397,26 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         }
     }
     __weak typeof(self) weak=self;
+    // 面板要在最上层：先把分屏舞台让开，收起来再还原。
+    BOOL hadStage=(self.stage!=nil);
+    if (hadStage) self.stage.hidden=YES;
+    // 清掉可能残留的旧面板，避免叠影挡住点击。
+    for (UIView *v in self.window.rootViewController.view.subviews) {
+        if ([v isKindOfClass:JBSSplitSheet.class] || [v isKindOfClass:JBSNotice.class] ||
+            [v isKindOfClass:JBSAppPicker.class]) [v removeFromSuperview];
+    }
     JBSSplitSheet *sheet=[JBSSplitSheet showIn:self.window.rootViewController.view
                                      floating:self.floating
                                        recent:recent];
+    sheet.onClose=^{
+        if (!hadStage) return;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.22*NSEC_PER_SEC)),
+                       dispatch_get_main_queue(),^{
+            typeof(self) s=weak;
+            if (!s || s.pendingFirst.length) return;   // 正在选应用，面板先盖住
+            if (s.stage) s.stage.hidden=NO;
+        });
+    };
     sheet.onModeChange=^(BOOL floating){
         typeof(self) s=weak; if (!s) return;
         s.floating=floating;
@@ -418,6 +435,9 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     if (reason) { [self showError:reason]; return; }
     // SpringBoard 没有键盘焦点、modal 也不可靠：直接用普通视图列出已安装应用点选两次。
     JBSStatus(@"动作",floating?@"选择应用（悬浮小窗）":@"选择应用（上下分屏）");
+    for (UIView *v in self.window.rootViewController.view.subviews) {
+        if ([v isKindOfClass:JBSAppPicker.class]) [v removeFromSuperview];
+    }
     JBSAppPicker *picker=[[JBSAppPicker alloc] initWithFrame:self.window.rootViewController.view.bounds];
     NSString *preset=self.pendingFirst;
     picker.singlePick=(floating || preset.length>0);   // 有预选就只挑第二个

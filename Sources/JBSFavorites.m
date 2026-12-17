@@ -41,6 +41,12 @@ NSString *JBSAppDisplayName(NSString *bundleID) {
 // 悬浮窗贴边收起后，小标签上要显示 App 图标。
 UIImage *JBSAppIconImage(NSString *bundleID) {
     if (!bundleID.length) return nil;
+    // 桌面里最可靠的取图标方式：直接用系统的图标接口，不需要解析 App 包。
+    SEL iconSel=NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
+    if ([UIImage respondsToSelector:iconSel]) {
+        UIImage *image=((id(*)(id,SEL,id,int,double))objc_msgSend)((id)UIImage.class,iconSel,bundleID,2,3.0);
+        if ([image isKindOfClass:UIImage.class]) return image;
+    }
     Class proxyClass=NSClassFromString(@"LSApplicationProxy");
     SEL makeSel=NSSelectorFromString(@"applicationProxyForIdentifier:");
     if (!proxyClass || ![proxyClass respondsToSelector:makeSel]) return nil;

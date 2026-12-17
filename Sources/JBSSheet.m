@@ -38,8 +38,10 @@
         [back stroke];
         UIBezierPath *front = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(15, 15, 22, 22)
                                                              cornerRadius:6];
-        [[c colorWithAlphaComponent:0.85] setFill];
+        [[c colorWithAlphaComponent:0.16] setFill];
         [front fill];
+        front.lineWidth = 2.2;
+        [front stroke];
     }
 }
 @end
@@ -196,8 +198,9 @@
 }
 
 - (UIView *)appTileAtIndex:(NSInteger)index {
-    UIView *tile = [UIView new];
+    UIButton *tile = [UIButton buttonWithType:UIButtonTypeCustom];
     tile.tag = 300 + index;
+    tile.backgroundColor = UIColor.clearColor;
 
     UIImageView *icon = [[UIImageView alloc] initWithFrame:CGRectZero];
     icon.contentMode = UIViewContentModeScaleAspectFit;
@@ -226,9 +229,9 @@
         name.text = @"";
     }
     if (bundle.length) {
-        [tile addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
-                                                                          action:@selector(appTileTapped:)]];
+        [tile addTarget:self action:@selector(appTileTapped:) forControlEvents:UIControlEventTouchUpInside];
     } else {
+        tile.enabled = NO;
         tile.alpha = 0.45;
     }
     return tile;
@@ -240,7 +243,7 @@
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width;
     CGFloat cardW = w - 24;
-    CGFloat cardH = 388;
+    CGFloat cardH = 402;
     CGFloat cardY = self.bounds.size.height - cardH - 12;
     self.card.frame = CGRectMake(12, cardY, cardW, cardH);
 
@@ -253,8 +256,8 @@
 
     CGFloat tileGap = 10;
     CGFloat tileW = (cardW - 32 - tileGap) / 2;
-    self.splitTile.frame = CGRectMake(16, 92, tileW, 132);
-    self.floatTile.frame = CGRectMake(16 + tileW + tileGap, 92, tileW, 132);
+    self.splitTile.frame = CGRectMake(16, 100, tileW, 136);
+    self.floatTile.frame = CGRectMake(16 + tileW + tileGap, 100, tileW, 136);
 
     for (UIView *tile in @[self.splitTile, self.floatTile]) {
         CGFloat tw = tile.bounds.size.width;
@@ -263,20 +266,20 @@
         [[tile viewWithTag:203] setFrame:CGRectMake(0, 94, tw, 16)];
     }
 
-    self.recentTitle.frame = CGRectMake(20, 242, 120, 16);
-    self.recentHint.frame = CGRectMake(cardW - 20 - 160, 242, 160, 16);
+    self.recentTitle.frame = CGRectMake(20, 256, 120, 16);
+    self.recentHint.frame = CGRectMake(cardW - 20 - 160, 256, 160, 16);
 
     CGFloat slot = (cardW - 32) / 4;
     for (NSInteger i = 0; i < 4; i++) {
         UIView *tile = self.appTiles[i];
-        tile.frame = CGRectMake(16 + slot * i, 266, slot, 84);
+        tile.frame = CGRectMake(16 + slot * i, 282, slot, 84);
         UIImageView *icon = [tile viewWithTag:301];
         icon.frame = CGRectMake((slot - 54) / 2, 0, 54, 54);
         UILabel *name = [tile viewWithTag:302];
         name.frame = CGRectMake(2, 58, slot - 4, 16);
     }
 
-    self.bottomHint.frame = CGRectMake(0, cardH - 30, cardW, 16);
+    self.bottomHint.frame = CGRectMake(0, cardH - 26, cardW, 16);
     self.dim.frame = self.bounds;
 }
 
@@ -315,8 +318,8 @@
     }
 }
 
-- (void)appTileTapped:(UITapGestureRecognizer *)g {
-    NSInteger index = g.view.tag - 300;
+- (void)appTileTapped:(UIButton *)sender {
+    NSInteger index = sender.tag - 300;
     if (index < 0 || index >= (NSInteger)self.recentApps.count) return;
     NSString *bundle = self.recentApps[index];
     if (!bundle.length) return;
