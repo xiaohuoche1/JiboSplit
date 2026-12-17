@@ -4,6 +4,20 @@
 static unsigned checks;
 #define CHECK(x) do {assert(x); ++checks;} while(0)
 int main(void) {
+    /* Model an early refusal with no dispatch: no restoration obligation. */
+    JBSCleanupState refused={0};
+    CHECK(JBSCleanupCanStart(&refused));
+    CHECK(JBSCleanupFinishAttempt(&refused,true,false));
+    CHECK(!refused.changedForeground && JBSCleanupCanStart(&refused));
+    /* Model a dispatch that throws: ownership MUST survive failed restore. */
+    JBSCleanupState attempted={0};
+    JBSCleanupBeginForegroundSend(&attempted);
+    CHECK(attempted.changedForeground && !JBSCleanupCanStart(&attempted));
+    CHECK(!JBSCleanupFinishAttempt(&attempted,true,false));
+    CHECK(attempted.failed && attempted.changedForeground);
+    CHECK(!JBSCleanupCanStart(&attempted));
+    CHECK(JBSCleanupFinishAttempt(&attempted,true,true));
+    CHECK(JBSCleanupCanStart(&attempted));
     for (unsigned initial=0; initial<4; ++initial)
     for (unsigned first=0; first<4; ++first)
     for (unsigned retry=0; retry<4; ++retry) {
