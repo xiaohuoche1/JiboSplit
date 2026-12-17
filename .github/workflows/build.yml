@@ -8,7 +8,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    runs-on: macos-latest
+    # Avoid hosted ARM64 capacity starvation; Xcode cross-compiles both slices.
+    runs-on: macos-15-intel
     timeout-minutes: 30
     defaults:
       run:
