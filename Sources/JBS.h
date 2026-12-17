@@ -63,6 +63,12 @@ static inline bool JBSCleanupFinishSession(JBSSession *session, uint64_t token,
 /* 引擎每一步都回写到偏好域，设置页「运行状态」里能直接看到卡在哪一步。 */
 void JBSTrace(NSString *step);
 
+/* scene 更新闸门：让被系统判成"后台"的托管 scene 也能收到前台更新。
+ * 没有活跃会话说时完全不介入（零影响）。 */
+void JBSSceneGateInstall(void);
+void JBSSceneGateTrack(NSString *bundleID);
+void JBSSceneGateClear(void);
+
 @interface JBSController : NSObject
 + (instancetype)shared;
 - (void)reloadPreferences;

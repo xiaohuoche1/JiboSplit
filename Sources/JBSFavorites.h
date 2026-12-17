@@ -13,6 +13,7 @@ void JBSToggleStar(NSString *bundleID);
 NSArray<NSDictionary *> *JBSQuickPairs(void);
 void JBSAddQuickPair(NSString *first, NSString *second, BOOL floating);
 void JBSRemoveQuickPair(NSString *first, NSString *second, BOOL floating);
+void JBSPurgeFloatingPairs(void);
 NSString *JBSQuickPairLabel(NSDictionary *pair);
 
 #endif

@@ -87,6 +87,14 @@ void JBSRemoveQuickPair(NSString *first, NSString *second, BOOL floating) {
     }
     JBSSetPrefArray(JBSFavPairsKey, pairs);
 }
+/* 悬浮改成单应用小窗后，历史里"两个应用·悬浮"的组合含义已经变了，
+ * 留着点了会误导，启动时一次性清掉（只影响快捷入口，不动收藏）。 */
+void JBSPurgeFloatingPairs(void) {
+    NSMutableArray<NSDictionary *> *pairs=[NSMutableArray array];
+    for (NSDictionary *pair in JBSQuickPairs())
+        if (![pair[@"floating"] boolValue]) [pairs addObject:pair];
+    JBSSetPrefArray(JBSFavPairsKey, pairs);
+}
 NSString *JBSQuickPairLabel(NSDictionary *pair) {
     NSString *a=JBSAppDisplayName(pair[@"a"]);
     NSString *b=JBSAppDisplayName(pair[@"b"]);

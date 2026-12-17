@@ -14,7 +14,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha3";
+static NSString *const JBSBuildTag = @"0.2.0-alpha8";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -38,12 +38,44 @@ static void JBSStatus(NSString *key, NSString *value) {
 
 void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 
+/* 悬浮小窗模式下舞台只占窗口那一块，空白处必须把触摸交回桌面，
+ * 否则整个屏幕都会被一层透明视图吃掉。 */
+@interface JBSStageView : UIView
+@property(nonatomic) BOOL passThrough;
+- (BOOL)jbs_acceptsPoint:(CGPoint)point;
+@end
+@implementation JBSStageView
+- (BOOL)jbs_acceptsPoint:(CGPoint)point {
+    if (!self.passThrough) return YES;
+    for (UIView *v in self.subviews) {
+        if (v.hidden || v.alpha<=0.01) continue;
+        if ([v pointInside:[v convertPoint:point fromView:self] withEvent:nil]) return YES;
+    }
+    return NO;
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit=[super hitTest:point withEvent:event];
+    if (self.passThrough && hit==self) return nil;
+    return hit;
+}
+@end
+
 @interface JBSOverlayWindow : UIWindow @end
 @implementation JBSOverlayWindow
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
     if (self.rootViewController.presentedViewController) return [super pointInside:p withEvent:e];
-    for (UIView *v in self.rootViewController.view.subviews)
+    UIView *root=self.rootViewController.view;
+    for (UIView *v in root.subviews)
         if (!v.hidden && v.alpha>0.01 && [v pointInside:[v convertPoint:p fromView:self] withEvent:e]) return YES;
+    // 舞台挂在窗口本体上：悬浮单窗时只有窗口/工具条那块接触摸，空白处透回桌面。
+    for (UIView *v in self.subviews) {
+        if (v==root || v.hidden || v.alpha<=0.01) continue;
+        if ([v isKindOfClass:JBSStageView.class]) {
+            if ([(JBSStageView *)v jbs_acceptsPoint:[v convertPoint:p fromView:self]]) return YES;
+            continue;
+        }
+        if ([v pointInside:[v convertPoint:p fromView:self] withEvent:e]) return YES;
+    }
     return NO;
 }
 @end
@@ -77,6 +109,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 - (instancetype)init {
     if ((self=[super init])) {
         JBSSessionInit(&_session); _ratio=.5;
+        JBSPurgeFloatingPairs();
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(orientationChanged:) name:UIDeviceOrientationDidChangeNotification object:nil];
     }
     return self;
@@ -271,8 +304,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
             [s startFirst:firstID second:secondID floating:floating];
         }}];
     }
-    [actions addObject:@{@"title":@"新分屏（上下）", @"handler":^{ [weak askApps:NO]; }}];
-    [actions addObject:@{@"title":@"新分屏（悬浮）", @"handler":^{ [weak askApps:YES]; }}];
+    [actions addObject:@{@"title":@"新分屏（上下·两个应用）", @"handler":^{ [weak askApps:NO]; }}];
+    [actions addObject:@{@"title":@"悬浮小窗（单应用）", @"handler":^{ [weak askApps:YES]; }}];
     [actions addObject:@{@"title":@"取消", @"cancel":@YES, @"handler":^{}}];
     NSString *message = shown
         ? @"上面是最近用过的组合，点一下直接进；新分屏会打开应用列表（右侧星标可收藏）。"
@@ -288,6 +321,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     // SpringBoard 没有键盘焦点、modal 也不可靠：直接用普通视图列出已安装应用点选两次。
     JBSStatus(@"动作",floating?@"选择应用（悬浮小窗）":@"选择应用（上下分屏）");
     JBSAppPicker *picker=[[JBSAppPicker alloc] initWithFrame:self.window.rootViewController.view.bounds];
+    picker.singlePick=floating;   // 悬浮小窗就是单应用，不再要求选两个
     __weak typeof(self) weak=self;
     picker.onCancel=^{ JBSStatus(@"动作",@"取消选择应用"); };
     picker.onPick=^(NSString *first,NSString *second){
@@ -298,8 +332,11 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 }
 - (void)startFirst:(NSString *)a second:(NSString *)b floating:(BOOL)floating {
     if (![self optedIn]) return;
-    if (!a.length || !b.length || [a isEqualToString:b] || [a isEqualToString:@"com.apple.springboard"] || [b isEqualToString:@"com.apple.springboard"]) {
-        [self showError:@"需要两个不同且非 SpringBoard 的有效 Bundle ID。"]; return;
+    BOOL single = floating && !b.length;
+    if (!a.length || [a isEqualToString:@"com.apple.springboard"] ||
+        (!single && (!b.length || [a isEqualToString:b] || [b isEqualToString:@"com.apple.springboard"]))) {
+        [self showError:single ? @"需要选择一个非 SpringBoard 的有效应用。"
+                              : @"需要两个不同且非 SpringBoard 的有效 Bundle ID。"]; return;
     }
     if (![self stopSession]) {
         [self showError:@"原会话未恢复，禁止启动新会话。请点“重试恢复”，仍失败请关闭目标应用或重启桌面。"];
@@ -307,16 +344,27 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     }
     uint64_t token=JBSSessionBeginStart(&_session);
     if (!token) return;
-    JBSStatus(@"动作",[NSString stringWithFormat:@"启动 %@ + %@（%@）",a,b,floating?@"悬浮小窗":@"上下分屏"]);
+    JBSStatus(@"动作",single ? [NSString stringWithFormat:@"启动 %@（悬浮小窗）",a]
+                             : [NSString stringWithFormat:@"启动 %@ + %@（%@）",a,b,floating?@"悬浮小窗":@"上下分屏"]);
     self.floating=floating;
     self.first=[[JBSHostedApp alloc] initWithBundleID:a];
-    self.second=[[JBSHostedApp alloc] initWithBundleID:b];
+    self.second=single ? nil : [[JBSHostedApp alloc] initWithBundleID:b];
+    // 让被系统判成"后台"的托管 scene 也能收到前台更新（否则第二个面板永远黑）。
+    JBSSceneGateClear();
+    JBSSceneGateTrack(a);
+    if (b.length) JBSSceneGateTrack(b);
     __weak typeof(self) weak=self;
     JBSHostedApp *first=self.first, *second=self.second;
     [first startWithCompletion:^(NSError *error){
         typeof(self) owner=weak;
         if (!owner || !JBSSessionIsCurrent(&owner->_session,token)) { [first stop]; return; }
         if (error) { [owner closeSession]; [owner showError:error.localizedDescription]; return; }
+        if (!second) {
+            if (!first.view || ![owner optedIn]) { [owner closeSession]; return; }
+            if (!JBSSessionCompleteStart(&owner->_session,token,true)) { [owner closeSession]; return; }
+            [owner buildStage];
+            return;
+        }
         [second startWithCompletion:^(NSError *error2){
             typeof(self) controller=weak;
             if (!controller || !JBSSessionIsCurrent(&controller->_session,token)) { [first stop]; [second stop]; return; }
@@ -338,13 +386,22 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside]; return b;
 }
 - (void)buildStage {
-    JBSAddQuickPair(self.first.bundleID, self.second.bundleID, self.floating);
-    self.stage=[[UIView alloc] initWithFrame:self.window.bounds];
-    self.stage.backgroundColor=UIColor.blackColor;
-    self.paneA=[UIView new]; self.paneB=[UIView new];
-    self.paneA.clipsToBounds=YES; self.paneB.clipsToBounds=YES;
-    [self.paneA addSubview:self.first.view]; [self.paneB addSubview:self.second.view];
-    [self.stage addSubview:self.paneA]; [self.stage addSubview:self.paneB];
+    BOOL single=(self.second==nil);
+    if (!single) JBSAddQuickPair(self.first.bundleID, self.second.bundleID, self.floating);
+    JBSStageView *stage=[[JBSStageView alloc] initWithFrame:self.window.bounds];
+    // 悬浮单窗：桌面要透出来，空白区域也不能拦触摸。
+    stage.passThrough=single;
+    stage.backgroundColor=single ? UIColor.clearColor : UIColor.blackColor;
+    self.stage=stage;
+    self.paneA=[UIView new];
+    self.paneA.clipsToBounds=YES;
+    [self.paneA addSubview:self.first.view];
+    [self.stage addSubview:self.paneA];
+    if (!single) {
+        self.paneB=[UIView new]; self.paneB.clipsToBounds=YES;
+        [self.paneB addSubview:self.second.view];
+        [self.stage addSubview:self.paneB];
+    }
     self.divider=[UIView new]; self.divider.backgroundColor=UIColor.systemIndigoColor;
     [self.divider addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragDivider:)]];
     [self.stage addSubview:self.divider];
@@ -354,9 +411,11 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.resizeHandle=[self button:@"↘" action:@selector(noop)];
     [self.resizeHandle addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(resizeWindow:)]];
     [self.stage addSubview:self.bar]; [self.stage addSubview:self.closeButton]; [self.stage addSubview:self.resizeHandle];
-    self.floatingFrame=CGRectMake(90,180,240,360);
+    self.floatingFrame=CGRectMake(70,180,254,420);
     self.launcher.hidden=YES;
-    [self.window.rootViewController.view addSubview:self.stage];
+    // 挂到窗口本体上（不是 rootViewController.view），这样单窗模式把触摸透回桌面时
+    // 事件能正常交给下一层窗口。
+    [self.window addSubview:self.stage];
     [self layoutStage];
 }
 - (void)noop {}
@@ -373,7 +432,19 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     self.bar.frame=CGRectMake(usable.x,usable.y,MAX(0,usable.w-72),toolbar);
     self.closeButton.frame=CGRectMake(usable.x+MAX(0,usable.w-72),usable.y,fmin(72,usable.w),toolbar);
     safe.top+=toolbar;
-    if (self.floating) {
+    if (self.floating && !self.second) {
+        // 单应用悬浮：只有一个可拖动的小窗，桌面上其它地方照常可点。
+        self.floatingFrame=cg(JBSFloatingRect(bounds,safe,jr(self.floatingFrame)));
+        self.paneA.frame=self.floatingFrame;
+        self.paneA.layer.cornerRadius=14;
+        self.divider.hidden=YES; self.resizeHandle.hidden=NO;
+        CGRect f=self.floatingFrame;
+        self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-40,CGRectGetMaxY(f)-40,40,40);
+        [self.bar setTitle:@"拖动小窗移动 · 点此关闭" forState:UIControlStateNormal];
+        self.first.view.transform=CGAffineTransformIdentity;
+        self.first.view.frame=self.paneA.bounds;
+        [self.first setPaneFrame:self.paneA.bounds];
+    } else if (self.floating) {
         self.paneA.frame=cg(JBSUsableRect(bounds,safe));
         self.floatingFrame=cg(JBSFloatingRect(bounds,safe,jr(self.floatingFrame)));
         self.paneB.frame=self.floatingFrame;
@@ -392,14 +463,17 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     }
     // 0.2.0：scene 由我们自己创建，直接把面板尺寸作为 scene 的 frame 下发，
     // 应用会按面板真实尺寸重新布局，不再用 transform 缩放整幅画面。
-    for (UIView *pane in @[self.paneA,self.paneB]) {
+    for (UIView *pane in self.paneB ? @[self.paneA,self.paneB] : @[self.paneA]) {
         JBSHostedApp *hosted=pane==self.paneA ? self.first : self.second;
         hosted.view.transform=CGAffineTransformIdentity;
         hosted.view.frame=pane.bounds;
         [hosted setPaneFrame:pane.bounds];
     }
 }
-- (void)toggleMode { self.floating=!self.floating; [self layoutStage]; }
+- (void)toggleMode {
+    if (!self.second) { [self closeSession]; return; }   // 单窗模式下这条按钮就是关闭
+    self.floating=!self.floating; [self layoutStage];
+}
 - (void)dragDivider:(UIPanGestureRecognizer *)g {
     CGPoint delta=[g translationInView:self.stage];
     double h=MAX(1,self.stage.bounds.size.height-[self safe].top-[self safe].bottom-44-22);
@@ -423,6 +497,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     JBSSessionBeginStop(&_session,token);
     BOOL firstStopped=!self.first || [self.first stop];
     BOOL secondStopped=!self.second || [self.second stop];
+    JBSSceneGateClear();
     if (firstStopped) self.first=nil;
     if (secondStopped) self.second=nil;
     [self.stage removeFromSuperview]; self.stage=nil;

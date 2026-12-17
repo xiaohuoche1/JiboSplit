@@ -34,7 +34,54 @@ static NSArray *JBSInstalledApps(void) {
     }];
     return result;
 }
+/* 真图标：优先 SpringBoard 自己的图标绘制（UIColor/主题都一致），
+ * 再退到 LSApplicationProxy 的图标数据，最后从 App 包里直接读 PNG。
+ * 顺手把 40x40 的显示尺寸作为第二返回值，避免 cell 里再缩放。 */
+static UIImage *JBSSystemIconImage(NSString *bundleID) {
+    if (!bundleID.length) return nil;
+    Class imageClass=[UIImage class];
+    SEL sel=NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
+    if (![imageClass respondsToSelector:sel]) return nil;
+    for (int format=2;format>=0;--format) {
+        UIImage *image=((id(*)(id,SEL,id,int,double))objc_msgSend)(imageClass,sel,bundleID,format,3.0);
+        if ([image isKindOfClass:UIImage.class]) return image;
+    }
+    return nil;
+}
+static UIImage *JBSBundleIconImage(NSDictionary *app) {
+    id proxy=app[@"proxy"];
+    SEL urlSel=NSSelectorFromString(@"bundleURL");
+    if (!proxy || ![proxy respondsToSelector:urlSel]) return nil;
+    id url=((id(*)(id,SEL))objc_msgSend)(proxy,urlSel);
+    if (![url isKindOfClass:NSURL.class]) return nil;
+    NSDictionary *info=[NSDictionary dictionaryWithContentsOfURL:[(NSURL *)url URLByAppendingPathComponent:@"Info.plist"]];
+    NSMutableArray *names=[NSMutableArray array];
+    id icons=info[@"CFBundleIcons"];
+    if ([icons isKindOfClass:NSDictionary.class]) {
+        id primary=icons[@"CFBundlePrimaryIcon"];
+        if ([primary isKindOfClass:NSDictionary.class]) {
+            id files=primary[@"CFBundleIconFiles"];
+            if ([files isKindOfClass:NSArray.class]) [names addObjectsFromArray:files];
+        }
+    }
+    id flat=info[@"CFBundleIconFiles"];
+    if (!names.count && [flat isKindOfClass:NSArray.class]) [names addObjectsFromArray:flat];
+    for (NSString *raw in [names reverseObjectEnumerator]) {
+        if (![raw isKindOfClass:NSString.class] || !raw.length) continue;
+        NSString *base=[raw stringByDeletingPathExtension];
+        for (NSString *suffix in @[@"@3x",@"@2x",@""]) {
+            NSString *file=[(NSURL *)url URLByAppendingPathComponent:[base stringByAppendingString:[suffix stringByAppendingString:@".png"]]].path;
+            UIImage *image=file.length ? [UIImage imageWithContentsOfFile:file] : nil;
+            if (image) return image;
+        }
+    }
+    return nil;
+}
 static UIImage *JBSAppIcon(NSDictionary *app) {
+    UIImage *system=JBSSystemIconImage(app[@"id"]);
+    if (system) return system;
+    UIImage *packed=JBSBundleIconImage(app);
+    if (packed) return packed;
     id proxy=app[@"proxy"];
     SEL s=NSSelectorFromString(@"iconDataForVariant:");
     if (proxy && [proxy respondsToSelector:s]) {
@@ -131,6 +178,13 @@ static UIImage *JBSLetterIcon(NSString *name) {
     }
     return self;
 }
+- (void)setSinglePick:(BOOL)singlePick {
+    _singlePick=singlePick;
+    if (singlePick) {
+        self.titleLabel.text=@"选择悬浮小窗的应用";
+        self.hintLabel.text=@"选一个应用，它会以小窗浮在桌面上；点右侧星标可收藏";
+    }
+}
 - (void)showIn:(UIView *)host {
     if (!host) return;
     self.frame=host.bounds;
@@ -189,6 +243,13 @@ static UIImage *JBSLetterIcon(NSString *name) {
         icon=JBSAppIcon(app) ?: JBSLetterIcon(app[@"name"]);
         ((NSMutableDictionary *)app)[@"icon"]=icon;
     }
+    if (icon.size.width>44 || icon.size.height>44) {
+        UIGraphicsBeginImageContextWithOptions(CGSizeMake(40,40),NO,0);
+        [icon drawInRect:CGRectMake(0,0,40,40)];
+        UIImage *scaled=UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        if (scaled) icon=scaled;
+    }
     cell.imageView.image=icon;
     BOOL chosen=[app[@"id"] isEqualToString:_firstID];
     cell.contentView.alpha=chosen ? 0.45 : 1.0;
@@ -206,6 +267,12 @@ static UIImage *JBSLetterIcon(NSString *name) {
     [tv deselectRowAtIndexPath:ip animated:YES];
     NSDictionary *app=[self appsForSection:ip.section][(NSUInteger)ip.row];
     NSString *bid=app[@"id"];
+    if (self.singlePick) {
+        void (^pick)(NSString *,NSString *)=self.onPick;
+        [self hide];
+        if (pick) pick(bid,nil);
+        return;
+    }
     if (!_firstID) {
         _firstID=[bid copy];
         _firstName=[app[@"name"] copy];

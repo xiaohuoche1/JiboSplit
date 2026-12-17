@@ -13,6 +13,7 @@ static void lockChanged(CFNotificationCenterRef center,void *observer,CFStringRe
 __attribute__((constructor)) static void loadJiboSplit(void) {
     @autoreleasepool {
         if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
+        JBSSceneGateInstall();
         CFNotificationCenterRef c=CFNotificationCenterGetDarwinNotifyCenter();
         CFNotificationCenterAddObserver(c,NULL,reload,CFSTR("com.jiboteng.split/preferences"),NULL,CFNotificationSuspensionBehaviorDeliverImmediately);
         CFNotificationCenterAddObserver(c,NULL,lockChanged,CFSTR("com.apple.springboard.lockstate"),NULL,CFNotificationSuspensionBehaviorDeliverImmediately);
