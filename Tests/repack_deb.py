@@ -31,11 +31,18 @@ with tempfile.TemporaryDirectory() as td:
     bundle=root/'Library/PreferenceBundles/JBSplitPrefs.bundle'
     assert (lib/'JiboSplit.dylib').is_file()
     assert (bundle/'Info.plist').is_file() and (bundle/'Root.plist').is_file()
+    # Theos 把设置面板编成 loadable image，落在 DynamicLibraries 里；设置包需要的是
+    # bundle 内名为 JBSplitPrefs 的可执行文件，所以在这里搬进去并删掉注入副本。
+    stray=lib/'JBSplitPrefs.dylib'
+    if stray.is_file():
+        stray.replace(bundle/'JBSplitPrefs')
+        (lib/'JBSplitPrefs.plist').unlink(missing_ok=True)
     assert (bundle/'JBSplitPrefs').is_file(),'bundle must ship its executable'
+    assert not (lib/'JBSplitPrefs.dylib').exists(),'panel must not stay injected'
     before=snapshot(tree)
     run('dpkg-deb','--root-owner-group','-Zgzip','-b',td,str(out))
     with tempfile.TemporaryDirectory() as check:
         run('dpkg-deb','-R',str(out),check)
         after=snapshot(Path(check))
         assert before==after,'repack changed bytes or metadata'
-print('Bundle executable + tweak dylib present; all repacked file bytes identical:',out)
+print('Panel moved into the bundle; all other repacked bytes identical:',out)

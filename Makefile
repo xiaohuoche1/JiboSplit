@@ -34,10 +34,3 @@ $(error Select rootless or roothide)
 endif
 include $(THEOS_MAKE_PATH)/tweak.mk
 
-after-stage::
-	@prefix="$(THEOS_STAGING_DIR)$(THEOS_PACKAGE_INSTALL_PREFIX)"; \
-	dylib="$$prefix/Library/MobileSubstrate/DynamicLibraries/JBSplitPrefs.dylib"; \
-	bundle="$$prefix/Library/PreferenceBundles/JBSplitPrefs.bundle"; \
-	if [ -f "$$dylib" ]; then mkdir -p "$$bundle"; mv "$$dylib" "$$bundle/JBSplitPrefs"; fi; \
-	rm -f "$$prefix/Library/MobileSubstrate/DynamicLibraries/JBSplitPrefs.plist"; \
-	ls -l "$$bundle" || true
