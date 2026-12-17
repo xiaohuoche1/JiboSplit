@@ -2,19 +2,30 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
-#import <dlfcn.h>
+#import "PSListController.h"
 
-@protocol JBSPSPage <NSObject>
-- (NSArray *)loadSpecifiersFromPlistName:(NSString *)name target:(id)target;
+// A real class in __objc_classlist lets NSBundle and Preferences discover the
+// page through NSPrincipalClass and detail. No one-shot constructor registration.
+@interface JBSplitPrefsController : PSListController
 @end
 static NSBundle *panel;
 static char specKey, sponsorKey;
-static id bundle(id self,SEL cmd) { return panel; }
+static NSBundle *panelBundle(void) {
+    if (!panel) panel=[NSBundle bundleForClass:JBSplitPrefsController.class];
+    return panel;
+}
+static id bundle(id self,SEL cmd) { return panelBundle(); }
 static id specifiers(id self,SEL cmd) {
-    id rows=objc_getAssociatedObject(self,&specKey);
+    // PSListController itself reads/resets _specifiers during reload and writes.
+    // Sharing that cache avoids a stale independent associated-only array.
+    Ivar cache=class_getInstanceVariable(PSListController.class,"_specifiers");
+    id rows=cache ? object_getIvar(self,cache) : objc_getAssociatedObject(self,&specKey);
     if (!rows) {
-        rows=[(id<JBSPSPage>)self loadSpecifiersFromPlistName:@"Root" target:self];
-        if (rows) objc_setAssociatedObject(self,&specKey,rows,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        rows=[(PSListController *)self loadSpecifiersFromPlistName:@"Root" target:self];
+        if (rows) {
+            if (cache) object_setIvarWithStrongDefault(self,cache,rows);
+            else objc_setAssociatedObject(self,&specKey,rows,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
     }
     return rows;
 }
@@ -35,8 +46,8 @@ static void closeSponsor(id object,SEL cmd) {
 static void showSponsor(id object,SEL cmd) {
     UIViewController *page=(UIViewController *)object;
     if (page.presentedViewController) return;
-    // This class is registered at runtime; bundleForClass: would identify the
-    // host executable rather than this preference bundle. Resolve explicitly.
+    // The static page class belongs to this bundle; initialize on first use.
+    panel=panelBundle();
     UIImage *image=[UIImage imageNamed:@"SponsorQR.png" inBundle:panel compatibleWithTraitCollection:nil];
     if (!image) {
         // Private payment artwork is added locally OUTSIDE the sealed bundle.
@@ -112,23 +123,10 @@ static void joinQQ(id object,SEL cmd) {
         }
     }];
 }
-__attribute__((constructor)) static void setup(void) {
-    @autoreleasepool {
-        Class base=NSClassFromString(@"PSListController");
-        if (!base || NSClassFromString(@"JBSplitPrefsController")) return;
-        panel=[NSBundle bundleWithIdentifier:@"com.jiboteng.split.prefs"];
-        if (!panel) {
-            Dl_info info={0};
-            if (dladdr((const void *)&setup,&info) && info.dli_fname)
-                panel=[NSBundle bundleWithPath:[@(info.dli_fname) stringByDeletingLastPathComponent]];
-        }
-        Class cls=objc_allocateClassPair(base,"JBSplitPrefsController",0);
-        if (!cls) return;
-        class_addMethod(cls,@selector(specifiers),(IMP)specifiers,"@@:");
-        class_addMethod(cls,NSSelectorFromString(@"bundle"),(IMP)bundle,"@@:");
-        class_addMethod(cls,NSSelectorFromString(@"showSponsor"),(IMP)showSponsor,"v@:");
-        class_addMethod(cls,NSSelectorFromString(@"closeSponsorPanel"),(IMP)closeSponsor,"v@:");
-        class_addMethod(cls,NSSelectorFromString(@"joinQQGroup"),(IMP)joinQQ,"v@:");
-        objc_registerClassPair(cls);
-    }
-}
+@implementation JBSplitPrefsController
+- (NSBundle *)bundle { return bundle(self,_cmd); }
+- (NSArray *)specifiers { return specifiers(self,_cmd); }
+- (void)showSponsor { showSponsor(self,_cmd); }
+- (void)closeSponsorPanel { closeSponsor(self,_cmd); }
+- (void)joinQQGroup { joinQQ(self,_cmd); }
+@end
