@@ -35,6 +35,8 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 @property(nonatomic) BOOL floating;
 @property(nonatomic) double ratio;
 @property(nonatomic) CGRect floatingFrame;
+@property(nonatomic) BOOL recoveryFailed;
+- (BOOL)stopSession;
 @end
 
 @implementation JBSController
@@ -70,7 +72,11 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 }
 - (void)reloadPreferences {
     NSAssert(NSThread.isMainThread,@"main queue only");
-    if (![self optedIn]) { [self closeSession]; self.window.hidden=YES; return; }
+    if (![self optedIn]) {
+        [self stopSession];
+        self.window.hidden=!(self.recoveryFailed && ![self locked]);
+        return;
+    }
     if (!self.window) {
         self.window=[[JBSOverlayWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
         self.window.windowLevel=UIWindowLevelNormal+10;
@@ -89,7 +95,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
     self.window.hidden=NO;
 }
 - (void)present:(UIViewController *)vc {
-    if (![self optedIn]) return;
+    if (![self optedIn] && !(self.recoveryFailed && ![self locked])) return;
     if (self.window.rootViewController.presentedViewController) return;
     self.previousKey=nil;
     for (UIWindow *w in UIApplication.sharedApplication.windows) if (w.isKeyWindow && w!=self.window) self.previousKey=w;
@@ -104,6 +110,12 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
     [self present:a];
 }
 - (void)showMenu {
+    if (self.recoveryFailed) {
+        if ([self locked]) return;
+        if (![self stopSession]) [self showError:@"恢复仍未完成，已保留原会话，不能新建分屏。请点“重试恢复”；仍失败请关闭两个目标应用，必要时重启桌面。关闭开关不代表恢复成功。"];
+        else if (![self optedIn]) self.window.hidden=YES;
+        return;
+    }
     if (![self optedIn]) return;
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"季伯分屏 · 尚未实机验证" message:@"只在已备份且可进入安全模式的测试机上启用。应用触摸、键盘与恢复均未验证。" preferredStyle:UIAlertControllerStyleAlert];
     __weak typeof(self) weak=self;
@@ -133,7 +145,10 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
     if (!a.length || !b.length || [a isEqualToString:b] || [a isEqualToString:@"com.apple.springboard"] || [b isEqualToString:@"com.apple.springboard"]) {
         [self showError:@"需要两个不同且非 SpringBoard 的有效 Bundle ID。"]; return;
     }
-    [self closeSession];
+    if (![self stopSession]) {
+        [self showError:@"原会话未恢复，禁止启动新会话。请点“重试恢复”，仍失败请关闭目标应用或重启桌面。"];
+        return;
+    }
     uint64_t token=JBSSessionBeginStart(&_session);
     if (!token) return;
     self.floating=floating;
@@ -247,16 +262,30 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
     r.size.width+=d.x; r.size.height+=d.y; self.floatingFrame=r;
     [g setTranslation:CGPointZero inView:self.stage]; [self layoutStage];
 }
-- (void)closeSession {
+- (BOOL)stopSession {
     NSAssert(NSThread.isMainThread,@"main queue only");
     uint64_t token=_session.generation;
-    BOOL stopping=JBSSessionBeginStop(&_session,token);
-    [self.first stop]; [self.second stop]; self.first=nil; self.second=nil;
+    JBSSessionBeginStop(&_session,token);
+    BOOL firstStopped=!self.first || [self.first stop];
+    BOOL secondStopped=!self.second || [self.second stop];
+    if (firstStopped) self.first=nil;
+    if (secondStopped) self.second=nil;
     [self.stage removeFromSuperview]; self.stage=nil;
     self.paneA=nil; self.paneB=nil; self.bar=nil; self.closeButton=nil; self.resizeHandle=nil; self.divider=nil;
+    BOOL restored=JBSCleanupFinishSession(&_session,token,firstStopped,secondStopped);
+    self.recoveryFailed=!restored;
     self.launcher.hidden=NO;
+    self.launcher.frame=CGRectMake(12,180,restored ? 56 : 104,44);
+    [self.launcher setTitle:restored ? @"分屏" : @"重试恢复" forState:UIControlStateNormal];
     [self.window.rootViewController dismissViewControllerAnimated:NO completion:nil];
     [self restoreKey];
-    if (stopping) JBSSessionCompleteStop(&_session,token);
+    return restored;
+}
+- (void)closeSession {
+    if (![self stopSession] && ![self locked]) {
+        dispatch_async(dispatch_get_main_queue(),^{
+            if (self.recoveryFailed) [self showError:@"恢复未完成；原会话与恢复状态已保留，禁止新建。请点“重试恢复”；仍失败请关闭目标应用，必要时重启桌面。关闭开关不代表恢复成功。"];
+        });
+    }
 }
 @end
