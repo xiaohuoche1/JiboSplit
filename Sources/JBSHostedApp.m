@@ -1,4 +1,5 @@
 #import "JBS.h"
+#import "JBSFavorites.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <signal.h>
