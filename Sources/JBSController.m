@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha40";
+static NSString *const JBSBuildTag = @"0.2.0-alpha41";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -38,7 +38,27 @@ static void JBSStatus(NSString *key, NSString *value) {
     CFPreferencesAppSynchronize((__bridge CFStringRef)JBSDomainName);
 }
 
-void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
+void JBSTrace(NSString *step) {
+    JBSStatus(@"引擎",step);
+    // 注销会连进程一起带走，把最后几步写进文件，重启后还能查到崩在哪。
+    @try {
+        NSDateFormatter *fmt=[NSDateFormatter new];
+        fmt.dateFormat=@"HH:mm:ss";
+        NSString *line=[NSString stringWithFormat:@"%@ %@\n",[fmt stringFromDate:NSDate.date],step ?: @""];
+        NSString *dir=@"/var/mobile/Library/JiboSplit";
+        [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES
+                                                 attributes:nil error:NULL];
+        NSString *path=[dir stringByAppendingPathComponent:@"trace.log"];
+        NSMutableString *log=[NSMutableString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding
+                                                                error:NULL] ?: [NSMutableString string];
+        [log appendString:line];
+        // 只留最后 200 行，避免无限长。
+        NSArray *lines=[log componentsSeparatedByString:@"\n"];
+        if (lines.count > 200) log=[[lines subarrayWithRange:NSMakeRange(lines.count-200,200)]
+                                    componentsJoinedByString:@"\n"].mutableCopy;
+        [log writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    } @catch (id ignored) {}
+}
 
 /* 悬浮小窗模式下舞台只占窗口那一块，空白处必须把触摸交回桌面，
  * 否则整个屏幕都会被一层透明视图吃掉。 */
@@ -373,7 +393,21 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
               message:text
               actions:@[@{@"title":@"知道了",@"handler":^{}}]];
 }
+// 上次会话没正常结束（SpringBoard 重启）就把目标应用记成高风险。
+- (void)absorbCrashIfNeeded {
+    NSString *pending=JBSPendingStart();
+    if (!pending.length) return;
+    NSArray<NSString *> *parts=[pending componentsSeparatedByString:@"|"];
+    for (NSUInteger i = 0; i < MIN((NSUInteger)2, parts.count); i++) {
+        NSString *bundle=parts[i];
+        if ([bundle isKindOfClass:NSString.class] && bundle.length) JBSMarkRiskyApp(bundle);
+    }
+    JBSSetPendingStart(nil);
+    JBSStatus(@"动作",@"上次启动把桌面带崩了，已记下这两个应用");
+}
+
 - (void)showMenu {
+    [self absorbCrashIfNeeded];
     if (self.recoveryFailed) {
         if ([self locked]) return;
         if (![self stopSession]) [self showError:@"恢复仍未完成，已保留原会话，不能新建分屏。请点“重试恢复”；仍失败请关闭两个目标应用，必要时重启桌面。关闭开关不代表恢复成功。"];
@@ -487,6 +521,23 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 
 - (void)startFirst:(NSString *)a second:(NSString *)b floating:(BOOL)floating {
     if (![self optedIn]) return;
+    NSArray<NSString *> *knownRisky=JBSRiskyApps();
+    BOOL crashedBefore=([knownRisky containsObject:a] || (b.length && [knownRisky containsObject:b]));
+    if (crashedBefore && !self.riskConfirmed) {
+        NSString *which=[knownRisky containsObject:a] ? a : b;
+        __weak typeof(self) weakCrash=self;
+        [JBSNotice showIn:self.window
+                    title:@"上次就是它把桌面带崩的"
+                  message:[NSString stringWithFormat:@"%@ 上次启动时桌面重启了。要么换成别的应用，要么用系统原生方式全屏打开。", JBSAppDisplayName(which)]
+                  actions:@[@{@"title":@"换一个应用", @"cancel":@YES, @"handler":^{}},
+                            @{@"title":@"仍然再试一次", @"destructive":@YES, @"handler":^{
+                                typeof(self) s=weakCrash; if (!s) return;
+                                JBSClearRiskyApp(which);
+                                s.riskConfirmed=YES;
+                                [s startFirst:a second:b floating:floating];
+                            }}]];
+        return;
+    }
     if (!self.riskConfirmed && ([self isRiskyBundle:a] || [self isRiskyBundle:b])) {
         NSString *risky = [self isRiskyBundle:a] ? a : b;
         __weak typeof(self) weakRisk=self;
@@ -546,6 +597,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     JBSStatus(@"动作",single ? [NSString stringWithFormat:@"启动 %@（悬浮小窗）",a]
                              : [NSString stringWithFormat:@"启动 %@ + %@（%@）",a,b,floating?@"悬浮小窗":@"上下分屏"]);
     self.floating=floating;
+    // 先记账：出画面后清掉；如果桌面重启了，这个标记还在，下次就知道是谁干的。
+    JBSSetPendingStart([NSString stringWithFormat:@"%@|%@|%d", a, b ?: @"", floating ? 1 : 0]);
     self.first=[[JBSHostedApp alloc] initWithBundleID:a];
     self.second=single ? nil : [[JBSHostedApp alloc] initWithBundleID:b];
     // 两个托管 scene 给不同层级，避免同层互斥（同层时系统只让最新的那个前台）。
@@ -567,6 +620,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         if (!second) {
             if (!first.view || ![owner optedIn]) { [owner closeSession]; return; }
             if (!JBSSessionCompleteStart(&owner->_session,token,true)) { [owner closeSession]; return; }
+            JBSSetPendingStart(nil);
             [owner buildStage];
             [owner watchForHang:first];
             return;
@@ -580,6 +634,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
                 return;
             }
             if (!JBSSessionCompleteStart(&controller->_session,token,true)) { [controller closeSession]; return; }
+            JBSSetPendingStart(nil);
             [controller buildStage];
             [controller watchForHang:first];
             [controller watchForHang:second];

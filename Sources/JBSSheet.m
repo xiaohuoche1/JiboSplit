@@ -72,6 +72,7 @@
 @property(nonatomic) NSMutableDictionary<NSString *, UIImage *> *iconCache;
 @property(nonatomic) CGFloat cardHeight;
 @property(nonatomic) NSInteger lastLaidTabIndex;
+@property(nonatomic, copy) NSSet<NSString *> *riskySet;
 @end
 
 @implementation JBSSplitSheet
@@ -307,6 +308,7 @@
         [rows addObject:@{@"id":bid, @"name":name}];
     }
     self.rows = rows;
+    self.riskySet = [NSSet setWithArray:JBSRiskyApps()];
 
     UILabel *empty = nil;
     if (!rows.count) {
@@ -342,7 +344,11 @@
     NSDictionary *app = self.rows[(NSUInteger)ip.row];
     NSString *bid = app[@"id"];
     BOOL chosen = (self.pendingFirst.length && [bid isEqualToString:self.pendingFirst]);
-    cell.textLabel.text = chosen ? [NSString stringWithFormat:@"%@（已选）", app[@"name"]] : app[@"name"];
+    BOOL risky = [self.riskySet containsObject:bid];
+    NSString *name = app[@"name"];
+    if (risky) name = [name stringByAppendingString:@" ⚠"];
+    if (chosen) name = [name stringByAppendingString:@"（已选）"];
+    cell.textLabel.text = name;
     cell.textLabel.textColor = chosen ? UIColor.tertiaryLabelColor : UIColor.labelColor;
 
     UIImage *icon = self.iconCache[bid];

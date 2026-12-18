@@ -80,6 +80,48 @@ void JBSToggleStar(NSString *bundleID) {
     JBSSetPrefArray(JBSFavStarsKey, stars);
 }
 
+static NSString *const JBSFavRiskyKey=@"RiskyApps";
+static NSString *const JBSFavPendingStartKey=@"PendingStart";
+
+NSArray<NSString *> *JBSRiskyApps(void) {
+    NSMutableArray<NSString *> *result=[NSMutableArray array];
+    for (id item in JBSPrefArray(JBSFavRiskyKey))
+        if ([item isKindOfClass:NSString.class] && [item length] && ![result containsObject:item])
+            [result addObject:item];
+    return result;
+}
+void JBSMarkRiskyApp(NSString *bundleID) {
+    if (!bundleID.length) return;
+    NSMutableArray *list=[JBSRiskyApps() mutableCopy];
+    [list removeObject:bundleID];
+    [list insertObject:bundleID atIndex:0];
+    while (list.count > 8) [list removeLastObject];
+    JBSSetPrefArray(JBSFavRiskyKey, list);
+}
+void JBSClearRiskyApp(NSString *bundleID) {
+    if (!bundleID.length) return;
+    NSMutableArray *list=[JBSRiskyApps() mutableCopy];
+    if (![list containsObject:bundleID]) return;
+    [list removeObject:bundleID];
+    JBSSetPrefArray(JBSFavRiskyKey, list);
+}
+NSString *JBSPendingStart(void) {
+    CFPropertyListRef value=CFPreferencesCopyAppValue((__bridge CFStringRef)JBSFavPendingStartKey,
+                                                      (__bridge CFStringRef)JBSFavDomain);
+    NSString *result=nil;
+    if (value) {
+        if (CFGetTypeID(value)==CFStringGetTypeID()) result=[(__bridge NSString *)value copy];
+        CFRelease(value);
+    }
+    return result;
+}
+void JBSSetPendingStart(NSString *value) {
+    CFPreferencesSetAppValue((__bridge CFStringRef)JBSFavPendingStartKey,
+                             (__bridge CFStringRef)value,
+                             (__bridge CFStringRef)JBSFavDomain);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)JBSFavDomain);
+}
+
 NSArray<NSDictionary *> *JBSQuickPairs(void) {
     NSMutableArray<NSDictionary *> *result=[NSMutableArray array];
     for (id item in JBSPrefArray(JBSFavPairsKey)) {

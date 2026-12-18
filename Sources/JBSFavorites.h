@@ -19,6 +19,14 @@ NSArray<NSString *> *JBSStarredApps(void);
 BOOL JBSIsStarred(NSString *bundleID);
 void JBSToggleStar(NSString *bundleID);
 
+/* 崩过一次的应用：自动记下来，下次默认不再托管，避免反复把桌面搞重启。 */
+NSArray<NSString *> *JBSRiskyApps(void);
+void JBSMarkRiskyApp(NSString *bundleID);
+void JBSClearRiskyApp(NSString *bundleID);
+/* 启动前写下目标应用；正常出画面就清掉，重启后还留着说明上次把桌面带崩了。 */
+NSString *JBSPendingStart(void);
+void JBSSetPendingStart(NSString *value);
+
 NSArray<NSDictionary *> *JBSQuickPairs(void);
 void JBSAddQuickPair(NSString *first, NSString *second, BOOL floating);
 void JBSRemoveQuickPair(NSString *first, NSString *second, BOOL floating);
