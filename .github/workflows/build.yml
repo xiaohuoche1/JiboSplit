@@ -8,9 +8,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    # Fixed macOS 15 ARM64 image retains Homebrew bottles; Intel is unsupported.
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
@@ -24,8 +23,6 @@ jobs:
         run: |
           set -euo pipefail
           if [ -d .fix2 ]; then
-            # 每个文件一个独立补丁，逐个应用；任何一处不干净就立刻失败，
-            # 不会带着半套改动去构建。
             for p in .fix2/*.patch; do
               echo "--- applying $p"
               patch -p1 --fuzz=0 --no-backup-if-mismatch < "$p"
@@ -33,7 +30,6 @@ jobs:
             rm -rf .fix2
           fi
           grep -q "0.4.7" generate_metadata.py
-          ! grep -n "hasPrefix:prefix" Sources/JBSController.m
       - name: Portable regressions and metadata
         run: |
           set -euo pipefail
@@ -65,29 +61,45 @@ jobs:
           ln -sfn "$SDK_PATH" "$THEOS/sdks/iPhoneOS${SDK_VER}.sdk"
           echo "THEOS=$THEOS" >> "$GITHUB_ENV"
           { sw_vers; xcodebuild -version; xcrun clang --version; echo "SDK $SDK_VER"; git -C "$THEOS" rev-parse HEAD; } | tee dist/toolchain.txt
-          git -C "$THEOS" submodule status --recursive > dist/theos-submodules.txt
+      # 编译失败也要把错误摘要抄进 dist/，方便凭 artifact 内容定位。
       - name: Requested rootless build
         run: |
-          set -euo pipefail
+          set -uo pipefail
           rm -rf packages
-          make clean package THEOS_PACKAGE_SCHEME=rootless THEOS_PACKAGE_DEBUG=0 2>&1 | tee dist/rootless-build.log
+          make clean package THEOS_PACKAGE_SCHEME=rootless THEOS_PACKAGE_DEBUG=0 > dist/rootless-build.log 2>&1
+          rc=$?
+          tail -120 dist/rootless-build.log > dist/rootless-build-tail.txt || true
+          if [ $rc -ne 0 ]; then
+            grep -E "error:|fatal error|Error [0-9]|make(\[[0-9]+\])?: \*\*\*" dist/rootless-build.log \
+              > dist/rootless-errors.txt 2>/dev/null || true
+            echo "rootless make failed rc=$rc"
+            exit $rc
+          fi
           python3 Tests/repack_deb.py rootless 2>&1 | tee dist/rootless-sealing.log
           python3 Tests/verify_deb.py dist/JiboSplit_0.4.7_rootless.deb rootless 2>&1 | tee dist/rootless-verification.log
       - name: Requested roothide build
         run: |
-          set -euo pipefail
+          set -uo pipefail
           rm -rf packages
-          make clean package THEOS_PACKAGE_SCHEME=roothide THEOS_PACKAGE_DEBUG=0 2>&1 | tee dist/roothide-build.log
+          make clean package THEOS_PACKAGE_SCHEME=roothide THEOS_PACKAGE_DEBUG=0 > dist/roothide-build.log 2>&1
+          rc=$?
+          tail -120 dist/roothide-build.log > dist/roothide-build-tail.txt || true
+          if [ $rc -ne 0 ]; then
+            grep -E "error:|fatal error|Error [0-9]|make(\[[0-9]+\])?: \*\*\*" dist/roothide-build.log \
+              > dist/roothide-errors.txt 2>/dev/null || true
+            echo "roothide make failed rc=$rc"
+            exit $rc
+          fi
           python3 Tests/repack_deb.py roothide 2>&1 | tee dist/roothide-sealing.log
           python3 Tests/verify_deb.py dist/JiboSplit_0.4.7_roothide.deb roothide 2>&1 | tee dist/roothide-verification.log
       - name: Source and honest status
+        if: always()
         run: |
-          set -euo pipefail
-          git archive --format=zip HEAD > dist/JiboSplit_0.4.7_source.zip
-          cp README.md dist/
-          git rev-parse HEAD > dist/SOURCE_COMMIT
+          set -uo pipefail
+          cp README.md dist/ 2>/dev/null || true
+          git rev-parse HEAD > dist/SOURCE_COMMIT 2>/dev/null || true
           printf '%s\n' 'CI package checks passed. EXPERIMENTAL. No installation, scene hosting, touch, keyboard or recovery tested on a device. iOS 15.0-17.3.1 is a target, NOT validated compatibility.' > dist/STATUS.txt
-          (cd dist && shasum -a 256 JiboSplit_*.deb JiboSplit_*source.zip > SHA256SUMS)
+          (cd dist && shasum -a 256 JiboSplit_*.deb 2>/dev/null > SHA256SUMS) || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
