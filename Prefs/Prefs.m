@@ -174,8 +174,19 @@ static void joinQQ(id object,SEL cmd) {
 }
 
 // 设置页顶部一张卡片：图标 + 名字 + 一句话 + 版本，替代原来光秃秃的列表头。
+- (UITableView *)settingsTable {
+    id table=nil;
+    @try { table=[self valueForKey:@"table"]; } @catch (id ignored) {}
+    if ([table isKindOfClass:UITableView.class]) return table;
+    if ([self.view isKindOfClass:UITableView.class]) return (UITableView *)self.view;
+    for (UIView *v in self.view.subviews)
+        if ([v isKindOfClass:UITableView.class]) return (UITableView *)v;
+    return nil;
+}
+
 - (void)installHeaderCard {
-    if (!self.table) return;
+    UITableView *table=[self settingsTable];
+    if (!table) return;
     CGFloat width = UIScreen.mainScreen.bounds.size.width;
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 118)];
 
@@ -217,7 +228,7 @@ static void joinQQ(id object,SEL cmd) {
     ver.textColor = UIColor.tertiaryLabelColor;
     [card addSubview:ver];
 
-    self.table.tableHeaderView = header;
+    table.tableHeaderView = header;
 }
 
 - (void)viewDidAppear:(BOOL)animated {
