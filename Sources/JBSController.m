@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha49";
+static NSString *const JBSBuildTag = @"0.2.0-alpha50";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -65,10 +65,12 @@ void JBSTrace(NSString *step) {
 @interface JBSStageView : UIView
 @property(nonatomic) BOOL passThrough;
 @property(nonatomic) CGFloat topPassHeight;   // 顶部这段不拦触摸，留给下拉控制中心
+@property(nonatomic) CGRect yieldRect;        // 这块让给侧边短柄，舞台不许吃
 - (BOOL)jbs_acceptsPoint:(CGPoint)point;
 @end
 @implementation JBSStageView
 - (BOOL)jbs_acceptsPoint:(CGPoint)point {
+    if (!CGRectIsEmpty(self.yieldRect) && CGRectContainsPoint(self.yieldRect, point)) return NO;
     if (point.y < self.topPassHeight) return NO;
     if (!self.passThrough) return YES;
     for (UIView *v in self.subviews) {
@@ -78,6 +80,7 @@ void JBSTrace(NSString *step) {
     return NO;
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (!CGRectIsEmpty(self.yieldRect) && CGRectContainsPoint(self.yieldRect, point)) return nil;
     UIView *hit=[super hitTest:point withEvent:event];
     if (self.passThrough && hit==self) return nil;
     return hit;
@@ -156,6 +159,8 @@ void JBSTrace(NSString *step) {
 @property(nonatomic) UIView *edgeHot;      // 边缘呼出热区
 @property(nonatomic) UIView *edgeHandle;   // 边缘短柄
 @property(nonatomic) UIPanGestureRecognizer *edgePan;
+@property(nonatomic) UILongPressGestureRecognizer *edgeLong;
+@property(nonatomic) BOOL edgeDidLongPress;
 @property(nonatomic) UIView *stage;
 @property(nonatomic) UIView *paneA;
 @property(nonatomic) UIView *paneB;
@@ -316,13 +321,10 @@ void JBSTrace(NSString *step) {
     UILongPressGestureRecognizer *edgeLong=[[UILongPressGestureRecognizer alloc]
                                             initWithTarget:self action:@selector(toggleEdgeSide:)];
     edgeLong.minimumPressDuration=0.45;
+    self.edgeLong=edgeLong;
     [edge addGestureRecognizer:edgeLong];
-    // 轻点也算呼出：上滑/内滑不好使的时候还有一条路。
-    UITapGestureRecognizer *edgeTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(edgeTapped:)];
-    [edgeTap requireGestureRecognizerToFail:edgeLong];
-    [edge addGestureRecognizer:edgeTap];
-    // 挂到窗口本身而不是根视图：分屏的 stage 铺满全屏时也不会把短柄压在下面。
-    [self.window addSubview:edge];
+    // 放回根视图：窗口级别的独立子视图拿不到触摸事件。
+    [root.view addSubview:edge];
     // 短柄本体：深色胶囊兜底 + 白色竖条，深浅背景都看得清。
     CGFloat pillW=13*scale, pillH=68*scale;
     UIView *pill=[[UIView alloc] initWithFrame:CGRectMake(rightEdge ? hotW-pillW-4 : 4,
@@ -974,6 +976,11 @@ void JBSTrace(NSString *step) {
 // 长按短柄：左右换边，立刻生效并记住。
 - (void)toggleEdgeSide:(UILongPressGestureRecognizer *)g {
     if (g.state!=UIGestureRecognizerStateBegan) return;
+    self.edgeDidLongPress=YES;
+    __weak typeof(self) weakEdge=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.9*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        typeof(self) se=weakEdge; if (se) se.edgeDidLongPress=NO;
+    });
     id pref=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("SwipeEdgeRight"),
                                                             CFSTR("com.jiboteng.split"));
     BOOL wasRight = pref ? [pref boolValue] : YES;
@@ -1002,14 +1009,6 @@ void JBSTrace(NSString *step) {
 }
 
 // 轻点短柄：直接呼出面板。
-- (void)edgeTapped:(UITapGestureRecognizer *)g {
-    if (g.state!=UIGestureRecognizerStateEnded) return;
-    if (!CFPreferencesGetAppBooleanValue(CFSTR("CornerSwipe"),CFSTR("com.jiboteng.split"),NULL)) return;
-    UIImpactFeedbackGenerator *fb=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [fb impactOccurred];
-    [self showMenu];
-}
-
 - (void)edgePan:(UIPanGestureRecognizer *)g {
     UIView *hot=g.view;
     CGPoint t=[g translationInView:self.window];
@@ -1018,6 +1017,7 @@ void JBSTrace(NSString *step) {
     BOOL rightEdge = pref ? [pref boolValue] : YES;
     if (g.state==UIGestureRecognizerStateBegan) {
         self.edgeStartY=hot.center.y;
+        self.edgeDidLongPress=NO;
         return;
     }
     if (g.state==UIGestureRecognizerStateChanged) {
@@ -1031,7 +1031,15 @@ void JBSTrace(NSString *step) {
     }
     if (g.state!=UIGestureRecognizerStateEnded) return;
     [self rememberSwipeHandleY:hot.center.y];
+    if (self.edgeDidLongPress) { self.edgeDidLongPress=NO; return; }   // 刚换过边，不要再呼出
     if (!CFPreferencesGetAppBooleanValue(CFSTR("CornerSwipe"),CFSTR("com.jiboteng.split"),NULL)) return;
+    // 几乎没位移 = 轻点一下，直接呼出面板。
+    if (fabs(t.x) < 8 && fabs(t.y) < 8) {
+        UIImpactFeedbackGenerator *fbTap=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+        [fbTap impactOccurred];
+        [self showMenu];
+        return;
+    }
     if (!(fabs(t.x) > fabs(t.y))) return;
     BOOL inward = rightEdge ? (t.x < -24) : (t.x > 24);
     if (!inward) return;
@@ -1343,6 +1351,10 @@ void JBSTrace(NSString *step) {
         self.exitHot.frame=CGRectMake(usable.x, bounds.h-130, usable.w, 130);
         self.exitBar.frame=CGRectMake((hotW-120)/2, 130-26, 120, 5);
         [self.stage bringSubviewToFront:self.exitHot];
+    }
+    if ([self.stage isKindOfClass:JBSStageView.class] && self.edgeHot) {
+        ((JBSStageView *)self.stage).yieldRect =
+            [self.stage convertRect:self.edgeHot.frame fromView:self.window];
     }
     [self installBottomSwipeExit];
     if (self.edgeHot) [self.window bringSubviewToFront:self.edgeHot];
