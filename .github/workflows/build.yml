@@ -58,18 +58,18 @@ jobs:
           rm -rf packages
           make clean package THEOS_PACKAGE_SCHEME=rootless THEOS_PACKAGE_DEBUG=0 2>&1 | tee dist/rootless-build.log
           python3 Tests/repack_deb.py rootless 2>&1 | tee dist/rootless-sealing.log
-          python3 Tests/verify_deb.py dist/JiboSplit_0.2.0-alpha38_rootless.deb rootless 2>&1 | tee dist/rootless-verification.log
+          python3 Tests/verify_deb.py dist/JiboSplit_0.2.0-alpha39_rootless.deb rootless 2>&1 | tee dist/rootless-verification.log
       - name: Requested roothide build
         run: |
           set -euo pipefail
           rm -rf packages
           make clean package THEOS_PACKAGE_SCHEME=roothide THEOS_PACKAGE_DEBUG=0 2>&1 | tee dist/roothide-build.log
           python3 Tests/repack_deb.py roothide 2>&1 | tee dist/roothide-sealing.log
-          python3 Tests/verify_deb.py dist/JiboSplit_0.2.0-alpha38_roothide.deb roothide 2>&1 | tee dist/roothide-verification.log
+          python3 Tests/verify_deb.py dist/JiboSplit_0.2.0-alpha39_roothide.deb roothide 2>&1 | tee dist/roothide-verification.log
       - name: Source and honest status
         run: |
           set -euo pipefail
-          git archive --format=zip HEAD > dist/JiboSplit_0.2.0-alpha38_source.zip
+          git archive --format=zip HEAD > dist/JiboSplit_0.2.0-alpha39_source.zip
           cp README.md dist/
           git rev-parse HEAD > dist/SOURCE_COMMIT
           printf '%s\n' 'CI package checks passed. EXPERIMENTAL. No installation, scene hosting, touch, keyboard or recovery tested on a device. iOS 15.0-17.3.1 is a target, NOT validated compatibility.' > dist/STATUS.txt

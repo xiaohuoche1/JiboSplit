@@ -155,6 +155,7 @@ NSArray<NSDictionary *> *JBSInstalledAppList(void) {
     if (![all isKindOfClass:NSArray.class]) return result;
     SEL bidSel=NSSelectorFromString(@"bundleIdentifier");
     SEL nameSel=NSSelectorFromString(@"localizedName");
+    SEL typeSel=NSSelectorFromString(@"applicationType");
     for (id proxy in all) {
         if (![proxy respondsToSelector:bidSel]) continue;
         NSString *bid=((id(*)(id,SEL))objc_msgSend)(proxy,bidSel);
@@ -162,6 +163,15 @@ NSArray<NSDictionary *> *JBSInstalledAppList(void) {
             ? ((id(*)(id,SEL))objc_msgSend)(proxy,nameSel) : nil;
         if (![bid isKindOfClass:NSString.class] || !bid.length) continue;
         if ([bid isEqualToString:@"com.apple.springboard"]) continue;
+        // 系统服务/扩展（CompanionAuthViewService 之类）不是能给用户点的 App，剔掉。
+        if ([bid rangeOfString:@"ViewService"].location != NSNotFound ||
+            [bid rangeOfString:@"Service"].location != NSNotFound ||
+            [bid rangeOfString:@".Helper"].location != NSNotFound) continue;
+        if ([proxy respondsToSelector:typeSel]) {
+            NSString *type=((id(*)(id,SEL))objc_msgSend)(proxy,typeSel);
+            if ([type isKindOfClass:NSString.class] && type.length &&
+                ![type isEqualToString:@"User"] && ![type isEqualToString:@"System"]) continue;
+        }
         if (![name isKindOfClass:NSString.class] || !name.length) name=bid;
         [result addObject:[@{@"id":bid,@"name":name,@"proxy":proxy,
                             @"initials":JBSLatinInitials(name)} mutableCopy]];

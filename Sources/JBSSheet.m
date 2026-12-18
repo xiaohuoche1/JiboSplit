@@ -52,6 +52,8 @@
 @property(nonatomic) UILabel *titleLabel;
 @property(nonatomic) UILabel *subtitleLabel;
 @property(nonatomic) UIButton *closeButton;
+@property(nonatomic) UIButton *killButton;
+@property(nonatomic) UIButton *cancelButton;
 @property(nonatomic) UIView *splitTile;
 @property(nonatomic) UIView *floatTile;
 @property(nonatomic) JBSModeIcon *splitIcon;
@@ -138,14 +140,17 @@
                               weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
     [self.card addSubview:self.subtitleLabel];
 
-    self.closeButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.closeButton setTitle:@"✕" forState:UIControlStateNormal];
-    self.closeButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
-    self.closeButton.backgroundColor = UIColor.tertiarySystemFillColor;
-    self.closeButton.layer.cornerRadius = 16;
-    [self.closeButton addTarget:self action:@selector(closeTapped:)
-               forControlEvents:UIControlEventTouchUpInside];
+    self.closeButton = [self roundButton:@"✕" color:UIColor.secondaryLabelColor
+                                 action:@selector(closeTapped:)];
     [self.card addSubview:self.closeButton];
+    // 杀进程：把拉起的两个应用结束掉，桌面回到干净状态。
+    self.killButton = [self roundButton:@"⏻" color:UIColor.systemRedColor
+                                action:@selector(killTapped:)];
+    [self.card addSubview:self.killButton];
+    // 取消分屏：选了第一个应用却不想继续时，直接收掉会话。
+    self.cancelButton = [self roundButton:@"⊘" color:UIColor.systemOrangeColor
+                                  action:@selector(cancelSessionTapped:)];
+    [self.card addSubview:self.cancelButton];
 
     self.splitTile = [self tileWithIconFloating:NO action:@selector(splitTileTapped:)];
     self.floatTile = [self tileWithIconFloating:YES action:@selector(floatTileTapped:)];
@@ -180,6 +185,17 @@
 
     self.iconCache = [NSMutableDictionary dictionary];
     [self refreshSelection];
+}
+
+- (UIButton *)roundButton:(NSString *)title color:(UIColor *)color action:(SEL)action {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:title forState:UIControlStateNormal];
+    [b setTitleColor:color forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    b.backgroundColor = UIColor.tertiarySystemFillColor;
+    b.layer.cornerRadius = 15;
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return b;
 }
 
 - (UIButton *)tabButton:(NSString *)title index:(NSInteger)index {
@@ -241,9 +257,13 @@
     UIView *grabber = [self.card viewWithTag:101];
     grabber.frame = CGRectMake((cardW - 40) / 2, 8, 40, 4);
 
-    self.titleLabel.frame = CGRectMake(20, 20, cardW - 90, 28);
-    self.subtitleLabel.frame = CGRectMake(20, 50, cardW - 90, 17);
-    self.closeButton.frame = CGRectMake(cardW - 20 - 32, 18, 32, 32);
+    CGFloat btn = 30, gap = 8;
+    CGFloat right = cardW - 18 - btn;
+    self.titleLabel.frame = CGRectMake(20, 20, right - 20 - 8, 28);
+    self.subtitleLabel.frame = CGRectMake(20, 50, right - 20 - 8, 17);
+    self.closeButton.frame = CGRectMake(right, 18, btn, btn);
+    self.killButton.frame = CGRectMake(right - (btn + gap), 18, btn, btn);
+    self.cancelButton.frame = CGRectMake(right - 2 * (btn + gap), 18, btn, btn);
 
     CGFloat tileGap = 10;
     CGFloat tileW = (cardW - 32 - tileGap) / 2;
@@ -428,6 +448,16 @@
         [self refreshSelection];
         if (self.onModeChange) self.onModeChange(YES);
     }
+}
+
+- (void)killTapped:(id)sender {
+    if (self.onKill) self.onKill();
+    [self dismiss];
+}
+
+- (void)cancelSessionTapped:(id)sender {
+    if (self.onCancelSession) self.onCancelSession();
+    [self dismiss];
 }
 
 - (void)closeTapped:(id)sender {
