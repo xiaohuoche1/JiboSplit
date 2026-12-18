@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.4.0";
+static NSString *const JBSBuildTag = @"0.4.1";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -1128,11 +1128,17 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     // 贴边收起后的图标标签（点一下还原）。
     self.collapseTag=[self button:@"" action:@selector(expandFloating)];
     self.collapseTag.hidden=YES;
-    self.collapseTag.backgroundColor=[UIColor colorWithWhite:0.1 alpha:0.86];
-    self.collapseTag.layer.cornerRadius=14;
+    // 半透明底：底下桌面透出来，像贴了块磨砂玻璃。
+    self.collapseTag.backgroundColor=[UIColor colorWithWhite:1 alpha:0.16];
+    self.collapseTag.layer.cornerRadius=16;
     self.collapseTag.layer.cornerCurve=kCACornerCurveContinuous;
     self.collapseTag.layer.borderWidth=0.5;
-    self.collapseTag.layer.borderColor=[UIColor colorWithWhite:1 alpha:0.24].CGColor;
+    self.collapseTag.layer.borderColor=[UIColor colorWithWhite:1 alpha:0.30].CGColor;
+    self.collapseTag.layer.shadowColor=UIColor.blackColor.CGColor;
+    self.collapseTag.layer.shadowOpacity=0.30;
+    self.collapseTag.layer.shadowRadius=10;
+    self.collapseTag.layer.shadowOffset=CGSizeMake(0,4);
+    self.collapseTag.alpha=0.82;
     self.collapseTag.imageView.contentMode=UIViewContentModeScaleAspectFit;
     self.collapseTag.titleLabel.font=[UIFont systemFontOfSize:9];
     self.collapseTag.titleLabel.textAlignment=NSTextAlignmentCenter;
@@ -1437,6 +1443,16 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
 }
 - (void)systemOverlayWillShow:(NSNotification *)note { self.stage.hidden = YES; }
 - (void)systemOverlayDidHide:(NSNotification *)note { self.stage.hidden = NO; }
+// 把 App 图标重绘到指定边长：按钮不会自动缩放 imageView，原图直接塞会溢出。
+static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
+    if (!img || side < 1) return img;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
+    [img drawInRect:CGRectMake(0, 0, side, side)];
+    UIImage *out = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return out ?: img;
+}
+
 // 系统键盘是 SpringBoard 自己的窗口，我们的私有场景收不到键盘通知，只能从窗口层级上看。
 - (CGFloat)keyboardOverlap {
     CGFloat overlap=0;
@@ -1934,7 +1950,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
     CGRect f = self.floatingFrame;
     BOOL left = (f.origin.x - area.origin.x) <= (CGRectGetMaxX(area) - CGRectGetMaxX(f));
-    CGFloat tagW = 46, tagH = 54;
+    CGFloat tagW = 52, tagH = 52;
     CGFloat y = JBSClamp(CGRectGetMidY(f)-tagH/2, area.origin.y+8,
                          CGRectGetMaxY(area)-tagH-8);
     self.collapsed = YES;
@@ -1943,7 +1959,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     self.closeButton.hidden = YES; self.killButton.hidden = YES;
     CGFloat tagX = left ? area.origin.x+3 : CGRectGetMaxX(area)-tagW-3;
     self.collapseTag.frame = CGRectMake(tagX, y, tagW, tagH);
-    UIImage *icon = JBSAppIconImage(self.first.bundleID);
+    UIImage *icon = JBSIconAtSize(JBSAppIconImage(self.first.bundleID), 32);
     [self.collapseTag setImage:icon forState:UIControlStateNormal];
     [self.collapseTag setTitle:icon ? @"" : JBSAppDisplayName(self.first.bundleID)
                      forState:UIControlStateNormal];
