@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha43";
+static NSString *const JBSBuildTag = @"0.2.0-alpha44";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -117,7 +117,7 @@ void JBSTrace(NSString *step) {
 }
 @end
 
-@interface JBSController () {
+@interface JBSController () <UIGestureRecognizerDelegate> {
     JBSSession _session;
 }
 @property(nonatomic) JBSOverlayWindow *window;
@@ -144,6 +144,7 @@ void JBSTrace(NSString *step) {
 @property(nonatomic) UIView *banner;              // 悬浮窗顶部的细横幅（拖动 + 按钮位）
 @property(nonatomic) BOOL riskConfirmed;
 @property(nonatomic) BOOL swipeExitFired;
+@property(nonatomic) UIPanGestureRecognizer *swipeUpExit;   // 挂在窗口上，pane 吃掉触摸也能收到
 @property(nonatomic) UIButton *collapseTag;  // 悬浮窗贴边后收起的图标标签
 @property(nonatomic) BOOL collapsed;
 @property(nonatomic) UITapGestureRecognizer *statusBarTap;   // 双击状态栏呼出
@@ -893,12 +894,51 @@ void JBSTrace(NSString *step) {
     }
 }
 
+/* 上滑退出挂在窗口上：pane 里的宿主 App 视图会把触摸吃掉，
+ * 挂在自己 stage 的热区上时经常收不到，结果是系统 Home 手势接管、两个面板一起黑掉还退不出去。
+ * 窗口是所有这些视图的祖先，手势永远能收到；同时允许与系统/子视图手势并行，只做"顺便判定上滑"。 */
+- (void)installBottomSwipeExit {
+    if (!self.window) return;
+    if (!self.swipeUpExit) {
+        UIPanGestureRecognizer *g=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(swipeUpFromBottom:)];
+        g.delegate=self;
+        g.cancelsTouchesInView=NO;
+        g.delaysTouchesBegan=NO;
+        g.delaysTouchesEnded=NO;
+        self.swipeUpExit=g;
+        [self.window addGestureRecognizer:g];
+    }
+    self.swipeUpExit.enabled=YES;
+}
+
+// 只认从屏幕最底部那一段开始的上滑，App 正文里往下翻列表不受影响。
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
+    if (g!=self.swipeUpExit) return YES;
+    if (!self.stage || self.stage.hidden || self.floating) return NO;
+    if (!CFPreferencesGetAppBooleanValue(CFSTR("BottomSwipeExit"),CFSTR("com.jiboteng.split"),NULL)) return NO;
+    CGFloat y=[touch locationInView:self.stage].y;
+    return y > CGRectGetHeight(self.stage.bounds)-130;
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    return YES;
+}
+- (void)swipeUpFromBottom:(UIPanGestureRecognizer *)g {
+    if (g.state==UIGestureRecognizerStateBegan) { self.swipeExitFired=NO; return; }
+    if (g.state!=UIGestureRecognizerStateChanged && g.state!=UIGestureRecognizerStateEnded) return;
+    if (self.swipeExitFired) return;
+    if ([g translationInView:self.stage].y > -6) return;
+    self.swipeExitFired=YES;
+    [self exitImmediately];
+}
+
 // 先把界面收掉（视觉上立刻回到桌面），再在下一帧销毁 scene，避免看起来卡住。
 - (void)exitImmediately {
     if (!self.stage) return;
     JBSStatus(@"动作",@"底部上滑退出分屏");
     UIImpactFeedbackGenerator *fb=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
     [fb impactOccurred];
+    self.swipeUpExit.enabled=NO;
+    self.exitHot.hidden=YES;
     self.stage.hidden=YES;
     self.launcher.hidden=NO;
     __weak typeof(self) weak=self;
@@ -1103,10 +1143,11 @@ void JBSTrace(NSString *step) {
         // 热区抬到系统 Home 手势之上，避免手势被系统抢走。
         CGFloat hotW=fmin(320,usable.w);
         // 只占最底下一小条，系统 Home 手势仍然优先，避免"上滑没反应又退不出去"。
-        self.exitHot.frame=CGRectMake(usable.x+(usable.w-hotW)/2, bounds.h-78, hotW, 62);
-        self.exitBar.frame=CGRectMake((hotW-120)/2, 20, 120, 5);
+        self.exitHot.frame=CGRectMake(usable.x, bounds.h-130, usable.w, 130);
+        self.exitBar.frame=CGRectMake((hotW-120)/2, 130-26, 120, 5);
         [self.stage bringSubviewToFront:self.exitHot];
     }
+    [self installBottomSwipeExit];
     // 0.2.0：scene 由我们自己创建，直接把面板尺寸作为 scene 的 frame 下发，
     // 应用会按面板真实尺寸重新布局，不再用 transform 缩放整幅画面。
     NSArray<UIView *> *panes = self.paneB ? @[self.paneA,self.paneB] : @[self.paneA];
@@ -1400,6 +1441,7 @@ void JBSTrace(NSString *step) {
     self.collapsed=NO; self.soloPane=NO; self.liveDrag=NO; self.swipeExitFired=NO;
     self.statusFill=nil; self.dividerPill=nil; self.resizeHandle=nil; self.resizeHandleLeft=nil;
     self.banner=nil; self.divider=nil; self.grip=nil; self.swapButton=nil;
+    if (self.swipeUpExit) { [self.window removeGestureRecognizer:self.swipeUpExit]; self.swipeUpExit=nil; }
     self.riskConfirmed=NO;
     BOOL restored=JBSCleanupFinishSession(&_session,token,firstStopped,secondStopped);
     self.recoveryFailed=!restored;
