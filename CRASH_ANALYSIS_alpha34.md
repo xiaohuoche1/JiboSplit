@@ -1,0 +1,11 @@
+# JiboSplit alpha34 SpringBoard injection crash — static disposition
+
+**Device evidence:** iPhone15,3, iOS 16.5 (20F66), RootHide. SpringBoard terminated about 0.58 s after launch, with 11 consecutive crashes. The stack is `readClass(objc_class*, bool, bool) + 92` → `map_images_nolock` → `map_images` → dyld `dlopen` → `injection_init`; execution did not reach JiboSplit UI/scene code. x0/x19 name `OBJC_CLASS_$_JBSStageView`.
+
+**Binary match:** loaded `JiboSplit.dylib` UUID `8211e6ce-82d2-3d37-9976-9f9c4a04d7cc` exactly matches the prior local alpha34 RootHide test candidate (DEB SHA-256 `09a012be589cf2e9720458180d980eb751df47e94ceb4628aeebc3eb2d6813ab`). Its arm64e Mach-O slice has CPU subtype `0x2`, not ABI-v2 `0x80000002`. Static parser finds nine Objective-C classes (18 class/metaclass records), with authenticated-pointer metadata counts `isa=0`, `superclass=0`, `class_ro=0`; compiler log also records `incompatible arm64e ABI compiler` warnings. A known-good Apple/Xcode-built reference image passed the same parser with ABI-v2 subtype and authenticated isa/superclass pointers. The old candidate fails the new CI gate.
+
+**Assessment:** these facts strongly support incompatible arm64e Objective-C metadata/code generation as the cause. They do not prove a unique root cause or rule out loader/environment interaction; no device A/B test was run. The exception itself is an address-size fault inside Objective-C class registration.
+
+**Disposition:** do not reinstall the alpha34 RootHide package. Build future candidates only on Apple macOS/Xcode. Before repacking, inspect the arm64e ABI-v2 class metadata of both runtime and preferences images; reject incompatible ABI compiler warnings. Sign final staged binaries/bundle with Apple `codesign`, strictly verify signatures for all architectures, repack without changing any tree bytes, extract the final DEB and repeat structure/ABI/signature checks. No attempt to patch CPU subtype or PAC bits in an already-built image.
+
+**Limits:** static metadata validation is not a PAC execution test. A green build does not validate SpringBoard injection, scene hosting, UI, touch, keyboard, recovery, or iOS 15–17.3.1 compatibility. Install only after removing the old package in safe mode and with a recoverable test setup; on-device validation remains outstanding.
