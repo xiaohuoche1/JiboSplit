@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.4.3";
+static NSString *const JBSBuildTag = @"0.4.4";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -1984,14 +1984,27 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
     CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
     CGRect f = self.floatingFrame;
     BOOL left = (f.origin.x - area.origin.x) <= (CGRectGetMaxX(area) - CGRectGetMaxX(f));
+    [self collapseFloatingToSide:left];
+}
+
+// 贴边收起：窗口藏起来，屏幕边上留一颗半隐藏的方块按钮（一半在屏外，一半能点）。
+- (void)collapseFloatingToSide:(BOOL)left {
+    if (self.second || !self.first) return;
+    CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
     CGFloat tagW = 52, tagH = 52;
-    CGFloat y = JBSClamp(CGRectGetMidY(f)-tagH/2, area.origin.y+8,
+    CGFloat y = JBSClamp(CGRectGetMidY(self.floatingFrame)-tagH/2, area.origin.y+8,
                          CGRectGetMaxY(area)-tagH-8);
     self.collapsed = YES;
+    self.peekOffset = 0;
     self.paneA.hidden = YES;
-    self.resizeHandle.hidden = YES; self.grip.hidden = YES;
+    self.banner.hidden = YES;
+    self.resizeHandle.hidden = YES; self.resizeHandleLeft.hidden = YES; self.grip.hidden = YES;
     self.closeButton.hidden = YES; self.killButton.hidden = YES;
-    CGFloat tagX = left ? area.origin.x+3 : CGRectGetMaxX(area)-tagW-3;
+    self.swapButton.hidden = YES; self.fullButton.hidden = YES;
+    self.peekLeftButton.hidden = YES; self.peekRightButton.hidden = YES;
+    // 方块中心正好压在屏幕边缘上：一半露在外面，看着就是"半藏着"。
+    CGFloat tagX = left ? (area.origin.x - tagW/2.0)
+                        : (CGRectGetMaxX(area) - tagW/2.0);
     self.collapseTag.frame = CGRectMake(tagX, y, tagW, tagH);
     UIImage *icon = JBSIconAtSize(JBSAppIconImage(self.first.bundleID), 32);
     [self.collapseTag setImage:icon forState:UIControlStateNormal];
@@ -2001,18 +2014,13 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
     [self.stage bringSubviewToFront:self.collapseTag];
 }
 
-// 贴到左边/右边：整窗滑出屏幕，只留一条 26pt 的边，点一下滑回来。
+// 贴到左边/右边：窗口收起，屏边留一颗半隐藏的方块按钮，点一下展开。
 - (void)peekLeft  { [self peekTo:-1]; }
 - (void)peekRight { [self peekTo:1]; }
 
 - (void)peekTo:(NSInteger)dir {
     if (!self.floating || self.second || !self.first) return;
-    CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
-    CGFloat w = self.floatingFrame.size.width;
-    CGFloat peek = 26;
-    if (dir < 0) self.peekOffset = (area.origin.x + peek) - (self.floatingFrame.origin.x + w);
-    else         self.peekOffset = (CGRectGetMaxX(area) - peek) - self.floatingFrame.origin.x;
-    [self layoutStage];
+    [self collapseFloatingToSide:(dir < 0)];
 }
 
 // 点一下屏边那条：滑回完整显示。
@@ -2032,6 +2040,7 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
     self.collapsed = NO;
     self.collapseTag.hidden = YES;
     self.paneA.hidden = NO;
+    self.banner.hidden = NO;
     [self layoutStage];
 }
 
@@ -2225,6 +2234,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
 
 - (void)dragWindow:(UIPanGestureRecognizer *)g {
     if (!self.floating) return;
+    if (self.collapsed) [self expandFloating];
     if (self.peekOffset != 0.0) { self.peekOffset = 0.0; [self layoutStage]; }
     CGPoint d=[g translationInView:self.stage];
     self.floatingFrame=CGRectOffset(self.floatingFrame,d.x,d.y);
