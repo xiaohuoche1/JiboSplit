@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha47";
+static NSString *const JBSBuildTag = @"0.2.0-alpha48";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -95,8 +95,37 @@ void JBSTrace(NSString *step) {
 }
 @end
 
-@interface JBSOverlayWindow : UIWindow @end
-@implementation JBSOverlayWindow
+@interface JBSOverlayWindow : UIWindow
+@property(nonatomic,weak) id swipeOwner;      // JBSController
+@end
+@implementation JBSOverlayWindow {
+    CGPoint _swipeStart;
+    BOOL _swipeTracking;
+}
+// 手势会被 SpringBoard 的 Home 手势抢掉，sendEvent 是最后一道必经之路。
+- (void)sendEvent:(UIEvent *)event {
+    if (event.type == UIEventTypeTouches && self.swipeOwner) {
+        NSSet<UITouch *> *touches = [event allTouches];
+        UITouch *touch = touches.count == 1 ? touches.anyObject : nil;
+        if (touch) {
+            CGPoint p = [touch locationInWindow:self];
+            CGFloat h = self.bounds.size.height;
+            if (touch.phase == UITouchPhaseBegan) {
+                _swipeStart = p;
+                _swipeTracking = (p.y > h - 140);
+            } else if (touch.phase == UITouchPhaseMoved) {
+                if (_swipeTracking && p.y < _swipeStart.y - 26) {
+                    _swipeTracking = NO;
+                    [(id)self.swipeOwner performSelector:@selector(overlaySwipeUpExit)];
+                }
+            } else {
+                _swipeTracking = NO;
+            }
+        }
+    }
+    [super sendEvent:event];
+}
+
 // 系统键盘只挂到 key window 上：允许本窗口短暂接管 key，输入法才有机会弹出来。
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
@@ -246,6 +275,7 @@ void JBSTrace(NSString *step) {
     UIViewController *root=[UIViewController new];
     root.view.backgroundColor=UIColor.clearColor;
     w.rootViewController=root;
+    w.swipeOwner=self;
     self.window=w;
     UIButton *launcher=[UIButton buttonWithType:UIButtonTypeSystem];
     launcher.frame=CGRectMake(12,190,64,46);
@@ -522,8 +552,50 @@ void JBSTrace(NSString *step) {
     return NO;
 }
 
+// 微信/美团/AppStore 这类在私有 scene 里必然打不开（黑屏或把桌面带崩），
+// 改成让系统用正规方式全屏启动它，另一个 App 以小窗浮在上面，两个照样能同时看。
+- (BOOL)isNativeOnlyApp:(NSString *)bundle {
+    if (!bundle.length) return NO;
+    if ([self isRiskyBundle:bundle]) return YES;
+    return [JBSRiskyApps() containsObject:bundle];
+}
+
+- (void)launchNativeApp:(NSString *)app other:(NSString *)other {
+    JBSStatus(@"动作",[NSString stringWithFormat:@"%@ 走系统原生打开", JBSAppDisplayName(app)]);
+    id workspace=nil;
+    Class wsClass=NSClassFromString(@"LSApplicationWorkspace");
+    if (wsClass && [wsClass respondsToSelector:NSSelectorFromString(@"defaultWorkspace")])
+        workspace=((id (*)(id, SEL))objc_msgSend)((id)wsClass, NSSelectorFromString(@"defaultWorkspace"));
+    SEL openSel=NSSelectorFromString(@"openApplicationWithBundleID:");
+    BOOL opened=NO;
+    if (workspace && [workspace respondsToSelector:openSel])
+        opened=((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, openSel, app);
+    if (!opened) {
+        Class appClass=NSClassFromString(@"UIApplication");
+        if (appClass) {
+            id shared=((id (*)(id, SEL))objc_msgSend)((id)appClass, NSSelectorFromString(@"sharedApplication"));
+            if (shared && [shared respondsToSelector:openSel])
+                opened=((BOOL (*)(id, SEL, id))objc_msgSend)(shared, openSel, app);
+        }
+    }
+    if (!opened) { [self showError:[NSString stringWithFormat:@"%@ 无法启动。", JBSAppDisplayName(app)]]; return; }
+    if (!other.length) return;                      // 只选了它自己，全屏打开就完事
+    __weak typeof(self) weak=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.85*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        typeof(self) s=weak; if (!s) return;
+        // 另一个应用做成小窗浮在它上面；小窗由我们自己托管，不用碰它。
+        [s startFirst:other second:nil floating:YES];
+    });
+}
+
 - (void)startFirst:(NSString *)a second:(NSString *)b floating:(BOOL)floating {
     if (![self optedIn]) return;
+    if ([self isNativeOnlyApp:a] || [self isNativeOnlyApp:b]) {
+        NSString *native = [self isNativeOnlyApp:a] ? a : b;
+        NSString *other = [native isEqualToString:a] ? b : a;
+        [self launchNativeApp:native other:other];
+        return;
+    }
     NSArray<NSString *> *knownRisky=JBSRiskyApps();
     BOOL crashedBefore=([knownRisky containsObject:a] || (b.length && [knownRisky containsObject:b]));
     if (crashedBefore && !self.riskConfirmed) {
@@ -934,6 +1006,16 @@ void JBSTrace(NSString *step) {
     [self exitImmediately];
 }
 
+// 窗口层收到"从底部往上滑"，不管系统手势抢没抢，都退。
+- (void)overlaySwipeUpExit {
+    if (!self.stage || self.stage.hidden) return;
+    if (self.floating || self.collapsed) return;
+    if (!CFPreferencesGetAppBooleanValue(CFSTR("BottomSwipeExit"),CFSTR("com.jiboteng.split"),NULL)) return;
+    if (self.swipeExitFired) return;
+    self.swipeExitFired=YES;
+    [self exitImmediately];
+}
+
 // 先把界面收掉（视觉上立刻回到桌面），再在下一帧销毁 scene，避免看起来卡住。
 - (void)exitImmediately {
     if (!self.stage) return;
@@ -1033,6 +1115,7 @@ void JBSTrace(NSString *step) {
         JBSInsets soloFlush=flush; soloFlush.top+=28;   // 顶部给按钮留一条，别压住 App 的顶栏
         self.paneA.frame=cg(JBSUsableRect(bounds,soloFlush));
         self.paneA.layer.cornerRadius=0; self.paneA.layer.shadowOpacity=0;
+        self.paneA.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
         self.paneA.layer.borderWidth=0; self.paneA.hidden=self.collapsed;
         if (self.paneB) self.paneB.hidden=YES;
         self.divider.hidden=YES; self.resizeHandle.hidden=YES; self.resizeHandleLeft.hidden=YES;
@@ -1068,7 +1151,7 @@ void JBSTrace(NSString *step) {
         self.paneA.hidden=self.collapsed;
         self.bar.hidden=YES;
         // 窗口上方独立一条横幅（在窗外），三个钮装在横幅里，压不到 App 自己的顶栏。
-        CGFloat bh=32, bgap=6;
+        CGFloat bh=32, bgap=0;
         CGFloat by=CGRectGetMinY(f)-bh-bgap;
         if (by < usable.y) {
             // 上面没地方了：整扇窗往下让，横幅始终待在屏幕和安全区里。
@@ -1083,6 +1166,10 @@ void JBSTrace(NSString *step) {
         }
         self.banner.hidden=self.collapsed;
         self.banner.frame=CGRectMake(CGRectGetMinX(f), by, f.size.width, bh);
+        // 横幅和窗口拼成一条：横幅只圆上两角，窗口只圆下两角，中间严丝合缝。
+        self.banner.layer.cornerRadius=22;
+        self.banner.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner;
+        self.paneA.layer.maskedCorners=kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
         [self.stage bringSubviewToFront:self.banner];
         CGFloat bs=22;
         CGFloat bcy=by+(bh-bs)/2;
@@ -1139,6 +1226,7 @@ void JBSTrace(NSString *step) {
         }
         [self.stage bringSubviewToFront:self.divider];
         self.paneA.layer.cornerRadius=12; self.paneA.layer.cornerCurve=kCACornerCurveContinuous;
+        self.paneA.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
         self.paneB.layer.cornerRadius=12; self.paneB.layer.cornerCurve=kCACornerCurveContinuous;
         self.resizeHandle.hidden=YES; self.resizeHandleLeft.hidden=YES;
         self.banner.hidden=YES; self.swapButton.hidden=YES;
