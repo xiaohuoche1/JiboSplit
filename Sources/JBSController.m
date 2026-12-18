@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.4";
+static NSString *const JBSBuildTag = @"0.2.5";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -204,6 +204,8 @@ void JBSTrace(NSString *step) {
 @property(nonatomic, copy) NSString *lastPlaceNote;
 - (BOOL)stopSession;
 @end
+
+static BOOL JBSLaunchBundleOffMain(NSString *bundle);
 
 @implementation JBSController
 + (instancetype)shared { static JBSController *s; static dispatch_once_t once; dispatch_once(&once,^{s=[self new];}); return s; }
@@ -1049,7 +1051,7 @@ void JBSTrace(NSString *step) {
     [self.stage addSubview:self.swapButton];
     // 悬浮窗顶部的细横幅：只有 26pt，App 内容整体下移，不再被按钮压住。
     UIView *banner=[UIView new];
-    banner.backgroundColor=[UIColor colorWithWhite:0.06 alpha:0.92];
+    banner.backgroundColor=[UIColor colorWithWhite:0.05 alpha:1];
     banner.hidden=YES;
     banner.layer.cornerRadius=16;
     banner.layer.cornerCurve=kCACornerCurveContinuous;
@@ -1384,22 +1386,30 @@ void JBSTrace(NSString *step) {
         self.grip.hidden=YES; self.bar.hidden=YES;
         self.closeButton.hidden=self.collapsed; self.killButton.hidden=self.collapsed;
         self.fullButton.hidden=self.collapsed;
-        self.closeButton.frame=CGRectMake(usable.x+usable.w-34, usable.y+6, 28, 28);
-        self.fullButton.frame=CGRectMake(usable.x+usable.w-70, usable.y+6, 28, 28);
-        self.killButton.frame=CGRectMake(usable.x+usable.w-106, usable.y+6, 28, 28);
-        [self.fullButton setTitle:@"⤢" forState:UIControlStateNormal];
-        [self.fullButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        self.closeButton.layer.cornerRadius=14; self.killButton.layer.cornerRadius=14;
-        self.fullButton.layer.cornerRadius=14;
-        [self.stage bringSubviewToFront:self.fullButton];
+        // 三个中文胶囊，右对齐、彼此留 8pt。
+        CGFloat sw=46, sh=26, sgap=8, sy=usable.y+5;
+        CGFloat sx=usable.x+usable.w-(sw*3+sgap*2)-6;
+        NSArray<UIButton *> *soloButtons=@[self.killButton,self.fullButton,self.closeButton];
+        for (NSUInteger i=0;i<soloButtons.count;i++) {
+            UIButton *b=soloButtons[i];
+            b.frame=CGRectMake(sx+i*(sw+sgap), sy, sw, sh);
+            b.layer.cornerRadius=sh/2;
+            b.backgroundColor=[UIColor colorWithWhite:1 alpha:0.13];
+            b.titleLabel.font=[UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
+            [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+            [self.stage bringSubviewToFront:b];
+        }
+        [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
+        [self.killButton setTitle:@"结束" forState:UIControlStateNormal];
+        [self.fullButton setTitle:@"全屏" forState:UIControlStateNormal];
+        [self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];
     } else if (self.floating && !self.second) {
         // 单应用悬浮：窗口按屏幕比例自适应，按住顶部条即可拖动，右下角缩放。
         self.floatingFrame=[self fitFloating:self.floatingFrame];
         self.paneA.frame=self.floatingFrame;
         self.paneA.layer.cornerRadius=22;
         self.paneA.layer.cornerCurve=kCACornerCurveContinuous;
-        self.paneA.layer.borderWidth=0.5;
-        self.paneA.layer.borderColor=[UIColor colorWithWhite:1 alpha:0.22].CGColor;
+        self.paneA.layer.borderWidth=0;
         self.paneA.layer.shadowColor=UIColor.blackColor.CGColor;
         self.paneA.layer.shadowOpacity=0.22;
         self.paneA.layer.shadowRadius=18;
@@ -1418,7 +1428,7 @@ void JBSTrace(NSString *step) {
         self.paneA.hidden=self.collapsed;
         self.bar.hidden=YES;
         // 窗口上方独立一条横幅（在窗外），三个钮装在横幅里，压不到 App 自己的顶栏。
-        CGFloat bh=32, bgap=0;
+        CGFloat bh=38, bgap=0;
         CGFloat by=CGRectGetMinY(f)-bh-bgap;
         if (by < usable.y) {
             // 上面没地方了：整扇窗往下让，横幅始终待在屏幕和安全区里。
@@ -1434,32 +1444,37 @@ void JBSTrace(NSString *step) {
         self.banner.hidden=self.collapsed;
         self.banner.frame=CGRectMake(CGRectGetMinX(f), by, f.size.width, bh);
         // 横幅和窗口拼成一条：横幅只圆上两角，窗口只圆下两角，中间严丝合缝。
-        self.banner.layer.cornerRadius=22;
+        self.banner.layer.cornerRadius=19;
         self.banner.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner;
         self.paneA.layer.maskedCorners=kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
+        self.paneA.layer.cornerRadius=19;
         [self.stage bringSubviewToFront:self.banner];
-        CGFloat bs=22, bgap2=8;
-        CGFloat bcy=by+(bh-bs)/2;
+        // 四个中文胶囊：按窗宽算列宽，彼此留 10pt，绝不贴在一起。
+        CGFloat bgap2=10;
+        CGFloat bs=MIN(46, (f.size.width-2*8-bgap2*3)/4.0);
+        CGFloat bh2=MIN(26, bh-10);
+        CGFloat bcy=by+(bh-bh2)/2;
         CGFloat total=bs*4+bgap2*3;
         CGFloat bx=CGRectGetMidX(f)-total/2;
-        self.killButton.frame=CGRectMake(bx, bcy, bs, bs);
-        self.swapButton.frame=CGRectMake(bx+(bs+bgap2), bcy, bs, bs);
-        self.fullButton.frame=CGRectMake(bx+(bs+bgap2)*2, bcy, bs, bs);
-        self.closeButton.frame=CGRectMake(bx+(bs+bgap2)*3, bcy, bs, bs);
-        for (UIButton *b in @[self.killButton,self.closeButton,self.swapButton,self.fullButton]) {
-            b.layer.cornerRadius=bs/2;
-            b.backgroundColor=[UIColor colorWithWhite:1 alpha:0.14];
-            b.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+        NSArray<UIButton *> *bannerButtons=@[self.killButton,self.swapButton,self.fullButton,self.closeButton];
+        for (NSUInteger i=0;i<bannerButtons.count;i++) {
+            UIButton *b=bannerButtons[i];
+            b.frame=CGRectMake(bx+i*(bs+bgap2), bcy, bs, bh2);
+            b.layer.cornerRadius=bh2/2;
+            b.backgroundColor=[UIColor colorWithWhite:1 alpha:0.13];
+            b.titleLabel.font=[UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
             b.hidden=self.collapsed;
+            [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         }
-        [self.closeButton setTitle:@"✕" forState:UIControlStateNormal];
-        [self.closeButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
         [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
-        [self.swapButton setTitle:@"⌕" forState:UIControlStateNormal];
+        [self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];
+        [self.closeButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        [self.killButton setTitle:@"结束" forState:UIControlStateNormal];
+        [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
+        [self.swapButton setTitle:@"搜索" forState:UIControlStateNormal];
         [self.swapButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         self.swapButton.hidden=self.collapsed;
-        [self.fullButton setTitle:@"⤢" forState:UIControlStateNormal];
+        [self.fullButton setTitle:@"全屏" forState:UIControlStateNormal];
         [self.fullButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         self.fullButton.hidden=self.collapsed;
         [self.stage bringSubviewToFront:self.fullButton];
@@ -1669,15 +1684,10 @@ void JBSTrace(NSString *step) {
     NSString *bundle=hosted.bundleID;
     [self closeSession];
     if (!bundle.length) return;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-        Class ws=NSClassFromString(@"LSApplicationWorkspace");
-        SEL shared=NSSelectorFromString(@"defaultWorkspace");
-        SEL open=NSSelectorFromString(@"openApplicationWithBundleID:");
-        if (ws && [ws respondsToSelector:shared]) {
-            id workspace=((id(*)(id,SEL))objc_msgSend)((id)ws,shared);
-            if (workspace && [workspace respondsToSelector:open])
-                ((BOOL(*)(id,SEL,id))objc_msgSend)(workspace,open,bundle);
-        }
+    // 同样放后台：原生打开是同步阻塞的，留在主线程会卡住桌面。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.2*NSEC_PER_SEC)),
+                   dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        JBSLaunchBundleOffMain(bundle);
     });
 }
 
@@ -1782,26 +1792,62 @@ void JBSTrace(NSString *step) {
     }
 }
 
-// 切到微信这类应用的全屏：分屏整个让位，屏幕上只留一颗"分屏"胶囊。
-- (void)enterNativeApp:(NSString *)bundle {
-    if (!bundle.length) return;
-    JBSTrace([NSString stringWithFormat:@"切到全屏 %@", bundle]);
+/* openApplication 是同步阻塞调用：在 SpringBoard 主线程上直接发，整个桌面会停住几秒
+ * 才反应过来（就是"点了卡半天"）。所以放到后台队列发，界面先让位。 */
+static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
     Class wsClass=NSClassFromString(@"LSApplicationWorkspace");
     SEL def=NSSelectorFromString(@"defaultWorkspace");
     SEL open=NSSelectorFromString(@"openApplicationWithBundleID:");
-    BOOL ok=NO;
     if (wsClass && [wsClass respondsToSelector:def]) {
         id ws=((id(*)(id,SEL))objc_msgSend)((id)wsClass,def);
-        if (ws && [ws respondsToSelector:open])
-            ok=((BOOL(*)(id,SEL,id))objc_msgSend)(ws,open,bundle);
+        if (ws && [ws respondsToSelector:open] &&
+            ((BOOL(*)(id,SEL,id))objc_msgSend)(ws,open,bundle)) return YES;
     }
-    if (!ok) [self openAppAnyWay:bundle];
-    self.stage.hidden=YES;
-    self.launcher.hidden=YES;
+    Class svcClass=NSClassFromString(@"FBSOpenApplicationService");
+    Class optClass=NSClassFromString(@"FBSOpenApplicationOptions");
+    if (svcClass && optClass) {
+        SEL endpoint=NSSelectorFromString(@"serviceWithDefaultShellEndpoint");
+        id svc=[svcClass respondsToSelector:endpoint]
+            ? ((id(*)(id,SEL))objc_msgSend)((id)svcClass,endpoint) : nil;
+        SEL optSel=NSSelectorFromString(@"optionsWithDictionary:");
+        id options=[optClass respondsToSelector:optSel]
+            ? ((id(*)(id,SEL,id))objc_msgSend)((id)optClass,optSel,@{}) : nil;
+        SEL openSel=NSSelectorFromString(@"openApplication:withOptions:error:");
+        if (svc && options && [svc respondsToSelector:openSel]) {
+            NSError *error=nil;
+            if (((BOOL(*)(id,SEL,id,id,NSError**))objc_msgSend)(svc,openSel,bundle,options,&error)) return YES;
+        }
+    }
+    return NO;
+}
+
+// 切到微信这类应用的全屏：分屏整个让位，屏幕上只留一颗"分屏"胶囊。
+- (void)enterNativeApp:(NSString *)bundle {
+    if (!bundle.length) return;
+    JBSStatus(@"动作",[NSString stringWithFormat:@"切到全屏 %@",JBSAppDisplayName(bundle)]);
     self.window.swipeEnabled=NO;
     self.homePill.hidden=NO;
     [self layoutHomePill];
     [self.window bringSubviewToFront:self.homePill];
+    __weak typeof(self) weak=self;
+    // 让位用 0.16 秒淡出，不硬切；启动在后台发，主线程一直能响应。
+    [UIView animateWithDuration:0.16 animations:^{
+        typeof(self) s=weak; if (!s) return;
+        s.stage.alpha=0; s.launcher.alpha=0;
+    } completion:^(BOOL finished) {
+        typeof(self) s=weak; if (!s) return;
+        s.stage.hidden=YES; s.stage.alpha=1;
+        s.launcher.hidden=YES; s.launcher.alpha=1;
+    }];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        BOOL ok=JBSLaunchBundleOffMain(bundle);
+        dispatch_async(dispatch_get_main_queue(),^{
+            typeof(self) s=weak; if (!s) return;
+            JBSTrace([NSString stringWithFormat:@"切到全屏 %@ 结果=%@",bundle,ok?@"已下发":@"系统拒绝"]);
+            if (!ok)
+                [s showError:[NSString stringWithFormat:@"系统拒绝启动 %@。可到 Filza 打开 /var/mobile/Library/JiboSplit/trace.log 看具体卡在哪条。",JBSAppDisplayName(bundle)]];
+        });
+    });
 }
 
 // 从全屏应用回到分屏：舞台整块回来，胶囊收起来。
