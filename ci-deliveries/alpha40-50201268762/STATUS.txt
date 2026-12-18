@@ -1,0 +1,1 @@
+CI package checks passed. EXPERIMENTAL. No installation, scene hosting, touch, keyboard or recovery tested on a device. iOS 15.0-17.3.1 is a target, NOT validated compatibility.

@@ -1,0 +1,12 @@
+== ordinary optimized C11 ==
+PASS checks=2353034 geometry_cases=35121 state_steps=29999
+Scope: portable geometry and logical session guard only. No iOS runtime testing.
+== UBSan C11 ==
+PASS checks=2353034 geometry_cases=35121 state_steps=29999
+Scope: portable geometry and logical session guard only. No iOS runtime testing.
+PASS cleanup ownership/retry/session assertions
+checks=717; portable state only, NOT native scene recovery validation
+PASS cleanup ownership/retry/session assertions
+checks=717; portable state only, NOT native scene recovery validation
+PASS deployment parser checks=36; offline only, not device validation
+PASS prefs/name/icon contract checks=89; source/metadata only, NOT device load verification

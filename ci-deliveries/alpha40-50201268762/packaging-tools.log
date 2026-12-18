@@ -1,0 +1,13 @@
+dpkg.tgz: OK
+ldid.tgz: OK
+xz.tgz: OK
+gettext.tgz: OK
+libmd.tgz: OK
+libplist.tgz: OK
+openssl@3.tgz: OK
+gnu-tar.tgz: OK
+Debian 'dpkg-deb' package archive backend version 1.22.21 (darwin-amd64).
+This is free software; see the GNU General Public License version 2 or
+later for copying conditions. There is NO warranty.
+dpkg-deb: building package 'jibo-tools-check' in '/var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T//jibo-intel.0k4MyJ/check.eoW8A8/check.deb'.
+PASS: real Intel dpkg-deb/ldid closure; cache /var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T//jibo-intel.0k4MyJ

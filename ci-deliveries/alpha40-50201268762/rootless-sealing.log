@@ -1,0 +1,22 @@
+$ dpkg-deb -R packages/com.jiboteng.split_0.2.0~alpha40_iphoneos-arm64.deb /var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpv33v1mol
+
+arm64e metadata: JiboSplit.dylib {'uuid': '70e317bd-b6e1-3f12-b8b7-b0069b42a936', 'cpu_subtype': '0x80000002', 'image_flags': '0x40', 'classes': 9, 'records': 18, 'authenticated': {'isa': 18, 'superclass': 18, 'class_ro': 0}, 'signed_class_ro': False}
+arm64e metadata: JBSplitPrefs {'uuid': '54ceb29e-6a86-33bd-82c2-5348038fd476', 'cpu_subtype': '0x80000002', 'image_flags': '0x40', 'classes': 1, 'records': 2, 'authenticated': {'isa': 2, 'superclass': 2, 'class_ro': 0}, 'signed_class_ro': False}
+$ /usr/bin/codesign --force --sign - --timestamp=none --identifier com.jiboteng.split --entitlements Sources/JiboSplit.entitlements /var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpv33v1mol/var/jb/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib
+/var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpv33v1mol/var/jb/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib: replacing existing signature
+$ /usr/bin/codesign --force --sign - --timestamp=none --identifier com.jiboteng.split.prefs --entitlements Prefs/JBSplitPrefs.entitlements /var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpv33v1mol/var/jb/Library/PreferenceBundles/JBSplitPrefs.bundle
+/var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpv33v1mol/var/jb/Library/PreferenceBundles/JBSplitPrefs.bundle: replacing existing signature
+$ /usr/bin/codesign --verify --strict --verbose=4 --all-architectures /var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpv33v1mol/var/jb/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib
+/var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpv33v1mol/var/jb/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib: valid on disk
+/var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpv33v1mol/var/jb/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib: satisfies its Designated Requirement
+$ /usr/bin/codesign --verify --strict --verbose=4 --all-architectures /var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpv33v1mol/var/jb/Library/PreferenceBundles/JBSplitPrefs.bundle/JBSplitPrefs
+/var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpv33v1mol/var/jb/Library/PreferenceBundles/JBSplitPrefs.bundle/JBSplitPrefs: valid on disk
+/var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpv33v1mol/var/jb/Library/PreferenceBundles/JBSplitPrefs.bundle/JBSplitPrefs: satisfies its Designated Requirement
+$ /usr/bin/codesign --verify --strict --verbose=4 --all-architectures /var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpv33v1mol/var/jb/Library/PreferenceBundles/JBSplitPrefs.bundle
+/var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpv33v1mol/var/jb/Library/PreferenceBundles/JBSplitPrefs.bundle: valid on disk
+/var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpv33v1mol/var/jb/Library/PreferenceBundles/JBSplitPrefs.bundle: satisfies its Designated Requirement
+$ dpkg-deb --root-owner-group -Zgzip -b /var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpv33v1mol dist/JiboSplit_0.2.0-alpha40_rootless.deb
+dpkg-deb: building package 'com.jiboteng.split' in 'dist/JiboSplit_0.2.0-alpha40_rootless.deb'.
+$ dpkg-deb -R dist/JiboSplit_0.2.0-alpha40_rootless.deb /var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmpo5h7mgrg
+
+Panel moved into bundle; bytes preserved in: dist/JiboSplit_0.2.0-alpha40_rootless.deb
