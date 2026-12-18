@@ -59,6 +59,9 @@ static inline bool JBSCleanupFinishSession(JBSSession *session, uint64_t token,
 - (void)setPaneFrame:(CGRect)frame;
 // 第二个面板用更高层级，避免两个托管 scene 同层互斥。
 @property(nonatomic) NSInteger sceneLevel;
+// 借用系统窗口模式：由系统正规启动该应用（scene 合法），再把它已渲染的窗口视图
+// 接过来等比缩放放进面板。微信、美团众包这类强校验 UIScene 的应用走这条路。
+@property(nonatomic) BOOL borrowed;
 @property(nonatomic, readonly) NSInteger pid;   // 我们拉起/接管的进程号，用于一键结束
 // scene 是否已经真的出画面（contentState==2）。
 - (BOOL)sceneIsReady;

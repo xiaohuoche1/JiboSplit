@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.1";
+static NSString *const JBSBuildTag = @"0.2.2";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -780,15 +780,16 @@ void JBSTrace(NSString *step) {
 
 - (void)startFirst:(NSString *)a second:(NSString *)b floating:(BOOL)floating {
     if (![self optedIn]) return;
-    if ([self isNativeOnlyApp:a] || [self isNativeOnlyApp:b]) {
-        NSString *native = [self isNativeOnlyApp:a] ? a : b;
-        NSString *other = [native isEqualToString:a] ? b : a;
-        [self launchNativeApp:native other:other];
+    // 微信这类应用不再塞进私有 scene：交给系统正规启动，再借它的窗口视图缩放进来。
+    BOOL borrowA=[self isNativeOnlyApp:a];
+    BOOL borrowB=(b.length > 0 && [self isNativeOnlyApp:b]);
+    if (borrowA && borrowB) {
+        [self showError:@"两个应用都需要走系统窗口模式，暂时只能同时用一个。请只留其中一个微信/美团众包。"];
         return;
     }
     NSArray<NSString *> *knownRisky=JBSRiskyApps();
     BOOL crashedBefore=([knownRisky containsObject:a] || (b.length && [knownRisky containsObject:b]));
-    if (crashedBefore && !self.riskConfirmed) {
+    if (crashedBefore && !self.riskConfirmed && !borrowA && !borrowB) {
         NSString *which=[knownRisky containsObject:a] ? a : b;
         __weak typeof(self) weakCrash=self;
         [JBSNotice showIn:self.window
@@ -803,7 +804,8 @@ void JBSTrace(NSString *step) {
                             }}]];
         return;
     }
-    if (!self.riskConfirmed && ([self isRiskyBundle:a] || [self isRiskyBundle:b])) {
+    if (!self.riskConfirmed && !borrowA && !borrowB &&
+        ([self isRiskyBundle:a] || [self isRiskyBundle:b])) {
         NSString *risky = [self isRiskyBundle:a] ? a : b;
         __weak typeof(self) weakRisk=self;
         [JBSNotice showIn:self.window
@@ -865,17 +867,20 @@ void JBSTrace(NSString *step) {
     // 先记账：出画面后清掉；如果桌面重启了，这个标记还在，下次就知道是谁干的。
     JBSSetPendingStart([NSString stringWithFormat:@"%@|%@|%d", a, b ?: @"", floating ? 1 : 0]);
     self.first=[[JBSHostedApp alloc] initWithBundleID:a];
+    self.first.borrowed=[self isNativeOnlyApp:a];
     self.second=single ? nil : [[JBSHostedApp alloc] initWithBundleID:b];
+    self.second.borrowed=[self isNativeOnlyApp:b];
     // 两个托管 scene 给不同层级，避免同层互斥（同层时系统只让最新的那个前台）。
     self.first.sceneLevel=1;
     self.second.sceneLevel=2;
     // 让被系统判成"后台"的托管 scene 也能收到前台更新（否则第二个面板永远黑）。
     JBSSceneGateClear();
-    JBSSceneGateTrack(a);
-    if (b.length) JBSSceneGateTrack(b);
+    if (!self.first.borrowed) JBSSceneGateTrack(a);
+    if (b.length && !self.second.borrowed) JBSSceneGateTrack(b);
     // 先把两个进程都叫醒：它们会并行启动，建 scene 时就不用一个个等冷启动。
     [self.first prepareProcess];
     if (self.second) [self.second prepareProcess];
+    // 借用模式由系统启动，这里不做"提前拉进程"，否则系统不会为它建正规 scene。
     __weak typeof(self) weak=self;
     JBSHostedApp *first=self.first, *second=self.second;
     [first startWithCompletion:^(NSError *error){
