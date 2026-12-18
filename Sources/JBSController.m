@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha46";
+static NSString *const JBSBuildTag = @"0.2.0-alpha47";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -741,8 +741,11 @@ void JBSTrace(NSString *step) {
     UIView *banner=[UIView new];
     banner.backgroundColor=[UIColor colorWithWhite:0.06 alpha:0.92];
     banner.hidden=YES;
+    banner.layer.cornerRadius=16;
+    banner.layer.cornerCurve=kCACornerCurveContinuous;
+    // 横幅挂在 stage 上：它是"窗口外面的那条"，不能进 pane，否则会压住 App 画面。
     [banner addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragWindow:)]];
-    [self.paneA addSubview:banner];
+    [self.stage addSubview:banner];
     self.banner=banner;
     CGSize screen=UIScreen.mainScreen.bounds.size;
     double winW=MIN(MAX(screen.width*0.68,220),screen.width-40);
@@ -1060,21 +1063,35 @@ void JBSTrace(NSString *step) {
         self.resizeHandleLeft.frame=CGRectMake(CGRectGetMinX(f),CGRectGetMaxY(f)-56,56,56);
         [self.stage bringSubviewToFront:self.resizeHandle];
         [self.stage bringSubviewToFront:self.resizeHandleLeft];
-        // 窗内不再放任何按钮：横幅和拖动条都收起来，App 画面完整铺满。
-        self.banner.hidden=YES;
+        // 窗内不放任何按钮：拖动条收起来，App 画面完整铺满。
         self.grip.hidden=YES;
         self.paneA.hidden=self.collapsed;
         self.bar.hidden=YES;
-        // 三个小圆钮浮在窗口上沿外面：左=结束进程，中=换应用，右=关闭。
-        CGFloat bs=26;
-        CGFloat by=CGRectGetMinY(f)-bs-6;
-        if (by < usable.y) by=usable.y;      // 顶到状态栏就贴着放
-        self.killButton.frame=CGRectMake(CGRectGetMinX(f), by, bs, bs);
-        self.closeButton.frame=CGRectMake(CGRectGetMaxX(f)-bs, by, bs, bs);
-        self.swapButton.frame=CGRectMake(CGRectGetMidX(f)-bs/2, by, bs, bs);
+        // 窗口上方独立一条横幅（在窗外），三个钮装在横幅里，压不到 App 自己的顶栏。
+        CGFloat bh=32, bgap=6;
+        CGFloat by=CGRectGetMinY(f)-bh-bgap;
+        if (by < usable.y) {
+            // 上面没地方了：整扇窗往下让，横幅始终待在屏幕和安全区里。
+            CGFloat dy=usable.y-by;
+            f.origin.y+=dy;
+            CGFloat maxH=CGRectGetMaxY(usable)-f.origin.y;
+            if (maxH > 200 && f.size.height > maxH) f.size.height=maxH;
+            self.paneA.frame=f;
+            self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-56,CGRectGetMaxY(f)-56,56,56);
+            self.resizeHandleLeft.frame=CGRectMake(CGRectGetMinX(f),CGRectGetMaxY(f)-56,56,56);
+            by=CGRectGetMinY(f)-bh-bgap;
+        }
+        self.banner.hidden=self.collapsed;
+        self.banner.frame=CGRectMake(CGRectGetMinX(f), by, f.size.width, bh);
+        [self.stage bringSubviewToFront:self.banner];
+        CGFloat bs=22;
+        CGFloat bcy=by+(bh-bs)/2;
+        self.killButton.frame=CGRectMake(CGRectGetMinX(f)+8, bcy, bs, bs);
+        self.closeButton.frame=CGRectMake(CGRectGetMaxX(f)-8-bs, bcy, bs, bs);
+        self.swapButton.frame=CGRectMake(CGRectGetMidX(f)-bs/2, bcy, bs, bs);
         for (UIButton *b in @[self.killButton,self.closeButton,self.swapButton]) {
             b.layer.cornerRadius=bs/2;
-            b.backgroundColor=[UIColor colorWithWhite:0 alpha:0.55];
+            b.backgroundColor=[UIColor colorWithWhite:1 alpha:0.14];
             b.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
             b.hidden=self.collapsed;
         }
