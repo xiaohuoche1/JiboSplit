@@ -1798,7 +1798,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         for (NSNumber *target in @[@0.3,@0.5,@0.7])
             if (fabs(self.ratio-target.doubleValue) < 0.06) { self.ratio=target.doubleValue; break; }
         self.liveDrag=NO;
-        CFPreferencesSetAppValue(CFSTR("SplitRatio"), @(self.ratio), CFSTR("com.jiboteng.split"));
+        CFPreferencesSetAppValue(CFSTR("SplitRatio"), (__bridge CFPropertyListRef)@(self.ratio), CFSTR("com.jiboteng.split"));
         CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
     }
     [self layoutStage];
