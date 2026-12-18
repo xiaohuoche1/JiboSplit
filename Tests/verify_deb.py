@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
-"""CI package checks only; never installs or launches a package.
-
-alpha4 layout: no bundle executable. The page lives in JBSplitPrefs.dylib, which
-is injected into com.apple.Preferences; JBSplitPrefs.bundle carries plists/icons
-only, so Preferences has nothing to dlopen from the bundle.
-"""
+"""CI package checks only; never installs or launches a package."""
 import hashlib, io, json, os, plistlib, re, subprocess, sys, tarfile, tempfile
 from pathlib import Path
+from verify_arm64e import check_objc
 
 def run(*args):
     print('$', ' '.join(map(str,args)), flush=True)
@@ -41,7 +37,7 @@ def verify(deb,scheme):
     assert arch==expected_arch,(arch,expected_arch)
     assert run('dpkg-deb','-f',str(deb),'Package').strip()=='com.jiboteng.split'
     assert run('dpkg-deb','-f',str(deb),'Name').strip()=='季伯分屏'
-    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.2.0~alpha39'
+    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.2.0~alpha40'
     data=subprocess.check_output(['dpkg-deb','--fsys-tarfile',str(deb)])
     with tarfile.open(fileobj=io.BytesIO(data),mode='r:') as tar:
         members=tar.getmembers()
@@ -54,22 +50,19 @@ def verify(deb,scheme):
         bundle=root/'Library/PreferenceBundles/JBSplitPrefs.bundle'
         entry=root/'Library/PreferenceLoader/Preferences/JiboSplit.plist'
         splits=lib/'JiboSplit.dylib'; panel=bundle/'JBSplitPrefs'
-        for f in [splits,panel,lib/'JiboSplit.plist',
-                  bundle/'Info.plist',bundle/'Root.plist',entry]:
+        for f in [splits,panel,lib/'JiboSplit.plist',bundle/'Info.plist',bundle/'Root.plist',entry]:
             assert f.is_file(),f
         assert plistlib.loads((lib/'JiboSplit.plist').read_bytes())=={'Filter':{'Bundles':['com.apple.springboard']}}
         p=plistlib.loads((bundle/'Root.plist').read_bytes())
         switches={r['key']:r for r in p['items'] if r.get('cell')=='PSSwitchCell'}
         assert set(switches)=={'Enabled','FullScreenRender','CornerSwipe','SwipeEdgeRight','BottomSwipeExit'}
-        assert switches['Enabled']['default'] is False and \
-               switches['FullScreenRender']['default'] is True,'defaults'
+        assert switches['Enabled']['default'] is False and switches['FullScreenRender']['default'] is True,'defaults'
         assert all(r['defaults']=='com.jiboteng.split' for r in switches.values())
-        e=plistlib.loads(entry.read_bytes())['entry']
-        info=plistlib.loads((bundle/'Info.plist').read_bytes())
+        e=plistlib.loads(entry.read_bytes())['entry']; info=plistlib.loads((bundle/'Info.plist').read_bytes())
         assert e['bundle']=='JBSplitPrefs' and e['label']==p['title']=='季伯分屏'
         assert e['detail']==info['NSPrincipalClass']=='JBSplitPrefsController'
         assert info['CFBundleExecutable']=='JBSplitPrefs','bundle executable declared'
-        assert e['icon']=='JBSplitIcon-v4.png' and info['CFBundleVersion']=='39'
+        assert e['icon']=='JBSplitIcon-v4.png' and info['CFBundleVersion']=='40'
         for name,size in [('JBSplitIcon-v4.png',29),('JBSplitIcon-v4@2x.png',58),('JBSplitIcon-v4@3x.png',87)]:
             b=(bundle/name).read_bytes()
             assert b[:8]==b'\x89PNG\r\n\x1a\n' and int.from_bytes(b[16:20],'big')==size and int.from_bytes(b[20:24],'big')==size
@@ -80,11 +73,10 @@ def verify(deb,scheme):
             slices=run('lipo','-archs',str(binary)).split()
             assert set(slices)=={'arm64','arm64e'},slices
             headers=run('otool','-arch','arm64e','-hv',str(binary))
-            assert re.search(r'(?m)^MH_MAGIC_64\s+ARM64\s+E\s', headers) or 'ARM64E' in headers.upper(), 'arm64e header not present'
+            assert re.search(r'(?m)^MH_MAGIC_64\s+ARM64\s+E\s',headers) or 'ARM64E' in headers.upper(),'arm64e header not present'
             deps=run('otool','-L',str(binary))
             assert '/Users/runner/' not in deps and 'theos/vendor' not in deps,'build path in load command'
             if binary==panel:
-                # 设置页类必须在这个注入 dylib 里，且不硬链私有 Preferences 框架。
                 assert 'Preferences.framework' not in deps,'panel must not hard-link Preferences'
                 assert 'libroothide' not in deps,'panel must not depend on libroothide'
                 for cpu in ['arm64','arm64e']:
@@ -96,10 +88,15 @@ def verify(deb,scheme):
             for cpu in ['arm64','arm64e']:
                 commands=run('otool','-arch',cpu,'-l',str(binary))
                 assert 'LC_CODE_SIGNATURE' in commands
-                assert deployment_targets(commands) == [(15, 0, 0)], 'wrong deployment target'
-            bins.append({'name':binary.name,'sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),'slices':slices})
+                assert deployment_targets(commands)==[(15,0,0)],'wrong deployment target'
+            abi=check_objc(binary.read_bytes())
+            if sys.platform=='darwin':
+                run('/usr/bin/codesign','--verify','--strict','--verbose=4','--all-architectures',str(binary))
+            bins.append({'arm64e_abi':abi,'name':binary.name,'sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),'slices':slices})
+        if sys.platform=='darwin':
+            run('/usr/bin/codesign','--verify','--strict','--verbose=4','--all-architectures',str(bundle))
     print(json.dumps({'scheme':scheme,'deb_sha256':hashlib.sha256(deb.read_bytes()).hexdigest(),'native_binaries':bins,'package_checks':'PASS','device_tested':False},indent=2))
 
 if __name__=='__main__':
-    if len(sys.argv)!=3:raise SystemExit('usage: verify_deb.py file.deb rootless|roothide')
+    if len(sys.argv)!=3: raise SystemExit('usage: verify_deb.py file.deb rootless|roothide')
     verify(*sys.argv[1:])
