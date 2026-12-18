@@ -106,10 +106,6 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
 @property(nonatomic) id processIdentity;
 @property(nonatomic) CGRect paneFrame;
 // 借用系统窗口模式用到的状态。
-@property(nonatomic, strong) UIView *borrowedView;
-@property(nonatomic, weak) UIView *borrowParent;
-@property(nonatomic) CGRect borrowFrame;
-@property(nonatomic) NSTimer *borrowTimer;
 @end
 
 @implementation JBSHostedApp
@@ -209,7 +205,7 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
 
 // scene 是否已经真的出画面（contentState==2）。没就绪时上层可以再推一把。
 - (BOOL)sceneIsReady {
-    if (self.borrowed) return self.borrowedView != nil;
+    if (self.borrowed) return self.view != nil;
     id scene = self.scene;
     if (!scene) return NO;
     @try {
@@ -290,7 +286,6 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
 }
 
 - (void)reassertForeground {
-    if (self.borrowed) { [self fitBorrowed]; return; }
     if (!self.scene) return;
     [self applyFrame:[self renderFrameForPane:(self.paneFrame.size.width > 1 ? self.paneFrame : self.view.bounds)]];
 }
@@ -300,77 +295,97 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
     _paneFrame = frame;
     [self didChangeValueForKey:@"paneFrame"];
     self.view.frame = frame;
-    if (self.borrowed) { [self fitBorrowed]; return; }
+    if (self.borrowed) return;   // 卡片用自动布局，别去改子视图 frame
     self.view.subviews.firstObject.frame = self.view.bounds;
     [self applyFrame:[self renderFrameForPane:frame]];
     [self fitPresentationView];
 }
 
-/* ==================== 借用系统窗口模式 ====================
- * 微信（com.tencent.xin）、美团众包这类 App 用 UIScene 生命周期，启动期会校验
- * 自己所在的 UISceneSession 是否由系统登记过。我们自造的私有 FBScene 不在那张表里，
- * 它们要么断言失败自杀，要么让桌面一起崩 —— 参数怎么补都补不完。
- *
- * 所以换一条路：让系统用正规方式把 App 全屏启动起来（scene 完全合法，App 自己正常跑），
- * 然后把它在桌面里已经渲染出来的那个窗口视图（SBApplicationSceneView）整个接到我们的
- * 面板里，再用 transform 等比缩放。
- *
- * 关键点在于视图还留在 SpringBoard 的窗口树里，触摸事件仍然走系统原有的
- * hit-test → scene 转发链路，所以能点、能打字；画面是整屏等比缩小，排版不会错乱。
+/* ==================== 暂停卡片模式 ====================
+ * 微信（com.tencent.xin）、美团众包这类 App 用 UIScene 生命周期，只认系统发给它的那个 scene：
+ *   · 我们自造私有 FBScene —— 它判定非法，要么自杀，要么把桌面一起带崩；
+ *   · 把它系统的窗口视图搬进我们的容器 —— 渲染 surface 绑在原窗口上，搬走就是黑屏，
+ *     而且每帧重挂会让桌面布局抖动到卡死（0.2.2 实测如此）。
+ * 所以在分屏里它们只做"占位卡片"：点一下就切到它的全屏，回来一点胶囊就回分屏布局。
  */
 
-// 从承载 scene 的视图上反查它属于哪个 App。
-static NSString *JBSBundleOfSceneView(UIView *view) {
-    if (!view) return nil;
-    id handle = nil;
-    for (NSString *key in @[@"sceneHandle", @"_sceneHandle"]) {
-        @try { handle = [view valueForKey:key]; } @catch (id ignored) { handle = nil; }
-        if (handle) break;
-    }
-    id scene = nil;
-    if (handle) {
-        for (NSString *key in @[@"scene", @"_scene"]) {
-            @try { scene = [handle valueForKey:key]; } @catch (id ignored) { scene = nil; }
-            if (scene) break;
-        }
-    }
-    if (!scene) {
-        for (NSString *key in @[@"scene", @"_scene"]) {
-            @try { scene = [view valueForKey:key]; } @catch (id ignored) { scene = nil; }
-            if (scene) break;
-        }
-    }
-    NSString *bundle = nil;
-    if (scene) {
-        id proc = nil;
-        @try { proc = [scene valueForKey:@"clientProcess"]; } @catch (id ignored) {}
-        if (proc) { @try { bundle = [proc valueForKey:@"bundleIdentifier"]; } @catch (id ignored) {} }
-        if (!bundle.length) { @try { bundle = [scene valueForKey:@"identifier"]; } @catch (id ignored) {} }
-    }
-    if (!bundle.length && handle) {
-        @try { bundle = [handle valueForKey:@"sceneIdentifier"]; } @catch (id ignored) {}
-    }
-    return [bundle isKindOfClass:NSString.class] ? bundle : nil;
+- (void)buildPausedCardWithCompletion:(void (^)(NSError *))completion {
+    CGRect pane = self.paneFrame.size.width > 1 ? self.paneFrame
+                                                : CGRectMake(0, 0, UIScreen.mainScreen.bounds.size.width,
+                                                             UIScreen.mainScreen.bounds.size.height * 0.5);
+    UIView *card = [[UIView alloc] initWithFrame:pane];
+    card.clipsToBounds = YES;
+    card.backgroundColor = [UIColor colorWithWhite:0.07 alpha:1];
+    card.layer.cornerRadius = 18;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.userInteractionEnabled = YES;
+
+    UIImageView *iconView = [[UIImageView alloc] initWithImage:JBSAppIconImage(self.bundleID)];
+    iconView.contentMode = UIViewContentModeScaleAspectFit;
+    iconView.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:iconView];
+
+    UILabel *name = [UILabel new];
+    name.text = JBSAppDisplayName(self.bundleID);
+    name.textColor = UIColor.whiteColor;
+    name.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    name.textAlignment = NSTextAlignmentCenter;
+    name.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:name];
+
+    UILabel *hint = [UILabel new];
+    hint.text = @"点一下切到它的全屏；回到分屏点屏幕右边的小胶囊";
+    hint.textColor = [UIColor colorWithWhite:1 alpha:0.55];
+    hint.font = [UIFont systemFontOfSize:11.5];
+    hint.textAlignment = NSTextAlignmentCenter;
+    hint.numberOfLines = 2;
+    hint.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:hint];
+
+    UIView *badge = [UIView new];
+    badge.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
+    badge.layer.cornerRadius = 11;
+    badge.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:badge];
+    UILabel *badgeText = [UILabel new];
+    badgeText.text = @"切换模式";
+    badgeText.textColor = [UIColor colorWithWhite:1 alpha:0.75];
+    badgeText.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
+    badgeText.translatesAutoresizingMaskIntoConstraints = NO;
+    [badge addSubview:badgeText];
+
+    CGFloat side = MIN(pane.size.width * 0.24, 76);
+    [NSLayoutConstraint activateConstraints:@[
+        [iconView.centerXAnchor constraintEqualToAnchor:card.centerXAnchor],
+        [iconView.centerYAnchor constraintEqualToAnchor:card.centerYAnchor constant:-34],
+        [iconView.widthAnchor constraintEqualToConstant:side],
+        [iconView.heightAnchor constraintEqualToConstant:side],
+        [name.topAnchor constraintEqualToAnchor:iconView.bottomAnchor constant:12],
+        [name.centerXAnchor constraintEqualToAnchor:card.centerXAnchor],
+        [hint.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:8],
+        [hint.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
+        [hint.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
+        [badge.topAnchor constraintEqualToAnchor:card.topAnchor constant:14],
+        [badge.centerXAnchor constraintEqualToAnchor:card.centerXAnchor],
+        [badgeText.leadingAnchor constraintEqualToAnchor:badge.leadingAnchor constant:9],
+        [badgeText.trailingAnchor constraintEqualToAnchor:badge.trailingAnchor constant:-9],
+        [badgeText.topAnchor constraintEqualToAnchor:badge.topAnchor constant:4],
+        [badgeText.bottomAnchor constraintEqualToAnchor:badge.bottomAnchor constant:-4],
+    ]];
+
+    [card addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                      action:@selector(pausedCardTapped)]];
+    self.view = card;
+    _cleanup.enabledHost = YES;
+    JBSTrace([NSString stringWithFormat:@"%@ 作为暂停卡片占位", self.bundleID]);
+    completion(nil);
 }
 
-// 深度遍历某个窗口，找承载目标 App 的那个 scene 视图。
-static UIView *JBSFindSceneViewIn(UIView *root, NSString *bundle, NSInteger depth) {
-    if (!root || depth > 22) return nil;
-    for (UIView *sub in root.subviews) {
-        NSString *cls = NSStringFromClass(sub.class);
-        BOOL sceneLike = [cls rangeOfString:@"SceneView"].location != NSNotFound;
-        if (sceneLike && sub.bounds.size.width > 80 && sub.bounds.size.height > 80) {
-            NSString *own = JBSBundleOfSceneView(sub);
-            if ([own isKindOfClass:NSString.class] && [own rangeOfString:bundle].location != NSNotFound)
-                return sub;
-        }
-        UIView *found = JBSFindSceneViewIn(sub, bundle, depth + 1);
-        if (found) return found;
-    }
-    return nil;
+- (void)pausedCardTapped {
+    if (self.onResumeTap) self.onResumeTap();
 }
 
-// 不再按包名拦截任何应用：微信也交给用户直接试，起不来会走 12 秒的提示。
+/* 早期版本按包名拦过微信；现在微信走卡片模式，这里不再拦任何应用。 */
 static BOOL JBSIsBlockedBundle(NSString *bundle) {
     (void)bundle;
     return NO;
@@ -421,158 +436,15 @@ static BOOL JBSIsBlockedBundle(NSString *bundle) {
 }
 
 // 面板一选完应用就调用：两个应用的进程会并行启动，建 scene 时直接命中。
+// 面板一选完应用就调用：私有 scene 那两个先把进程叫醒，卡片模式什么都不用做。
 - (void)prepareProcess {
-    // 借用模式下不能提前把进程拉起来：那样系统不会为它建正规 scene，反而拿不到窗口。
     if (self.borrowed) return;
     @try { [self ensureProcessReady]; } @catch (id ignored) {}
 }
 
-#pragma mark - 借用系统窗口
-
-// 在所有系统窗口里找目标 App 已经渲染出来的窗口视图。
-- (UIView *)locateSystemSceneView {
-    for (UIWindow *window in UIApplication.sharedApplication.windows) {
-        if (![window isKindOfClass:UIWindow.class]) continue;
-        NSString *cls = NSStringFromClass(window.class);
-        if ([cls rangeOfString:@"JBS"].location != NSNotFound) continue;   // 我们自己的窗口跳过
-        UIView *found = JBSFindSceneViewIn(window, self.bundleID, 0);
-        if (found) return found;
-    }
-    return nil;
-}
-
-- (UIView *)waitForSystemSceneView:(NSTimeInterval)timeout {
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
-    do {
-        UIView *view = [self locateSystemSceneView];
-        if (view) return view;
-        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
-    } while ([deadline timeIntervalSinceNow] > 0);
-    return nil;
-}
-
-// 系统最正规的启动口：FBSOpenApplicationService；失败再退到 LSApplicationWorkspace。
-- (BOOL)bootSystemApp {
-    Class serviceClass = NSClassFromString(@"FBSOpenApplicationService");
-    Class optionsClass = NSClassFromString(@"FBSOpenApplicationOptions");
-    if (serviceClass && optionsClass) {
-        id service = nil;
-        SEL endpoint = NSSelectorFromString(@"serviceWithDefaultShellEndpoint");
-        if ([serviceClass respondsToSelector:endpoint])
-            service = ((id (*)(id, SEL))objc_msgSend)((id)serviceClass, endpoint);
-        id options = service ? JBSClassObj((id)optionsClass, @"optionsWithDictionary:", @{}) : nil;
-        SEL open = NSSelectorFromString(@"openApplication:withOptions:error:");
-        if (service && options && [service respondsToSelector:open]) {
-            NSError *error = nil;
-            BOOL ok = ((BOOL (*)(id, SEL, id, id, NSError **))objc_msgSend)(service, open,
-                                                                            self.bundleID, options, &error);
-            JBSTrace([NSString stringWithFormat:@"系统启动 %@ ok=%d err=%@", self.bundleID, ok,
-                      error.localizedDescription ?: @"-"]);
-            if (ok) return YES;
-        }
-    }
-    Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
-    SEL defaultSel = NSSelectorFromString(@"defaultWorkspace");
-    SEL openSel = NSSelectorFromString(@"openApplicationWithBundleID:");
-    if (workspaceClass && [workspaceClass respondsToSelector:defaultSel]) {
-        id workspace = ((id (*)(id, SEL))objc_msgSend)((id)workspaceClass, defaultSel);
-        if (workspace && [workspace respondsToSelector:openSel]) {
-            BOOL ok = ((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, openSel, self.bundleID);
-            JBSTrace([NSString stringWithFormat:@"系统启动 %@ 走 workspace ok=%d", self.bundleID, ok]);
-            if (ok) return YES;
-        }
-    }
-    return NO;
-}
-
-// 把系统那个窗口视图接到我们面板里，缩放成面板大小。
-- (void)adoptSceneView:(UIView *)sceneView {
-    self.borrowParent = sceneView.superview;
-    self.borrowFrame = sceneView.frame;
-    [sceneView removeFromSuperview];
-    sceneView.transform = CGAffineTransformIdentity;
-    CGRect screen = UIScreen.mainScreen.bounds;
-    sceneView.frame = CGRectMake(0, 0, screen.size.width, screen.size.height);
-    [self.view addSubview:sceneView];
-    self.borrowedView = sceneView;
-    [self fitBorrowed];
-}
-
-// 整屏画面等比缩进面板：排版不重算，但保证完整可见、触摸位置对得上。
-- (void)fitBorrowed {
-    UIView *sceneView = self.borrowedView;
-    if (!sceneView) return;
-    CGSize box = self.view.bounds.size;
-    CGSize screen = UIScreen.mainScreen.bounds.size;
-    if (box.width < 40 || box.height < 40 || screen.width < 40) return;
-    CGFloat scale = MIN(box.width / screen.width, box.height / screen.height);
-    sceneView.transform = CGAffineTransformMakeScale(scale, scale);
-    sceneView.center = CGPointMake(box.width / 2, box.height / 2);
-}
-
-// 系统每次重排桌面层级都会把视图抢回去，这里持续看住，被抢走就再拿回来。
-- (void)startBorrowWatch {
-    [self.borrowTimer invalidate];
-    __weak typeof(self) weak = self;
-    self.borrowTimer = [NSTimer scheduledTimerWithTimeInterval:0.35 repeats:YES block:^(NSTimer *timer) {
-        typeof(self) s = weak;
-        if (!s || !s.borrowedView) { [timer invalidate]; return; }
-        if (s.borrowedView.superview == s.view) return;
-        UIView *sceneView = s.borrowedView;
-        [sceneView removeFromSuperview];
-        [s.view addSubview:sceneView];
-        [s fitBorrowed];
-        JBSTrace([NSString stringWithFormat:@"系统把 %@ 的窗口抢回去了，已重新接管", s.bundleID]);
-    }];
-}
-
-- (void)releaseBorrowed {
-    [self.borrowTimer invalidate];
-    self.borrowTimer = nil;
-    UIView *sceneView = self.borrowedView;
-    if (!sceneView) return;
-    [sceneView removeFromSuperview];
-    sceneView.transform = CGAffineTransformIdentity;
-    sceneView.frame = self.borrowFrame;
-    UIView *parent = self.borrowParent;
-    if (parent && parent.window) [parent addSubview:sceneView];   // 还给系统，别留下半个桌面
-    self.borrowedView = nil;
-    self.borrowParent = nil;
-}
-
-- (void)startBorrowedWithCompletion:(void (^)(NSError *))completion {
-    JBSTrace([NSString stringWithFormat:@"借用系统窗口 %@", self.bundleID]);
-    UIView *sceneView = [self locateSystemSceneView];
-    if (!sceneView) {
-        BOOL booted = [self bootSystemApp];
-        sceneView = [self waitForSystemSceneView:booted ? 8.0 : 5.0];
-    }
-    if (!sceneView) {
-        completion(JBSError([NSString stringWithFormat:
-            @"%@ 没能起来：系统启动接口被拒，或起来了但桌面没建出它的窗口。"
-            @"先手动打开一次这个应用，再回来重试。", self.bundleID]));
-        return;
-    }
-    CGRect pane = self.paneFrame.size.width > 1 ? self.paneFrame
-                                                : CGRectMake(0, 0, UIScreen.mainScreen.bounds.size.width,
-                                                             UIScreen.mainScreen.bounds.size.height * 0.5);
-    UIView *container = [[UIView alloc] initWithFrame:pane];
-    container.clipsToBounds = YES;
-    container.backgroundColor = UIColor.blackColor;
-    container.layer.cornerRadius = 18;
-    container.layer.cornerCurve = kCACornerCurveContinuous;
-    self.view = container;
-    [self adoptSceneView:sceneView];
-    [self startBorrowWatch];
-    _cleanup.enabledHost = YES;
-    JBSTrace([NSString stringWithFormat:@"借用成功 %@ 视图=%@ 缩放=已套用",
-              self.bundleID, NSStringFromClass(sceneView.class)]);
-    completion(nil);
-}
-
 - (void)startWithCompletion:(void (^)(NSError *))completion {
     NSAssert(NSThread.isMainThread, @"main queue only");
-    if (self.borrowed) { [self startBorrowedWithCompletion:completion]; return; }
+    if (self.borrowed) { [self buildPausedCardWithCompletion:completion]; return; }
     if (JBSIsBlockedBundle(self.bundleID)) {
         completion(JBSError(@"微信在私有 scene 里可能把桌面带崩，已被安全开关拦住。到设置页打开“允许微信（可能注销）”再试。"));
         return;
@@ -733,7 +605,6 @@ static BOOL JBSIsBlockedBundle(NSString *bundle) {
 - (BOOL)stop {
     NSAssert(NSThread.isMainThread, @"main queue only");
     if (self.borrowed) {
-        [self releaseBorrowed];
         [self.view removeFromSuperview];
         self.view = nil;
         _cleanup.enabledHost = NO;

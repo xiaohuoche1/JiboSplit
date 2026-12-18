@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.2";
+static NSString *const JBSBuildTag = @"0.2.3";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -100,6 +100,7 @@ void JBSTrace(NSString *step) {
 
 @interface JBSOverlayWindow : UIWindow
 @property(nonatomic,weak) id swipeOwner;      // JBSController
+@property(nonatomic) BOOL swipeEnabled;       // 切到别的应用全屏时关掉，别抢 Home 手势
 @end
 @implementation JBSOverlayWindow {
     CGPoint _swipeStart;
@@ -107,7 +108,7 @@ void JBSTrace(NSString *step) {
 }
 // 手势会被 SpringBoard 的 Home 手势抢掉，sendEvent 是最后一道必经之路。
 - (void)sendEvent:(UIEvent *)event {
-    if (event.type == UIEventTypeTouches && self.swipeOwner) {
+    if (event.type == UIEventTypeTouches && self.swipeOwner && self.swipeEnabled) {
         NSSet<UITouch *> *touches = [event allTouches];
         UITouch *touch = touches.count == 1 ? touches.anyObject : nil;
         if (touch) {
@@ -180,6 +181,7 @@ void JBSTrace(NSString *step) {
 @property(nonatomic) BOOL swipeExitFired;
 @property(nonatomic) UIPanGestureRecognizer *swipeUpExit;   // 挂在窗口上，pane 吃掉触摸也能收到
 @property(nonatomic) UIButton *collapseTag;  // 悬浮窗贴边后收起的图标标签
+@property(nonatomic) UIView *homePill;          // 切到全屏应用时，右侧那颗"回分屏"胶囊
 @property(nonatomic) BOOL collapsed;
 @property(nonatomic) UITapGestureRecognizer *statusBarTap;   // 双击状态栏呼出
 @property(nonatomic, weak) UIWindow *keyBeforeKeyboard;
@@ -283,6 +285,24 @@ void JBSTrace(NSString *step) {
     w.rootViewController=root;
     w.swipeOwner=self;
     self.window=w;
+    // 切到全屏应用（微信这类）时，桌上只留这一颗胶囊，点它回分屏。
+    UIButton *pill=[UIButton buttonWithType:UIButtonTypeSystem];
+    pill.backgroundColor=[UIColor colorWithWhite:1 alpha:0.9];
+    pill.layer.cornerRadius=15;
+    pill.layer.shadowColor=UIColor.blackColor.CGColor;
+    pill.layer.shadowOpacity=0.25;
+    pill.layer.shadowRadius=8;
+    pill.layer.shadowOffset=CGSizeMake(0,2);
+    pill.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    [pill setTitle:@"分屏" forState:UIControlStateNormal];
+    [pill setTitleColor:[UIColor colorWithWhite:0.1 alpha:1] forState:UIControlStateNormal];
+    [pill addTarget:self action:@selector(backToSplit) forControlEvents:UIControlEventTouchUpInside];
+    pill.hidden=YES;
+    self.homePill=pill;
+    [w addSubview:pill];
+    UIPanGestureRecognizer *pillPan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragHomePill:)];
+    pillPan.cancelsTouchesInView=NO;   // 让按钮的点击和拖动共存
+    [pill addGestureRecognizer:pillPan];
     UIButton *launcher=[UIButton buttonWithType:UIButtonTypeSystem];
     launcher.frame=CGRectMake(12,190,64,46);
     launcher.backgroundColor=UIColor.systemIndigoColor;
@@ -870,6 +890,21 @@ void JBSTrace(NSString *step) {
     self.first.borrowed=[self isNativeOnlyApp:a];
     self.second=single ? nil : [[JBSHostedApp alloc] initWithBundleID:b];
     self.second.borrowed=[self isNativeOnlyApp:b];
+    __weak typeof(self) weakResume=self;
+    if (self.first.borrowed) {
+        NSString *target=self.first.bundleID;
+        self.first.onResumeTap=^{
+            typeof(self) s=weakResume; if (!s) return;
+            [s enterNativeApp:target];
+        };
+    }
+    if (self.second.borrowed) {
+        NSString *target=self.second.bundleID;
+        self.second.onResumeTap=^{
+            typeof(self) s=weakResume; if (!s) return;
+            [s enterNativeApp:target];
+        };
+    }
     // 两个托管 scene 给不同层级，避免同层互斥（同层时系统只让最新的那个前台）。
     self.first.sceneLevel=1;
     self.second.sceneLevel=2;
@@ -1069,6 +1104,8 @@ void JBSTrace(NSString *step) {
     }
     [self watchSystemOverlays];
     [self layoutStage];
+    self.homePill.hidden=YES;
+    self.window.swipeEnabled=YES;
 }
 - (CGFloat)swipeHandleY {
     CGFloat h=self.window.bounds.size.height;
@@ -1231,6 +1268,8 @@ void JBSTrace(NSString *step) {
 
 // 先把界面收掉（视觉上立刻回到桌面），再在下一帧销毁 scene，避免看起来卡住。
 - (void)exitImmediately {
+    self.homePill.hidden=YES;
+    self.window.swipeEnabled=YES;
     if (!self.stage) return;
     JBSStatus(@"动作",@"底部上滑退出分屏");
     UIImpactFeedbackGenerator *fb=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
@@ -1676,6 +1715,73 @@ void JBSTrace(NSString *step) {
     [self layoutStage];
 }
 
+- (void)layoutHomePill {
+    if (!self.homePill || !self.window) return;
+    CGFloat wd=58, h=30;
+    CGRect saved=CGRectZero;
+    id value=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("HomePillFrame"),
+                                                             CFSTR("com.jiboteng.split"));
+    if ([value isKindOfClass:NSString.class]) saved=CGRectFromString(value);
+    CGRect frame=(saved.size.width>10) ? saved
+        : CGRectMake(self.window.bounds.size.width-wd-6, CGRectGetMidY(self.window.bounds)+40, wd, h);
+    frame.size=CGSizeMake(wd,h);
+    CGFloat maxX=self.window.bounds.size.width-wd, maxY=self.window.bounds.size.height-h;
+    frame.origin.x=MAX(0,MIN(maxX,frame.origin.x));
+    frame.origin.y=MAX(0,MIN(maxY,frame.origin.y));
+    self.homePill.frame=frame;
+    self.homePill.layer.cornerRadius=h/2;
+}
+
+- (void)dragHomePill:(UIPanGestureRecognizer *)g {
+    UIView *pill=self.homePill;
+    if (!pill) return;
+    CGPoint delta=[g translationInView:self.window];
+    CGRect frame=pill.frame;
+    frame.origin.x+=delta.x; frame.origin.y+=delta.y;
+    CGFloat maxX=self.window.bounds.size.width-frame.size.width;
+    CGFloat maxY=self.window.bounds.size.height-frame.size.height;
+    frame.origin.x=MAX(0,MIN(maxX,frame.origin.x));
+    frame.origin.y=MAX(0,MIN(maxY,frame.origin.y));
+    pill.frame=frame;
+    [g setTranslation:CGPointZero inView:self.window];
+    if (g.state==UIGestureRecognizerStateEnded || g.state==UIGestureRecognizerStateCancelled) {
+        CFPreferencesSetAppValue(CFSTR("HomePillFrame"),
+                                 (__bridge CFStringRef)NSStringFromCGRect(frame),
+                                 CFSTR("com.jiboteng.split"));
+        CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
+    }
+}
+
+// 切到微信这类应用的全屏：分屏整个让位，屏幕上只留一颗"分屏"胶囊。
+- (void)enterNativeApp:(NSString *)bundle {
+    if (!bundle.length) return;
+    JBSTrace([NSString stringWithFormat:@"切到全屏 %@", bundle]);
+    Class wsClass=NSClassFromString(@"LSApplicationWorkspace");
+    SEL def=NSSelectorFromString(@"defaultWorkspace");
+    SEL open=NSSelectorFromString(@"openApplicationWithBundleID:");
+    BOOL ok=NO;
+    if (wsClass && [wsClass respondsToSelector:def]) {
+        id ws=((id(*)(id,SEL))objc_msgSend)((id)wsClass,def);
+        if (ws && [ws respondsToSelector:open])
+            ok=((BOOL(*)(id,SEL,id))objc_msgSend)(ws,open,bundle);
+    }
+    if (!ok) [self openAppAnyWay:bundle];
+    self.stage.hidden=YES;
+    self.launcher.hidden=YES;
+    self.window.swipeEnabled=NO;
+    self.homePill.hidden=NO;
+    [self layoutHomePill];
+    [self.window bringSubviewToFront:self.homePill];
+}
+
+// 从全屏应用回到分屏：舞台整块回来，胶囊收起来。
+- (void)backToSplit {
+    self.homePill.hidden=YES;
+    self.window.swipeEnabled=YES;
+    if (self.stage) { self.stage.hidden=NO; [self layoutStage]; }
+    else self.launcher.hidden=NO;
+}
+
 - (void)dragWindow:(UIPanGestureRecognizer *)g {
     if (!self.floating) return;
     CGPoint d=[g translationInView:self.stage];
@@ -1772,6 +1878,8 @@ void JBSTrace(NSString *step) {
     return restored;
 }
 - (void)closeSession {
+    self.homePill.hidden=YES;
+    self.window.swipeEnabled=YES;
     if (![self stopSession] && ![self locked]) {
         dispatch_async(dispatch_get_main_queue(),^{
             if (self.recoveryFailed) [self showError:@"恢复未完成；原会话与恢复状态已保留，禁止新建。请点“重试恢复”；仍失败请关闭目标应用，必要时重启桌面。关闭开关不代表恢复成功。"];
