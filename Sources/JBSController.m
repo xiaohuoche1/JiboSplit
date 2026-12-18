@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha48";
+static NSString *const JBSBuildTag = @"0.2.0-alpha49";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -270,7 +270,8 @@ void JBSTrace(NSString *step) {
     w.frame=UIScreen.mainScreen.bounds;
     // 2001 高于桌面图标、Dock 与 App 窗口，按钮才不会被压在最底下。
     // 层级别压过系统 UI：只比桌面高一点，控制中心/通知中心才盖得下来。
-    w.windowLevel=UIWindowLevelNormal+1.0;
+    // 比 App 窗口高一层：App 全屏时短柄/贴边标签仍然看得见、点得到。
+    w.windowLevel=UIWindowLevelNormal+9.0;
     w.backgroundColor=UIColor.clearColor;
     UIViewController *root=[UIViewController new];
     root.view.backgroundColor=UIColor.clearColor;
@@ -297,7 +298,10 @@ void JBSTrace(NSString *step) {
     id edgePref=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("SwipeEdgeRight"),
                                                                 CFSTR("com.jiboteng.split"));
     BOOL rightEdge = edgePref ? [edgePref boolValue] : YES;
-    CGFloat hotH=120, hotW=46;
+    // 尺寸按屏幕缩放：小屏不显得粗，大屏不显得细。
+    CGFloat scale=MIN(w.bounds.size.width, w.bounds.size.height)/844.0;
+    scale=MAX(0.9, MIN(1.25, scale));
+    CGFloat hotH=140*scale, hotW=54*scale;
     CGFloat centerY=[self swipeHandleY];
     CGRect hotFrame = rightEdge ? CGRectMake(w.bounds.size.width-hotW, centerY-hotH/2, hotW, hotH)
                                 : CGRectMake(0, centerY-hotH/2, hotW, hotH);
@@ -313,14 +317,27 @@ void JBSTrace(NSString *step) {
                                             initWithTarget:self action:@selector(toggleEdgeSide:)];
     edgeLong.minimumPressDuration=0.45;
     [edge addGestureRecognizer:edgeLong];
-    [root.view addSubview:edge];
-    // 短柄本体（只做视觉，不接事件）
-    UIView *handle=[[UIView alloc] initWithFrame:CGRectMake(rightEdge ? hotW-8 : 4, hotH/2-24, 4, 48)];
-    handle.backgroundColor=[UIColor colorWithWhite:1 alpha:0.38];
-    handle.layer.cornerRadius=2;
-    handle.userInteractionEnabled=NO;
-    [edge addSubview:handle];
-    self.edgeHandle=handle;
+    // 轻点也算呼出：上滑/内滑不好使的时候还有一条路。
+    UITapGestureRecognizer *edgeTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(edgeTapped:)];
+    [edgeTap requireGestureRecognizerToFail:edgeLong];
+    [edge addGestureRecognizer:edgeTap];
+    // 挂到窗口本身而不是根视图：分屏的 stage 铺满全屏时也不会把短柄压在下面。
+    [self.window addSubview:edge];
+    // 短柄本体：深色胶囊兜底 + 白色竖条，深浅背景都看得清。
+    CGFloat pillW=13*scale, pillH=68*scale;
+    UIView *pill=[[UIView alloc] initWithFrame:CGRectMake(rightEdge ? hotW-pillW-4 : 4,
+                                                         hotH/2-pillH/2, pillW, pillH)];
+    pill.backgroundColor=[UIColor colorWithWhite:0 alpha:0.48];
+    pill.layer.cornerRadius=pillW/2;
+    pill.layer.borderWidth=0.5;
+    pill.layer.borderColor=[UIColor colorWithWhite:1 alpha:0.35].CGColor;
+    pill.userInteractionEnabled=NO;
+    UIView *bar=[[UIView alloc] initWithFrame:CGRectMake((pillW-4)/2, 9*scale, 4, pillH-18*scale)];
+    bar.backgroundColor=[UIColor colorWithWhite:1 alpha:0.92];
+    bar.layer.cornerRadius=2;
+    [pill addSubview:bar];
+    [edge addSubview:pill];
+    self.edgeHandle=pill;
     JBSStatus(@"窗口",[NSString stringWithFormat:@"新建 层=%.0f 场景=%@ 场景总数=%lu",
                      w.windowLevel, scene?@"有":@"无",
                      (unsigned long)UIApplication.sharedApplication.connectedScenes.count]);
@@ -560,8 +577,53 @@ void JBSTrace(NSString *step) {
     return [JBSRiskyApps() containsObject:bundle];
 }
 
+- (id)fbSceneManagerShared {
+    Class cls=NSClassFromString(@"FBSceneManager");
+    if (!cls || ![cls respondsToSelector:NSSelectorFromString(@"sharedInstance")]) return nil;
+    return ((id (*)(id, SEL))objc_msgSend)((id)cls, NSSelectorFromString(@"sharedInstance"));
+}
+
+// 在系统 scene 表里找某个 App 的 scene（原生启动后它就在这里面）。
+- (id)findSystemSceneForBundle:(NSString *)bundle {
+    id mgr=[self fbSceneManagerShared];
+    if (!mgr) return nil;
+    NSArray *all=nil;
+    for (NSString *key in @[@"scenes", @"_scenes", @"allScenes", @"sceneMap", @"_sceneMap"]) {
+        @try {
+            id v=[mgr valueForKey:key];
+            if ([v isKindOfClass:NSArray.class]) { all=(NSArray *)v; break; }
+            if ([v isKindOfClass:NSDictionary.class]) { all=[(NSDictionary *)v allValues]; break; }
+        } @catch (id ignored) {}
+    }
+    for (id scene in all) {
+        NSString *bid=nil;
+        @try {
+            id proc=[scene valueForKey:@"clientProcess"];
+            if (proc) bid=[proc valueForKey:@"bundleIdentifier"];
+        } @catch (id ignored) {}
+        if (!bid.length) {
+            @try { bid=[scene valueForKey:@"identifier"]; } @catch (id ignored) {}
+        }
+        if ([bid isKindOfClass:NSString.class] && [bid rangeOfString:bundle].location!=NSNotFound) return scene;
+    }
+    return nil;
+}
+
+// 直接改系统里那个 App 的 scene 尺寸：App 会当成窗口被缩放，正常重排，不用重开。
+- (BOOL)applyFrame:(CGRect)frame toScene:(id)scene {
+    if (!scene) return NO;
+    SEL sel=NSSelectorFromString(@"updateSettingsWithBlock:");
+    if (![scene respondsToSelector:sel]) return NO;
+    @try {
+        ((void (*)(id, SEL, id))objc_msgSend)(scene, sel, ^(id settings) {
+            @try { [settings setValue:[NSValue valueWithCGRect:frame] forKey:@"frame"]; } @catch (id ignored) {}
+        });
+        return YES;
+    } @catch (id ignored) { return NO; }
+}
+
 - (void)launchNativeApp:(NSString *)app other:(NSString *)other {
-    JBSStatus(@"动作",[NSString stringWithFormat:@"%@ 走系统原生打开", JBSAppDisplayName(app)]);
+    JBSStatus(@"动作",[NSString stringWithFormat:@"%@ 走系统原生窗格", JBSAppDisplayName(app)]);
     id workspace=nil;
     Class wsClass=NSClassFromString(@"LSApplicationWorkspace");
     if (wsClass && [wsClass respondsToSelector:NSSelectorFromString(@"defaultWorkspace")])
@@ -579,12 +641,30 @@ void JBSTrace(NSString *step) {
         }
     }
     if (!opened) { [self showError:[NSString stringWithFormat:@"%@ 无法启动。", JBSAppDisplayName(app)]]; return; }
-    if (!other.length) return;                      // 只选了它自己，全屏打开就完事
+
+    CGRect area=cg(JBSUsableRect(jr(self.window.bounds), [self safe]));
+    CGRect target=CGRectZero;
+    if (other.length) {
+        // 上下分屏：原生这个放下半屏，另一个应用在上半屏做小窗。
+        CGFloat mid=CGRectGetMidY(area);
+        target=CGRectMake(area.origin.x, mid+4, area.size.width, CGRectGetMaxY(area)-mid-4);
+    } else {
+        target=[self fitFloating:self.floatingFrame];   // 悬浮：给它一个窗格的位置
+    }
     __weak typeof(self) weak=self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.85*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.7*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
         typeof(self) s=weak; if (!s) return;
-        // 另一个应用做成小窗浮在它上面；小窗由我们自己托管，不用碰它。
-        [s startFirst:other second:nil floating:YES];
+        id scene=[s findSystemSceneForBundle:app];
+        BOOL ok=[s applyFrame:target toScene:scene];
+        JBSTrace([NSString stringWithFormat:@"原生窗格 %@ scene=%@ frame=%@ 结果=%@",
+                  app, scene?@"找到":@"没找到", NSStringFromCGRect(target), ok?@"已下发":@"未成功"]);
+        if (other.length) {
+            // 另一个应用占上半屏：用现有悬浮窗，位置先摆在上半屏。
+            s.floatingFrame=CGRectMake(area.origin.x+8, area.origin.y+8,
+                                       area.size.width-16,
+                                       MAX(180, CGRectGetMidY(area)-area.origin.y-16));
+            [s startFirst:other second:nil floating:YES];
+        }
     });
 }
 
@@ -915,7 +995,19 @@ void JBSTrace(NSString *step) {
     CGFloat cy=hot.center.y;
     hot.frame=CGRectMake(right ? screen.width-hotW : 0, cy-hotH/2, hotW, hotH);
     UIView *handle=self.edgeHandle;
-    if (handle) handle.frame=CGRectMake(right ? hotW-8 : 4, hotH/2-24, 4, 48);
+    if (handle) {
+        CGFloat pw=handle.bounds.size.width, ph=handle.bounds.size.height;
+        handle.frame=CGRectMake(right ? hotW-pw-4 : 4, (hotH-ph)/2, pw, ph);
+    }
+}
+
+// 轻点短柄：直接呼出面板。
+- (void)edgeTapped:(UITapGestureRecognizer *)g {
+    if (g.state!=UIGestureRecognizerStateEnded) return;
+    if (!CFPreferencesGetAppBooleanValue(CFSTR("CornerSwipe"),CFSTR("com.jiboteng.split"),NULL)) return;
+    UIImpactFeedbackGenerator *fb=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [fb impactOccurred];
+    [self showMenu];
 }
 
 - (void)edgePan:(UIPanGestureRecognizer *)g {
@@ -941,7 +1033,7 @@ void JBSTrace(NSString *step) {
     [self rememberSwipeHandleY:hot.center.y];
     if (!CFPreferencesGetAppBooleanValue(CFSTR("CornerSwipe"),CFSTR("com.jiboteng.split"),NULL)) return;
     if (!(fabs(t.x) > fabs(t.y))) return;
-    BOOL inward = rightEdge ? (t.x < -34) : (t.x > 34);
+    BOOL inward = rightEdge ? (t.x < -24) : (t.x > 24);
     if (!inward) return;
     JBSStatus(@"动作",rightEdge ? @"右边缘向内轻扫呼出" : @"左边缘向内轻扫呼出");
     UIImpactFeedbackGenerator *fb=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
@@ -1253,6 +1345,7 @@ void JBSTrace(NSString *step) {
         [self.stage bringSubviewToFront:self.exitHot];
     }
     [self installBottomSwipeExit];
+    if (self.edgeHot) [self.window bringSubviewToFront:self.edgeHot];
     // 0.2.0：scene 由我们自己创建，直接把面板尺寸作为 scene 的 frame 下发，
     // 应用会按面板真实尺寸重新布局，不再用 transform 缩放整幅画面。
     NSArray<UIView *> *panes = self.paneB ? @[self.paneA,self.paneB] : @[self.paneA];
