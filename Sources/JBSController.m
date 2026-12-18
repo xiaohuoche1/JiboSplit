@@ -286,23 +286,23 @@ void JBSTrace(NSString *step) {
     w.swipeOwner=self;
     self.window=w;
     // 切到全屏应用（微信这类）时，桌上只留这一颗胶囊，点它回分屏。
-    UIButton *pill=[UIButton buttonWithType:UIButtonTypeSystem];
-    pill.backgroundColor=[UIColor colorWithWhite:1 alpha:0.9];
-    pill.layer.cornerRadius=15;
-    pill.layer.shadowColor=UIColor.blackColor.CGColor;
-    pill.layer.shadowOpacity=0.25;
-    pill.layer.shadowRadius=8;
-    pill.layer.shadowOffset=CGSizeMake(0,2);
-    pill.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
-    [pill setTitle:@"分屏" forState:UIControlStateNormal];
-    [pill setTitleColor:[UIColor colorWithWhite:0.1 alpha:1] forState:UIControlStateNormal];
-    [pill addTarget:self action:@selector(backToSplit) forControlEvents:UIControlEventTouchUpInside];
-    pill.hidden=YES;
-    self.homePill=pill;
-    [w addSubview:pill];
+    UIButton *homePill=[UIButton buttonWithType:UIButtonTypeSystem];
+    homePill.backgroundColor=[UIColor colorWithWhite:1 alpha:0.9];
+    homePill.layer.cornerRadius=15;
+    homePill.layer.shadowColor=UIColor.blackColor.CGColor;
+    homePill.layer.shadowOpacity=0.25;
+    homePill.layer.shadowRadius=8;
+    homePill.layer.shadowOffset=CGSizeMake(0,2);
+    homePill.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    [homePill setTitle:@"分屏" forState:UIControlStateNormal];
+    [homePill setTitleColor:[UIColor colorWithWhite:0.1 alpha:1] forState:UIControlStateNormal];
+    [homePill addTarget:self action:@selector(backToSplit) forControlEvents:UIControlEventTouchUpInside];
+    homePill.hidden=YES;
+    self.homePill=homePill;
+    [w addSubview:homePill];
     UIPanGestureRecognizer *pillPan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragHomePill:)];
     pillPan.cancelsTouchesInView=NO;   // 让按钮的点击和拖动共存
-    [pill addGestureRecognizer:pillPan];
+    [homePill addGestureRecognizer:pillPan];
     UIButton *launcher=[UIButton buttonWithType:UIButtonTypeSystem];
     launcher.frame=CGRectMake(12,190,64,46);
     launcher.backgroundColor=UIColor.systemIndigoColor;
