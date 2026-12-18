@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha42";
+static NSString *const JBSBuildTag = @"0.2.0-alpha43";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -138,8 +138,9 @@ void JBSTrace(NSString *step) {
 @property(nonatomic) BOOL liveDrag;          // 正在拖分隔条：只动视图，不下发 scene 尺寸
 @property(nonatomic) UIView *statusFill;     // 顶栏磨砂材质
 @property(nonatomic) UIView *dividerPill;    // 分隔条中间的小抓手
-@property(nonatomic) UIButton *resizeHandle;      // 右下角缩放
-@property(nonatomic) UIButton *resizeHandleLeft;  // 左下角缩放
+@property(nonatomic) UIView *resizeHandle;        // 右下角缩放
+@property(nonatomic) UIView *resizeHandleLeft;    // 左下角缩放
+@property(nonatomic) UIButton *swapButton;        // 悬浮窗外围中间：换应用
 @property(nonatomic) UIView *banner;              // 悬浮窗顶部的细横幅（拖动 + 按钮位）
 @property(nonatomic) BOOL riskConfirmed;
 @property(nonatomic) BOOL swipeExitFired;
@@ -642,6 +643,22 @@ void JBSTrace(NSString *step) {
         }];
     }];
 }
+// 角落缩放柄：40pt 的手感区 + 角落里的小三角，贴着窗口边角才拖得动。
+- (UIView *)cornerHandle:(NSString *)glyph atRight:(BOOL)right {
+    UIView *handle=[[UIView alloc] initWithFrame:CGRectMake(0,0,56,56)];
+    handle.backgroundColor=UIColor.clearColor;
+    handle.userInteractionEnabled=YES;
+    UILabel *mark=[[UILabel alloc] initWithFrame:right?CGRectMake(34,34,22,22):CGRectMake(0,34,22,22)];
+    mark.text=glyph;
+    mark.font=[UIFont systemFontOfSize:13];
+    mark.textColor=[UIColor colorWithWhite:1 alpha:0.55];
+    mark.textAlignment=right?NSTextAlignmentRight:NSTextAlignmentLeft;
+    mark.userInteractionEnabled=NO;
+    [handle addSubview:mark];
+    [handle addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(resizeWindow:)]];
+    return handle;
+}
+
 - (UIButton *)button:(NSString *)text action:(SEL)action {
     UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
     [b setTitle:text forState:UIControlStateNormal];
@@ -702,18 +719,8 @@ void JBSTrace(NSString *step) {
     self.closeButton.backgroundColor=UIColor.clearColor;
     self.killButton=[self button:@"结束进程" action:@selector(killHostedProcesses)];
     [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
-    self.resizeHandle=[self button:@"◢" action:@selector(noop)];
-    self.resizeHandle.tag=900;
-    self.resizeHandle.backgroundColor=UIColor.clearColor;
-    [self.resizeHandle setTitleColor:[UIColor colorWithWhite:1 alpha:0.55] forState:UIControlStateNormal];
-    self.resizeHandle.titleLabel.font=[UIFont systemFontOfSize:13];
-    [self.resizeHandle addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(resizeWindow:)]];
-    self.resizeHandleLeft=[self button:@"◣" action:@selector(noop)];
-    self.resizeHandleLeft.tag=901;
-    self.resizeHandleLeft.backgroundColor=UIColor.clearColor;
-    [self.resizeHandleLeft setTitleColor:[UIColor colorWithWhite:1 alpha:0.55] forState:UIControlStateNormal];
-    self.resizeHandleLeft.titleLabel.font=[UIFont systemFontOfSize:13];
-    [self.resizeHandleLeft addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(resizeWindow:)]];
+    self.resizeHandle=[self cornerHandle:@"◢" atRight:YES];
+    self.resizeHandleLeft=[self cornerHandle:@"◣" atRight:NO];
     // 原生轻磨砂：一条材质条从屏幕顶一直铺到工具条底部，状态栏和按钮都融在里面。
     self.statusFill=[UIVisualEffectView new];
     ((UIVisualEffectView *)self.statusFill).effect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark];
@@ -722,6 +729,13 @@ void JBSTrace(NSString *step) {
     [self.stage addSubview:self.bar]; [self.stage addSubview:self.closeButton];
     [self.stage addSubview:self.killButton]; [self.stage addSubview:self.resizeHandle];
     [self.stage addSubview:self.resizeHandleLeft];
+    self.swapButton=[self button:@"⌕" action:@selector(swapFloatingApp)];
+    [self.swapButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    self.swapButton.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    self.swapButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.55];
+    self.swapButton.layer.cornerRadius=11;
+    self.swapButton.hidden=YES;
+    [self.stage addSubview:self.swapButton];
     // 悬浮窗顶部的细横幅：只有 26pt，App 内容整体下移，不再被按钮压住。
     UIView *banner=[UIView new];
     banner.backgroundColor=[UIColor colorWithWhite:0.06 alpha:0.92];
@@ -894,6 +908,13 @@ void JBSTrace(NSString *step) {
     });
 }
 
+// 悬浮窗中间那个搜索钮：换一个小窗里的应用，模式不变。
+- (void)swapFloatingApp {
+    if (!self.floating || !self.first) return;
+    JBSStatus(@"动作",@"换悬浮窗应用");
+    [self showMenu];
+}
+
 - (void)noop {}
 
 /* 第二个应用启动时，系统会把第一个应用推到后台（面板变黑）。
@@ -972,7 +993,7 @@ void JBSTrace(NSString *step) {
         self.paneA.layer.borderWidth=0; self.paneA.hidden=self.collapsed;
         if (self.paneB) self.paneB.hidden=YES;
         self.divider.hidden=YES; self.resizeHandle.hidden=YES; self.resizeHandleLeft.hidden=YES;
-        self.banner.hidden=YES;
+        self.banner.hidden=YES; self.swapButton.hidden=YES;
         self.grip.hidden=YES; self.bar.hidden=YES;
         self.closeButton.hidden=self.collapsed; self.killButton.hidden=self.collapsed;
         self.closeButton.frame=CGRectMake(usable.x+usable.w-34, usable.y+6, 28, 28);
@@ -994,33 +1015,39 @@ void JBSTrace(NSString *step) {
         self.divider.hidden=YES;
         self.resizeHandle.hidden=NO; self.resizeHandleLeft.hidden=NO;
         CGRect f=self.floatingFrame;
-        self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-42,CGRectGetMaxY(f)-42,42,42);
-        self.resizeHandleLeft.frame=CGRectMake(CGRectGetMinX(f),CGRectGetMaxY(f)-42,42,42);
+        // 缩放柄贴死在两个下角，触摸区 56pt。
+        self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-56,CGRectGetMaxY(f)-56,56,56);
+        self.resizeHandleLeft.frame=CGRectMake(CGRectGetMinX(f),CGRectGetMaxY(f)-56,56,56);
         [self.stage bringSubviewToFront:self.resizeHandle];
         [self.stage bringSubviewToFront:self.resizeHandleLeft];
-        // 顶部细横幅（32pt）：App 内容从横幅下面开始，按钮不再压住 App 自己的顶栏。
-        self.banner.hidden=self.collapsed;
-        self.banner.frame=CGRectMake(0,0,f.size.width,32);
-        self.banner.layer.cornerRadius=22;
-        self.banner.layer.cornerCurve=kCACornerCurveContinuous;
-        self.banner.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner;
-        [self.paneA bringSubviewToFront:self.banner];
+        // 窗内不再放任何按钮：横幅和拖动条都收起来，App 画面完整铺满。
+        self.banner.hidden=YES;
         self.grip.hidden=YES;
-        self.closeButton.hidden=self.collapsed; self.killButton.hidden=self.collapsed;
         self.paneA.hidden=self.collapsed;
         self.bar.hidden=YES;
-        self.closeButton.frame=CGRectMake(CGRectGetMaxX(f)-6-24, CGRectGetMinY(f)+4, 24, 24);
-        self.closeButton.layer.cornerRadius=12;
-        self.closeButton.backgroundColor=[UIColor colorWithWhite:1 alpha:0.16];
+        // 三个小圆钮浮在窗口上沿外面：左=结束进程，中=换应用，右=关闭。
+        CGFloat bs=26;
+        CGFloat by=CGRectGetMinY(f)-bs-6;
+        if (by < usable.y) by=usable.y;      // 顶到状态栏就贴着放
+        self.killButton.frame=CGRectMake(CGRectGetMinX(f), by, bs, bs);
+        self.closeButton.frame=CGRectMake(CGRectGetMaxX(f)-bs, by, bs, bs);
+        self.swapButton.frame=CGRectMake(CGRectGetMidX(f)-bs/2, by, bs, bs);
+        for (UIButton *b in @[self.killButton,self.closeButton,self.swapButton]) {
+            b.layer.cornerRadius=bs/2;
+            b.backgroundColor=[UIColor colorWithWhite:0 alpha:0.55];
+            b.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+            b.hidden=self.collapsed;
+        }
         [self.closeButton setTitle:@"✕" forState:UIControlStateNormal];
-        self.closeButton.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
-        self.killButton.frame=CGRectMake(CGRectGetMaxX(f)-6-24-6-24, CGRectGetMinY(f)+4, 24, 24);
-        self.killButton.layer.cornerRadius=12;
-        self.killButton.backgroundColor=[UIColor colorWithWhite:1 alpha:0.16];
+        [self.closeButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
-        self.killButton.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+        [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
+        [self.swapButton setTitle:@"⌕" forState:UIControlStateNormal];
+        [self.swapButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        self.swapButton.hidden=self.collapsed;
         [self.stage bringSubviewToFront:self.closeButton];
         [self.stage bringSubviewToFront:self.killButton];
+        [self.stage bringSubviewToFront:self.swapButton];
         self.bar.enabled=NO;
     } else if (self.floating) {
         self.paneA.frame=cg(JBSUsableRect(bounds,flush));
@@ -1028,10 +1055,10 @@ void JBSTrace(NSString *step) {
         if (self.paneB) self.paneB.frame=self.floatingFrame;
         self.paneB.layer.cornerRadius=14;
         self.divider.hidden=YES; self.resizeHandle.hidden=NO; self.resizeHandleLeft.hidden=NO;
-        self.banner.hidden=YES;
+        self.banner.hidden=YES; self.swapButton.hidden=YES;
         CGRect f=self.floatingFrame;
-        self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-42,CGRectGetMaxY(f)-42,42,42);
-        self.resizeHandleLeft.frame=CGRectMake(CGRectGetMinX(f),CGRectGetMaxY(f)-42,42,42);
+        self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-56,CGRectGetMaxY(f)-56,56,56);
+        self.resizeHandleLeft.frame=CGRectMake(CGRectGetMinX(f),CGRectGetMaxY(f)-56,56,56);
         [self.stage bringSubviewToFront:self.resizeHandle];
         [self.stage bringSubviewToFront:self.resizeHandleLeft];
         self.grip.hidden=YES;
@@ -1057,7 +1084,7 @@ void JBSTrace(NSString *step) {
         self.paneA.layer.cornerRadius=12; self.paneA.layer.cornerCurve=kCACornerCurveContinuous;
         self.paneB.layer.cornerRadius=12; self.paneB.layer.cornerCurve=kCACornerCurveContinuous;
         self.resizeHandle.hidden=YES; self.resizeHandleLeft.hidden=YES;
-        self.banner.hidden=YES;
+        self.banner.hidden=YES; self.swapButton.hidden=YES;
         self.grip.hidden=YES;
         self.closeButton.frame=CGRectMake(usable.x+usable.w-34, usable.y+6, 28, 28);
         self.closeButton.layer.cornerRadius=14;
@@ -1083,7 +1110,7 @@ void JBSTrace(NSString *step) {
     // 0.2.0：scene 由我们自己创建，直接把面板尺寸作为 scene 的 frame 下发，
     // 应用会按面板真实尺寸重新布局，不再用 transform 缩放整幅画面。
     NSArray<UIView *> *panes = self.paneB ? @[self.paneA,self.paneB] : @[self.paneA];
-    BOOL bannerInset = (self.floating && !self.second && !self.soloPane && !self.collapsed);
+    BOOL bannerInset = NO;   // 按钮已经挪到窗外围，App 画面整块铺满
     for (UIView *pane in panes) {
         JBSHostedApp *hosted=pane==self.paneA ? self.first : self.second;
         hosted.view.transform=CGAffineTransformIdentity;
@@ -1372,7 +1399,7 @@ void JBSTrace(NSString *step) {
     self.collapseTag=nil; self.exitBar=nil; self.exitHot=nil;
     self.collapsed=NO; self.soloPane=NO; self.liveDrag=NO; self.swipeExitFired=NO;
     self.statusFill=nil; self.dividerPill=nil; self.resizeHandle=nil; self.resizeHandleLeft=nil;
-    self.banner=nil; self.divider=nil; self.grip=nil;
+    self.banner=nil; self.divider=nil; self.grip=nil; self.swapButton=nil;
     self.riskConfirmed=NO;
     BOOL restored=JBSCleanupFinishSession(&_session,token,firstStopped,secondStopped);
     self.recoveryFailed=!restored;
