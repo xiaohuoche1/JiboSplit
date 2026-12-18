@@ -248,7 +248,11 @@ static NSString *const kGuideShownKey=@"GuideShown";
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)showGuide {
-    [self showGuideText:@"1. 呼出：屏幕边缘那条细短柄往屏幕里轻扫；长按可左右换边，上下拖可调高度。\n\n2. 上下分屏：面板里依次点两个应用，自动上下分屏。中间分隔条按住拖动调比例，双击回对半，拖到最上或最下退出那一侧。\n\n3. 悬浮小窗：面板顶部切到「小窗」，点一个应用即以小窗浮起。按住顶部横幅拖动，右下角小三角缩放，贴边收起成小标签，点一下还原。\n\n4. 顶栏四个钮：结束（杀掉应用进程）、搜索（弹出搜索框，点结果直接以小窗打开）、全屏（当前面板切成该应用全屏）、关闭（结束分屏）。\n\n5. 退出：底部小白条上滑，或点顶栏关闭。\n\n6. 微信、美团众包这类强校验应用只支持「切换模式」：分屏里是占位卡片，点卡片切到它全屏，回来点屏幕右边的白色「分屏」胶囊。"];
+    [self showGuideText:@"1. 呼出：屏幕边缘那条细短柄往屏幕里轻扫；长按可左右换边，上下拖可调高度。\n\n2. 上下分屏：面板里依次点两个应用，自动上下分屏。中间分隔条按住拖动调比例，双击回对半，拖到最上或最下退出那一侧。\n\n3. 悬浮小窗：面板顶部切到「小窗」，点一个应用即以小窗浮起。按住顶部横幅拖动，右下角小三角缩放，贴边收起成小标签，点一下还原。\n\n4. 顶栏：上下分屏是四颗（交换 / 悬浮 / 全屏 / 关闭）；悬浮小窗是四颗（结束 / 搜索 / 全屏 / 关闭）。搜索会直接弹出搜索框，点结果即以小窗打开。\n\n5. 退出：底部小白条上滑，或点顶栏关闭。\n\n6. 微信、美团众包这类强校验应用只支持「切换模式」：分屏里是占位卡片，点卡片切到它全屏，回来点屏幕右边的白色「分屏」胶囊。
+
+7. 横屏会自动切成左右分屏；键盘弹出时分屏整块上收、小窗上移。
+
+8. 长按边缘短柄可以「继续上次分屏」，或换到另一边。"];
 }
 - (void)showPopupGuide {
     [self showGuideText:@"「这个应用可能让桌面重启」\n它在私有分屏里会崩，建议改用小窗，或点卡片切到全屏用。\n\n「上次就是它把桌面带崩的」\n上一次分屏没正常结束，桌面被重启了。可以换应用，或点「仍然再试一次」。\n\n「恢复仍未完成」\n上一次的私有场景没清理干净，先别新建分屏，点「重试恢复」，一直失败就关掉那两个应用、必要时重启桌面。\n\n「切换模式」角标\n这个应用只能在切过去 / 切回来之间切换，不能在分屏里并排显示。\n\n「无法启动」\n系统拒绝了启动请求，用 Filza 看 /var/mobile/Library/JiboSplit/trace.log 最后几行。"];
@@ -261,6 +265,30 @@ static NSString *const kGuideShownKey=@"GuideShown";
                              CFSTR("com.jiboteng.split"));
     CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
     [self showPopupGuide];
+}
+// 直接把 trace.log 最后 200 行摊在这里，省得再去开 Filza。
+- (void)showLog {
+    if (self.presentedViewController) return;
+    NSString *path=@"/var/mobile/Library/JiboSplit/trace.log";
+    NSString *text=[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    if (!text.length) text=@"还没有日志。分屏用一次之后这里就会有记录。";
+    NSArray<NSString *> *lines=[text componentsSeparatedByString:@"\n"];
+    if (lines.count>200) lines=[lines subarrayWithRange:NSMakeRange(lines.count-200,200)];
+    NSString *shown=[lines componentsJoinedByString:@"\n"];
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"运行日志"
+                                                                 message:nil
+                                                          preferredStyle:UIAlertControllerStyleAlert];
+    UITextView *tv=[[UITextView alloc] initWithFrame:CGRectMake(0,0,268,300)];
+    tv.text=shown;
+    tv.editable=NO;
+    tv.font=[UIFont monospacedSystemFontOfSize:9.5 weight:UIFontWeightRegular];
+    tv.backgroundColor=UIColor.clearColor;
+    [alert setValue:tv forKey:@"accessoryView"];
+    [alert addAction:[UIAlertAction actionWithTitle:@"复制" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        UIPasteboard.generalPasteboard.string=shown;
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)showSponsor { showSponsor(self,_cmd); }
 - (void)closeSponsorPanel { closeSponsor(self,_cmd); }

@@ -36,7 +36,7 @@ ok(info['CFBundleExecutable']=='JBSplitPrefs','bundle declares its executable')
 ok(info['NSPrincipalClass']==e['detail']==m.PREFS_CLASS=='JBSplitPrefsController','class names consistent')
 ok(page['title']==e['label']=='季伯分屏','name consistent')
 ok('Name: 季伯分屏\n' in m.CONTROL,'package name exact')
-ok(m.DEBIAN_VERSION=='0.3.1' and m.FILE_VERSION=='0.3.1' and info['CFBundleVersion']=='11','release version')
+ok(m.DEBIAN_VERSION=='0.4.0' and m.FILE_VERSION=='0.4.0' and info['CFBundleVersion']=='12','release version')
 ok(e['icon']=='JBSplitIcon-v4.png','cache-busting unique icon name')
 ok('entrydir/name' in (p/'generate_metadata.py').read_text(),'icons in source dir and bundle')
 for asset,suffix,size,digest in m.ICONS:
@@ -45,8 +45,8 @@ for asset,suffix,size,digest in m.ICONS:
     ok(int.from_bytes(data[16:20],'big')==int.from_bytes(data[20:24],'big')==size,asset+' exact px')
 switches=[r for r in page['items'] if r.get('cell')=='PSSwitchCell']
 switches={r['key']:r['default'] for r in switches}
-ok(switches=={'Enabled':False,'FullScreenRender':True,'CornerSwipe':True,'SwipeEdgeRight':True,'BottomSwipeExit':True},'switch set/defaults')
-ok({r['action'] for r in page['items'] if r.get('cell')=='PSButtonCell'}=={'showSponsor','joinQQGroup','showGuide','showPopupGuide'},'support actions retained')
+ok(switches=={'Enabled':False,'FullScreenRender':True,'CornerSwipe':True,'SwipeEdgeRight':True,'BottomSwipeExit':True,'DividerHidePill':False},'switch set/defaults')
+ok({r['action'] for r in page['items'] if r.get('cell')=='PSButtonCell'}=={'showSponsor','joinQQGroup','showGuide','showPopupGuide','showLog'},'support actions retained')
 ok(not any(r.get('id')=='statusGroup' for r in page['items']),'runtime status group removed')
 pick=(p/'Sources/JBSAppPicker.m').read_text()
 ok('Sources/JBSAppPicker.m' in make,'picker compiled into runtime')

@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.3.1";
+static NSString *const JBSBuildTag = @"0.4.0";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -185,6 +185,8 @@ void JBSTrace(NSString *step) {
 @property(nonatomic) UIButton *fullButton;        // 悬浮窗外围：当前面板切到全屏
 @property(nonatomic) UIView *banner;       // 悬浮窗顶部的细横幅（拖动 + 按钮位）
 @property(nonatomic) UIView *splitShell;       // 上下分屏整块（横幅+两个面板），圆角只圆在外层
+@property(nonatomic) NSTimer *keyboardTimer;
+@property(nonatomic) CGFloat keyboardInset;
 @property(nonatomic) BOOL riskConfirmed;
 @property(nonatomic) BOOL swipeExitFired;
 @property(nonatomic) UIPanGestureRecognizer *swipeUpExit;   // 挂在窗口上，pane 吃掉触摸也能收到
@@ -336,7 +338,12 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     // 尺寸按屏幕缩放：小屏不显得粗，大屏不显得细。
     CGFloat scale=MIN(w.bounds.size.width, w.bounds.size.height)/844.0;
     scale=MAX(0.9, MIN(1.25, scale));
-    CGFloat hotH=140*scale, hotW=44*scale;
+    CGFloat handleLen=140;
+    id hl=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("ShortHandleLength"),
+                                                          CFSTR("com.jiboteng.split"));
+    if ([hl respondsToSelector:@selector(doubleValue)]) handleLen=[hl doubleValue];
+    handleLen=JBSClamp(handleLen,60,220);
+    CGFloat hotH=handleLen*scale, hotW=44*scale;
     CGFloat centerY=[self swipeHandleY];
     CGRect hotFrame = rightEdge ? CGRectMake(w.bounds.size.width-hotW, centerY-hotH/2, hotW, hotH)
                                 : CGRectMake(0, centerY-hotH/2, hotW, hotH);
@@ -436,6 +443,19 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     // 桌面上不放任何按钮，呼出只走边缘短柄。
     self.launcher.hidden = YES;
     self.launcher.userInteractionEnabled = NO;
+}
+
+- (void)startKeyboardWatch {
+    if (self.keyboardTimer) return;
+    __weak typeof(self) weak=self;
+    NSTimer *t=[NSTimer timerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer){
+        typeof(self) s=weak; if (!s) return;
+        if (!s.stage) return;
+        CGFloat kb=[s keyboardOverlap];
+        if (fabs(kb-s.keyboardInset) > 1.0) { s.keyboardInset=kb; [s layoutStage]; }
+    }];
+    self.keyboardTimer=t;
+    [NSRunLoop.mainRunLoop addTimer:t forMode:NSRunLoopCommonModes];
 }
 
 - (void)startPlaceTimer {
@@ -934,6 +954,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     if (!self.first.borrowed) JBSSceneGateTrack(a);
     if (b.length && !self.second.borrowed) JBSSceneGateTrack(b);
     // 先把两个进程都叫醒：它们会并行启动，建 scene 时就不用一个个等冷启动。
+    [self startKeyboardWatch];
     [self.first prepareProcess];
     if (self.second) [self.second prepareProcess];
     // 借用模式由系统启动，这里不做"提前拉进程"，否则系统不会为它建正规 scene。
@@ -1416,6 +1437,20 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
 }
 - (void)systemOverlayWillShow:(NSNotification *)note { self.stage.hidden = YES; }
 - (void)systemOverlayDidHide:(NSNotification *)note { self.stage.hidden = NO; }
+// 系统键盘是 SpringBoard 自己的窗口，我们的私有场景收不到键盘通知，只能从窗口层级上看。
+- (CGFloat)keyboardOverlap {
+    CGFloat overlap=0;
+    CGFloat screenH=self.window.bounds.size.height;
+    for (UIWindow *w in UIApplication.sharedApplication.windows) {
+        if (w==self.window || w.hidden || w.alpha<0.02) continue;
+        NSString *cls=NSStringFromClass(w.class);
+        if (![cls containsString:@"Keyboard"] && ![cls containsString:@"InputSet"]) continue;
+        CGFloat o=CGRectGetMaxY(self.window.bounds)-CGRectGetMinY(w.frame);
+        if (o>60 && o<screenH*0.62) overlap=MAX(overlap,o);
+    }
+    return overlap;
+}
+
 // 分屏/小窗统一的圆角半径，设置页可调（8–26，默认 20）。
 - (CGFloat)splitCornerRadius {
     CGFloat r = 20;
@@ -1494,6 +1529,12 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     } else if (self.floating && !self.second) {
         // 单应用悬浮：窗口按屏幕比例自适应，按住顶部条即可拖动，右下角缩放。
         self.floatingFrame=[self fitFloating:self.floatingFrame];
+        if (self.keyboardInset>0) {
+            CGRect ff=self.floatingFrame;
+            CGFloat kbTop=self.stage.bounds.size.height-self.keyboardInset;
+            if (CGRectGetMaxY(ff) > kbTop) ff.origin.y=MAX(usable.y, kbTop-ff.size.height);
+            self.floatingFrame=ff;
+        }
         self.paneA.frame=self.floatingFrame;
         self.paneA.layer.cornerRadius=[self splitCornerRadius];
         self.paneA.layer.cornerCurve=kCACornerCurveContinuous;
@@ -1592,13 +1633,18 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         self.killButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
         [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
     } else {
-        // 上下分屏：横幅和两块面板装进同一个圆角容器，轮廓完全一致，不会有缺角漏白。
-        CGFloat barH=38;
+        // 分屏：横幅和两块面板装进同一个圆角容器，轮廓完全一致，不会有缺角漏白。
+        // 竖屏上下分，横屏自动改成左右分 —— 横屏高度不够，上下分每块只剩一百多点。
+        BOOL landscape=(bounds.w > bounds.h);
+        CGFloat barH=landscape ? 32 : 38;
         JBSInsets splitSafe=safe; splitSafe.top+=barH;
         JBSLayout layout=JBSSplitLayout(bounds,splitSafe,self.ratio,10);
 
         JBSInsets immersive=safe; immersive.top-=toolbar;   // 顶栏上提，贴着状态栏底沿，不留桌面缝
         JBSRect whole=JBSUsableRect(bounds,immersive);
+        // 键盘顶上来时整块上收，别让输入框被盖住。
+        CGFloat kbOverlap=[self keyboardOverlap];
+        if (kbOverlap>0) whole.h=MAX(180, whole.h-kbOverlap);
         CGFloat shellR=[self splitCornerRadius];
         UIView *shell=self.splitShell;
         if (!shell) {
@@ -1620,7 +1666,20 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         if (self.paneB) [self ensureParent:self.paneB under:shell];
 
         CGFloat shellW=whole.w, shellY=whole.y;
-        CGFloat firstH=layout.first.h, divH=layout.divider.h, secondH=layout.second.h;
+        CGFloat innerH=MAX(80, whole.h-barH);
+        CGRect fa, fb, dv;
+        if (landscape) {
+            CGFloat dw=10;
+            CGFloat w1=(shellW-dw)*JBSClamp(self.ratio,0.2,0.8);
+            fa=CGRectMake(0,barH,w1,innerH);
+            dv=CGRectMake(w1,barH,dw,innerH);
+            fb=CGRectMake(w1+dw,barH,MAX(1,shellW-w1-dw),innerH);
+        } else {
+            CGFloat firstH=layout.first.h, divH=layout.divider.h;
+            fa=CGRectMake(0,barH,shellW,firstH);
+            dv=CGRectMake(0,barH+firstH,shellW,divH);
+            fb=CGRectMake(0,barH+firstH+divH,shellW,MAX(1,innerH-firstH-divH));
+        }
 
         self.banner.hidden=self.collapsed;
         self.banner.frame=CGRectMake(0, 0, shellW, barH);
@@ -1628,26 +1687,30 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         self.banner.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|
                                        kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
 
-        // 上块：四角全直，紧贴横幅和分隔条。
-        self.paneA.frame=CGRectMake(0, barH, shellW, firstH);
+        // 上块 / 左块：四角全直，紧贴横幅和分隔条。
+        self.paneA.frame=fa;
         self.paneA.layer.cornerRadius=0;
         self.paneA.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|
                                       kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
         self.paneA.hidden=self.collapsed;
 
-        // 分隔条：满宽、直角，两侧不再留缝。
-        self.divider.frame=CGRectMake(0, barH+firstH, shellW, divH);
+        // 分隔条：直角，两侧不留缝；横屏时竖着放。
+        self.divider.frame=dv;
         self.divider.hidden=NO;
         self.divider.layer.cornerRadius=0;
         if (self.dividerPill) {
-            self.dividerPill.frame=CGRectMake((shellW-40)/2, (divH-4)/2, 40, 4);
+            if (landscape) self.dividerPill.frame=CGRectMake((dv.size.width-4)/2,(dv.size.height-40)/2,4,40);
+            else self.dividerPill.frame=CGRectMake((dv.size.width-40)/2,(dv.size.height-4)/2,40,4);
+            id hidePill=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("DividerHidePill"),
+                                                                        CFSTR("com.jiboteng.split"));
+            self.dividerPill.hidden=(hidePill && [hidePill boolValue]);
             [self.divider bringSubviewToFront:self.dividerPill];
         }
         [shell bringSubviewToFront:self.divider];
 
-        // 下块：只圆最底部两角，容器已经负责外面的轮廓。
+        // 下块 / 右块：直角，轮廓由容器负责。
         if (self.paneB) {
-            self.paneB.frame=CGRectMake(0, barH+firstH+divH, shellW, secondH);
+            self.paneB.frame=fb;
             self.paneB.layer.cornerRadius=0;
             self.paneB.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|
                                           kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
@@ -1786,8 +1849,11 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
 }
 - (void)dragDivider:(UIPanGestureRecognizer *)g {
     CGPoint delta=[g translationInView:self.stage];
-    double h=MAX(1,self.stage.bounds.size.height-[self safe].top-10);
-    self.ratio=JBSClamp(self.ratio+delta.y/h,.04,.96);
+    BOOL land=self.stage.bounds.size.width > self.stage.bounds.size.height;
+    double span=land ? MAX(1,self.stage.bounds.size.width-10)
+                     : MAX(1,self.stage.bounds.size.height-[self safe].top-10);
+    double d=land ? delta.x : delta.y;
+    self.ratio=JBSClamp(self.ratio+d/span,.04,.96);
     [g setTranslation:CGPointZero inView:self.stage];
     self.liveDrag=(g.state!=UIGestureRecognizerStateEnded && g.state!=UIGestureRecognizerStateCancelled);
     if (g.state==UIGestureRecognizerStateEnded) {
@@ -2168,6 +2234,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
     self.statusFill=nil; self.dividerPill=nil; self.resizeHandle=nil; self.resizeHandleLeft=nil;
     self.banner=nil; self.divider=nil; self.grip=nil; self.swapButton=nil;
     self.orderButton=nil; self.floatButton=nil; self.splitShell=nil;
+    [self.keyboardTimer invalidate]; self.keyboardTimer=nil; self.keyboardInset=0;
     if (self.swipeUpExit) { [self.window removeGestureRecognizer:self.swipeUpExit]; self.swipeUpExit=nil; }
     self.riskConfirmed=NO;
     BOOL restored=JBSCleanupFinishSession(&_session,token,firstStopped,secondStopped);
