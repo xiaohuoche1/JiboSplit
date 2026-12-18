@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.8";
+static NSString *const JBSBuildTag = @"0.2.9";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -175,6 +175,8 @@ void JBSTrace(NSString *step) {
 @property(nonatomic) UIView *dividerPill;    // 分隔条中间的小抓手
 @property(nonatomic) UIView *resizeHandle;        // 右下角缩放
 @property(nonatomic) UIView *resizeHandleLeft;    // 左下角缩放
+@property(nonatomic) UIButton *orderButton;      // 分屏顶栏：交换上下
+@property(nonatomic) UIButton *floatButton;      // 分屏顶栏：转悬浮小窗
 @property(nonatomic) UIButton *swapButton;        // 悬浮窗外围中间：换应用
 @property(nonatomic) UIButton *fullButton;        // 悬浮窗外围：当前面板切到全屏
 @property(nonatomic) UIView *banner;       // 悬浮窗顶部的细横幅（拖动 + 按钮位）
@@ -1007,11 +1009,8 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     UIPanGestureRecognizer *divPan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragDivider:)];
     divPan.maximumNumberOfTouches=1;
     [self.divider addGestureRecognizer:divPan];
-    UITapGestureRecognizer *divTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dividerMenu:)];
-    [self.divider addGestureRecognizer:divTap];
     UITapGestureRecognizer *divDouble=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(resetDivider:)];
     divDouble.numberOfTapsRequired=2;
-    [divTap requireGestureRecognizerToFail:divDouble];
     [self.divider addGestureRecognizer:divDouble];
     // 中间那颗小抓手，比线亮一点，方便看清位置。
     self.dividerPill=[UIView new];
@@ -1045,6 +1044,20 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     self.fullButton.layer.cornerRadius=11;
     self.fullButton.hidden=YES;
     [self.stage addSubview:self.fullButton];
+    self.orderButton=[self button:@"交换" action:@selector(swapPanes)];
+    [self.orderButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    self.orderButton.titleLabel.font=[UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
+    self.orderButton.backgroundColor=[UIColor colorWithWhite:1 alpha:0.13];
+    self.orderButton.layer.cornerRadius=13;
+    self.orderButton.hidden=YES;
+    [self.stage addSubview:self.orderButton];
+    self.floatButton=[self button:@"悬浮" action:@selector(toggleMode)];
+    [self.floatButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    self.floatButton.titleLabel.font=[UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
+    self.floatButton.backgroundColor=[UIColor colorWithWhite:1 alpha:0.13];
+    self.floatButton.layer.cornerRadius=13;
+    self.floatButton.hidden=YES;
+    [self.stage addSubview:self.floatButton];
     self.swapButton=[self button:@"搜索" action:@selector(searchToFloat)];
     [self.swapButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     self.swapButton.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
@@ -1365,6 +1378,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
 - (void)layoutStage {
     if (!self.stage) return;
     self.splitShell.hidden=YES;
+    self.orderButton.hidden=YES; self.floatButton.hidden=YES;
     // 离开上下分屏时把子视图搬回舞台：容器只是分屏模式的外壳。
     if (self.floating || self.soloPane) {
         [self ensureParent:self.banner under:self.stage];
@@ -1586,13 +1600,13 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         self.grip.hidden=YES;
 
         // 四个胶囊贴在横幅里，绝对坐标 = 容器原点 + 相对位置。
-        CGFloat bgap2=10;
-        CGFloat bsz=MIN(58,(shellW-24-bgap2*3)/4.0);
+        CGFloat bgap2=9;
+        CGFloat bsz=MIN(58,(shellW-20-bgap2*4)/5.0);
         CGFloat bh2=MIN(26,barH-10);
-        CGFloat total=bsz*4+bgap2*3;
+        CGFloat total=bsz*5+bgap2*4;
         CGFloat bx=whole.x+(shellW-total)/2;
         CGFloat bcy=shellY+(barH-bh2)/2;
-        NSArray<UIButton *> *btns=@[self.killButton,self.swapButton,self.fullButton,self.closeButton];
+        NSArray<UIButton *> *btns=@[self.orderButton,self.floatButton,self.swapButton,self.fullButton,self.closeButton];
         for (NSUInteger i=0;i<btns.count;i++) {
             UIButton *b=btns[i];
             b.frame=CGRectMake(bx+i*(bsz+bgap2), bcy, bsz, bh2);
@@ -1603,11 +1617,13 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
             [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
             [self.stage bringSubviewToFront:b];
         }
-        [self.killButton setTitle:@"结束" forState:UIControlStateNormal];
-        [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
+        [self.orderButton setTitle:@"交换" forState:UIControlStateNormal];
+        [self.floatButton setTitle:@"悬浮" forState:UIControlStateNormal];
         [self.swapButton setTitle:@"搜索" forState:UIControlStateNormal];
         [self.fullButton setTitle:@"全屏" forState:UIControlStateNormal];
         [self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];
+        // 分屏时"结束"胶囊不再单独占位，结束就是关闭。
+        self.killButton.hidden=YES;
     }
     // 底部小白条只在分屏/单侧铺满时出现，悬浮小窗时让开桌面。
     BOOL swipeExit=CFPreferencesGetAppBooleanValue(CFSTR("BottomSwipeExit"),CFSTR("com.jiboteng.split"),NULL);
@@ -1743,21 +1759,6 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
 }
 
 // 单击分隔条：弹出“交换 / 转小窗 / 结束分屏”。
-- (void)dividerMenu:(UITapGestureRecognizer *)g {
-    if (g.state!=UIGestureRecognizerStateEnded || !self.second) return;
-    __weak typeof(self) weakSelf = self;
-    [JBSNotice showIn:self.stage
-                title:@"分屏操作"
-              message:[NSString stringWithFormat:@"%@  ⇅  %@",
-                       JBSAppDisplayName(self.first.bundleID),
-                       JBSAppDisplayName(self.second.bundleID)]
-              actions:@[@{@"title":@"交换上下",@"handler":^{ [weakSelf swapPanes]; }},
-                        @{@"title":self.floating ? @"转上下分屏" : @"转悬浮小窗",
-                          @"handler":^{ [weakSelf toggleMode]; }},
-                        @{@"title":@"结束分屏",@"destructive":@YES,@"handler":^{ [weakSelf closeSession]; }},
-                        @{@"title":@"取消",@"cancel":@YES}]];
-}
-
 // 把面板里的应用用系统原生方式全屏打开：只有原生前台场景，键盘才会弹。
 - (void)openPaneNatively:(JBSHostedApp *)hosted {
     if (!hosted) return;
@@ -2077,6 +2078,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
     self.collapsed=NO; self.soloPane=NO; self.liveDrag=NO; self.swipeExitFired=NO;
     self.statusFill=nil; self.dividerPill=nil; self.resizeHandle=nil; self.resizeHandleLeft=nil;
     self.banner=nil; self.divider=nil; self.grip=nil; self.swapButton=nil;
+    self.orderButton=nil; self.floatButton=nil; self.splitShell=nil;
     if (self.swipeUpExit) { [self.window removeGestureRecognizer:self.swipeUpExit]; self.swipeUpExit=nil; }
     self.riskConfirmed=NO;
     BOOL restored=JBSCleanupFinishSession(&_session,token,firstStopped,secondStopped);
