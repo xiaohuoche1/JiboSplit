@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha51";
+static NSString *const JBSBuildTag = @"0.2.0-alpha52";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -646,6 +646,46 @@ void JBSTrace(NSString *step) {
             } @catch (id ignored) {}
         }
     }
+    // UIApplication 的私有启动口（桌面进程里可用）。
+    Class appCls=NSClassFromString(@"UIApplication");
+    if (appCls) {
+        id shared=((id (*)(id, SEL))objc_msgSend)((id)appCls, NSSelectorFromString(@"sharedApplication"));
+        SEL launchSel=NSSelectorFromString(@"launchApplicationWithIdentifier:suspended:");
+        if (shared && [shared respondsToSelector:launchSel]) {
+            @try {
+                ((void (*)(id, SEL, id, BOOL))objc_msgSend)(shared, launchSel, bundle, NO);
+                JBSTrace([NSString stringWithFormat:@"启动 %@ 走 UIApplication launchApplication", bundle]);
+                return YES;
+            } @catch (id ignored) {}
+        }
+    }
+    // 模拟点桌面图标：SBIconController 是最贴近"人点一下"的路径。
+    Class iconCtrlClass=NSClassFromString(@"SBIconController");
+    if (iconCtrlClass && [iconCtrlClass respondsToSelector:NSSelectorFromString(@"sharedInstance")]) {
+        id iconCtrl=((id (*)(id, SEL))objc_msgSend)((id)iconCtrlClass, NSSelectorFromString(@"sharedInstance"));
+        id model=nil;
+        @try { model=[iconCtrl valueForKey:@"model"]; } @catch (id ignored) {}
+        id icon=nil;
+        if (model && [model respondsToSelector:NSSelectorFromString(@"applicationIconForBundleIdentifier:")])
+            @try {
+                icon=((id (*)(id, SEL, id))objc_msgSend)(model,
+                        NSSelectorFromString(@"applicationIconForBundleIdentifier:"), bundle);
+            } @catch (id ignored) {}
+        if (icon) {
+            for (NSString *name in @[@"_launchAppForIcon:", @"launchIcon:", @"_launchAppForIcon:animated:"]) {
+                SEL sel=NSSelectorFromString(name);
+                if (![iconCtrl respondsToSelector:sel]) continue;
+                @try {
+                    if ([name hasSuffix:@"animated:"])
+                        ((void (*)(id, SEL, id, BOOL))objc_msgSend)(iconCtrl, sel, icon, NO);
+                    else
+                        ((void (*)(id, SEL, id))objc_msgSend)(iconCtrl, sel, icon);
+                    JBSTrace([NSString stringWithFormat:@"启动 %@ 走 SBIconController %@", bundle, name]);
+                    return YES;
+                } @catch (id ignored) {}
+            }
+        }
+    }
     // FBSOpenApplicationService：系统服务层，失败会回错误而不是静默。
     Class svcClass=NSClassFromString(@"FBSOpenApplicationService");
     if (svcClass) {
@@ -701,7 +741,7 @@ void JBSTrace(NSString *step) {
 - (void)launchNativeApp:(NSString *)app other:(NSString *)other {
     JBSStatus(@"动作",[NSString stringWithFormat:@"%@ 走系统原生窗格", JBSAppDisplayName(app)]);
     if (![self openAppAnyWay:app]) {
-        [self showError:[NSString stringWithFormat:@"%@ 无法启动。", JBSAppDisplayName(app)]];
+        [self showError:[NSString stringWithFormat:@"%@ 无法启动（四个系统入口都被拒）。可在 Filza 打开 /var/mobile/Library/JiboSplit/trace.log 看具体卡在哪条。", JBSAppDisplayName(app)]];
         return;
     }
 
@@ -1553,9 +1593,6 @@ void JBSTrace(NSString *step) {
               actions:@[@{@"title":@"交换上下",@"handler":^{ [weakSelf swapPanes]; }},
                         @{@"title":self.floating ? @"转上下分屏" : @"转悬浮小窗",
                           @"handler":^{ [weakSelf toggleMode]; }},
-                        @{@"title":@"全屏输入（键盘可用）",@"handler":^{
-                            [weakSelf openPaneNatively:weakSelf.first];
-                        }},
                         @{@"title":@"结束分屏",@"destructive":@YES,@"handler":^{ [weakSelf closeSession]; }},
                         @{@"title":@"取消",@"cancel":@YES}]];
 }

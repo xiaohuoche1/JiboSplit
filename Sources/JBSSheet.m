@@ -106,6 +106,22 @@
     return sheet;
 }
 
+// 自绘键盘只能打字母，所以把中文名转成拼音一起匹配：打 gaode / gddt 都能搜到"高德地图"。
+static NSString *JBSPinyinFor(NSString *text) {
+    if (!text.length) return @"";
+    NSMutableString *mutable = [text mutableCopy];
+    CFStringTransform((__bridge CFMutableStringRef)mutable, NULL, kCFStringTransformMandarinLatin, false);
+    CFStringTransform((__bridge CFMutableStringRef)mutable, NULL, kCFStringTransformStripDiacritics, false);
+    return [mutable lowercaseString];
+}
+
+static NSString *JBSInitialsFor(NSString *pinyin) {
+    NSMutableString *initials = [NSMutableString string];
+    for (NSString *word in [pinyin componentsSeparatedByString:@" "])
+        if (word.length) [initials appendString:[word substringToIndex:1]];
+    return initials;
+}
+
 #pragma mark - 构建
 
 - (UILabel *)label:(NSString *)text size:(CGFloat)size weight:(UIFontWeight)weight color:(UIColor *)color {
@@ -474,8 +490,13 @@
         NSString *name = JBSAppDisplayName(bid);
         if (!name.length || [name isEqualToString:bid]) continue;
         if (self.query.length) {
+            NSString *q = [self.query lowercaseString];
             NSString *hay = [name lowercaseString];
-            if ([hay rangeOfString:[self.query lowercaseString]].location == NSNotFound) continue;
+            NSString *pinyin = JBSPinyinFor(name);
+            BOOL hit = ([hay rangeOfString:q].location != NSNotFound)
+                    || ([pinyin rangeOfString:q].location != NSNotFound)
+                    || ([JBSInitialsFor(pinyin) rangeOfString:q].location != NSNotFound);
+            if (!hit) continue;
         }
         [rows addObject:@{@"id":bid, @"name":name}];
     }
