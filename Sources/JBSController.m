@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.4.5";
+static NSString *const JBSBuildTag = @"0.4.6";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -1620,30 +1620,33 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         self.paneA.layer.maskedCorners=kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
         self.paneA.layer.cornerRadius=19;
         [self.stage bringSubviewToFront:self.banner];
-        // 横幅左右两端各一颗贴边钮，中间四个中文胶囊。
+        // 横幅左右两端各一颗贴边钮，中间三颗中文胶囊。窗口窄的时候整体缩，不能互相压。
         CGFloat bh2=MIN(26, bh-10);
         CGFloat bcy=by+(bh-bh2)/2;
-        CGFloat sideW=MIN(30, bh2), sidePad=8;
-        self.peekLeftButton.hidden=self.collapsed;
-        self.peekRightButton.hidden=self.collapsed;
+        CGFloat sideW=MIN(30, MAX(22, bh2)), sidePad=(f.size.width>240 ? 8 : 5);
+        BOOL roomy=(f.size.width>=250);      // 太窄就把两端贴边钮收起来，先保住中间三颗
+        self.peekLeftButton.hidden=(self.collapsed || !roomy);
+        self.peekRightButton.hidden=(self.collapsed || !roomy);
         self.peekLeftButton.frame=CGRectMake(CGRectGetMinX(f)+sidePad, bcy, sideW, bh2);
         self.peekLeftButton.layer.cornerRadius=bh2/2;
         self.peekRightButton.frame=CGRectMake(CGRectGetMaxX(f)-sidePad-sideW, bcy, sideW, bh2);
         self.peekRightButton.layer.cornerRadius=bh2/2;
         [self.stage bringSubviewToFront:self.peekLeftButton];
         [self.stage bringSubviewToFront:self.peekRightButton];
-        CGFloat innerW=f.size.width-2*(sidePad*2+sideW);
-        CGFloat bgap2=10;
-        CGFloat bs=MAX(46,(innerW-bgap2*2)/3.0);      // 三颗：搜索 / 全屏 / 关闭
+        CGFloat innerW=roomy ? f.size.width-2*(sidePad*2+sideW) : f.size.width-2*8;
+        CGFloat bgap2=(innerW>190 ? 10 : 6);
+        CGFloat bs=MIN(58, MAX(34, (innerW-bgap2*2)/3.0));   // 三颗：搜索 / 全屏 / 关闭
         CGFloat total=bs*3+bgap2*2;
-        CGFloat bx=CGRectGetMinX(f)+sidePad*2+sideW+(innerW-total)/2;
+        CGFloat maxTotal=f.size.width-16;                    // 绝不允许超出横幅，避免压到两端
+        if (total > maxTotal) { bs=MAX(26,(maxTotal-bgap2*2)/3.0); total=bs*3+bgap2*2; }
+        CGFloat bx=CGRectGetMinX(f)+(f.size.width-total)/2.0;
         NSArray<UIButton *> *bannerButtons=@[self.swapButton,self.fullButton,self.closeButton];
         for (NSUInteger i=0;i<bannerButtons.count;i++) {
             UIButton *b=bannerButtons[i];
             b.frame=CGRectMake(bx+i*(bs+bgap2), bcy, bs, bh2);
             b.layer.cornerRadius=bh2/2;
             b.backgroundColor=[UIColor colorWithWhite:1 alpha:0.13];
-            b.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+            b.titleLabel.font=[UIFont systemFontOfSize:(bs<44?9.5:11) weight:UIFontWeightMedium];
             b.hidden=self.collapsed;
             [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         }
@@ -2292,7 +2295,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
     CGFloat ratio = [self floatingRatio];
     CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
     CGFloat cap = MIN(area.size.width - 8, (area.size.height - 8) / ratio);
-    CGFloat w = JBSClamp(r.size.width + (fromLeft ? -d.x : d.x), 170, cap);
+    CGFloat w = JBSClamp(r.size.width + (fromLeft ? -d.x : d.x), 220, cap);
     CGFloat newX = fromLeft ? CGRectGetMaxX(r) - w : r.origin.x;
     newX = JBSClamp(newX, area.origin.x, CGRectGetMaxX(area) - w);
     self.floatingFrame = CGRectMake(newX, r.origin.y, w, w * ratio);
