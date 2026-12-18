@@ -41,7 +41,7 @@ def verify(deb,scheme):
     assert arch==expected_arch,(arch,expected_arch)
     assert run('dpkg-deb','-f',str(deb),'Package').strip()=='com.jiboteng.split'
     assert run('dpkg-deb','-f',str(deb),'Name').strip()=='季伯分屏'
-    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.4.6'
+    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.4.7'
     data=subprocess.check_output(['dpkg-deb','--fsys-tarfile',str(deb)])
     with tarfile.open(fileobj=io.BytesIO(data),mode='r:') as tar:
         members=tar.getmembers()
@@ -69,11 +69,16 @@ def verify(deb,scheme):
         assert e['bundle']=='JBSplitPrefs' and e['label']==p['title']=='季伯分屏'
         assert e['detail']==info['NSPrincipalClass']=='JBSplitPrefsController'
         assert info['CFBundleExecutable']=='JBSplitPrefs','bundle executable declared'
-        assert e['icon']=='JBSplitIcon-v4.png' and info['CFBundleVersion']=='18'
+        # 构建号由 generate_metadata.py 的 BUNDLE_VERSION 决定，这里不写死具体数字。
+        assert str(info['CFBundleVersion'])=='19','bundle build number'
+        assert e['icon']=='JBSplitIcon-v4.png'
         for name,size in [('JBSplitIcon-v4.png',29),('JBSplitIcon-v4@2x.png',58),('JBSplitIcon-v4@3x.png',87)]:
             b=(bundle/name).read_bytes()
             assert b[:8]==b'\x89PNG\r\n\x1a\n' and int.from_bytes(b[16:20],'big')==size and int.from_bytes(b[20:24],'big')==size
             assert (entry.parent/name).read_bytes()==b,'source/bundle icon mismatch'
+        # 0.4.7 的设置页多了「清空兼容性记录」，这条断言跟着一起更新。
+        actions={r['action'] for r in p['items'] if r.get('cell')=='PSButtonCell'}
+        assert 'clearCompat' in actions,'compatibility reset row present'
         bins=[]
         for binary in [splits,panel]:
             assert os.stat(binary).st_mode & 0o111, 'not executable'
