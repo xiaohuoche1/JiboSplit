@@ -73,6 +73,7 @@
 @property(nonatomic) CGFloat cardHeight;
 @property(nonatomic) NSInteger lastLaidTabIndex;
 @property(nonatomic, copy) NSSet<NSString *> *riskySet;
+@property(nonatomic) NSMutableArray<NSString *> *picked;   // 已点选的应用，最多两个
 @end
 
 @implementation JBSSplitSheet
@@ -88,6 +89,7 @@
     sheet.favorites = favorites ?: @[];
     sheet.installed = installed ?: @[];
     sheet.pendingFirst = pendingFirst;
+    if (pendingFirst.length) [sheet.picked addObject:pendingFirst];
     sheet.tabIndex = sheet.favorites.count ? 0 : 1;
     sheet.lastLaidTabIndex = -1;
     [sheet buildUI];
@@ -296,6 +298,11 @@
 
 #pragma mark - 数据
 
+- (NSMutableArray<NSString *> *)picked {
+    if (!_picked) _picked = [NSMutableArray array];
+    return _picked;
+}
+
 - (void)reloadRows {
     NSMutableArray<NSDictionary *> *rows = [NSMutableArray array];
     NSArray<NSString *> *ids = (self.tabIndex == 0) ? self.favorites : self.installed;
@@ -343,13 +350,25 @@
     }
     NSDictionary *app = self.rows[(NSUInteger)ip.row];
     NSString *bid = app[@"id"];
-    BOOL chosen = (self.pendingFirst.length && [bid isEqualToString:self.pendingFirst]);
+    BOOL chosen = [self.picked containsObject:bid];
     BOOL risky = [self.riskySet containsObject:bid];
     NSString *name = app[@"name"];
     if (risky) name = [name stringByAppendingString:@" ⚠"];
-    if (chosen) name = [name stringByAppendingString:@"（已选）"];
     cell.textLabel.text = name;
-    cell.textLabel.textColor = chosen ? UIColor.tertiaryLabelColor : UIColor.labelColor;
+    cell.textLabel.textColor = chosen ? UIColor.systemBlueColor : UIColor.labelColor;
+    cell.textLabel.font = [UIFont systemFontOfSize:15 weight:(chosen ? UIFontWeightSemibold : UIFontWeightRegular)];
+    cell.backgroundColor = chosen ? [UIColor.systemBlueColor colorWithAlphaComponent:0.08] : UIColor.clearColor;
+    // 选中行左边缘一条蓝条，一眼看出选没选上。
+    UIView *bar = [cell.contentView viewWithTag:701];
+    if (!bar) {
+        bar = [[UIView alloc] initWithFrame:CGRectMake(0, 8, 3, 32)];
+        bar.tag = 701;
+        bar.backgroundColor = UIColor.systemBlueColor;
+        bar.layer.cornerRadius = 1.5;
+        bar.userInteractionEnabled = NO;
+        [cell.contentView addSubview:bar];
+    }
+    bar.hidden = !chosen;
 
     UIImage *icon = self.iconCache[bid];
     if (!icon) {
@@ -378,22 +397,41 @@
     NSDictionary *app = self.rows[(NSUInteger)ip.row];
     NSString *bid = app[@"id"];
     if (!bid.length) return;
-    if (self.pendingFirst.length && [bid isEqualToString:self.pendingFirst]) {
-        self.bottomHint.text = @"不能用同一个应用，请选另一个";
-        self.bottomHint.textColor = UIColor.systemRedColor;
+    if (self.floatingMode) {
+        // 悬浮小窗只要一个应用：点谁就是谁。
+        if (self.onPickApp) self.onPickApp(bid, YES);
+        [self dismiss];
         return;
     }
-    // 上下分屏第一次点击：面板不关、不重建，原地变成“再选一个”，避免闪一下。
-    if (!self.floatingMode && !self.pendingFirst.length) {
-        self.pendingFirst = bid;
+    if ([self.picked containsObject:bid]) {          // 再点一下取消
+        [self.picked removeObject:bid];
+        self.pendingFirst = self.picked.firstObject;
         [self refreshSelection];
         [self.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
-        if (self.onPendingFirst) self.onPendingFirst(bid);
+        if (self.onPendingFirst) self.onPendingFirst(self.pendingFirst);
         return;
     }
-    BOOL floating = self.floatingMode;
-    if (self.onPickApp) self.onPickApp(bid, floating);
-    [self dismiss];
+    if (self.picked.count >= 2) {                    // 已经两个了，先取消一个
+        self.bottomHint.text = @"已经选了两个，再点一下可取消";
+        self.bottomHint.textColor = UIColor.systemOrangeColor;
+        return;
+    }
+    [self.picked addObject:bid];
+    self.pendingFirst = self.picked.firstObject;
+    [self refreshSelection];
+    [self.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+    if (self.onPendingFirst) self.onPendingFirst(self.pendingFirst);
+    if (self.picked.count == 2) {
+        // 让勾选先露一下再开分屏，不然看着像没点上。
+        __weak typeof(self) weak = self;
+        NSString *b = self.picked[1];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            typeof(self) s = weak; if (!s) return;
+            if (s.picked.count < 2) return;
+            if (s.onPickApp) s.onPickApp(b, NO);
+            [s dismiss];
+        });
+    }
 }
 
 - (void)starTapped:(UIButton *)sender {
@@ -456,9 +494,11 @@
     [self.tabAllButton setTitleColor:(self.tabIndex == 1) ? UIColor.labelColor : UIColor.secondaryLabelColor
                             forState:UIControlStateNormal];
 
-    if (self.pendingFirst.length) {
-        self.subtitleLabel.text = [NSString stringWithFormat:@"已选 %@，再选一个应用",
-                                   JBSAppDisplayName(self.pendingFirst)];
+    if (self.picked.count >= 2) {
+        self.subtitleLabel.text = @"已选两个应用，正在分屏…";
+    } else if (self.picked.count == 1) {
+        self.subtitleLabel.text = [NSString stringWithFormat:@"已选 1/2：%@，再点一个应用",
+                                   JBSAppDisplayName(self.picked.firstObject)];
     } else {
         self.subtitleLabel.text = self.floatingMode ? @"选一个应用，以小窗浮在桌面上"
                                                     : @"选一个应用，和当前画面上下分屏";
