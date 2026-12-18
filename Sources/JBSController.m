@@ -1516,10 +1516,14 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
             [self.divider bringSubviewToFront:self.dividerPill];
         }
         [self.stage bringSubviewToFront:self.divider];
-        // 上面接横幅：只圆下面两角，中间严丝合缝。
-        self.paneA.layer.cornerRadius=19; self.paneA.layer.cornerCurve=kCACornerCurveContinuous;
-        self.paneA.layer.maskedCorners=kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
+        // 上一块：上接横幅、下接分隔条，四角全直角，缝隙处不会露底色。
+        self.paneA.layer.cornerRadius=0;
+        self.paneA.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|
+                                      kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
+        // 下一块：上接分隔条用直角，只圆最下面两角，和横幅上下呼应。
         self.paneB.layer.cornerRadius=19; self.paneB.layer.cornerCurve=kCACornerCurveContinuous;
+        self.paneB.layer.maskedCorners=kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
+        self.divider.layer.cornerRadius=0;
         self.resizeHandle.hidden=YES; self.resizeHandleLeft.hidden=YES;
         self.grip.hidden=YES;
         // 横幅本体：跟小窗那条一样高、一样圆角，只圆上两角。
