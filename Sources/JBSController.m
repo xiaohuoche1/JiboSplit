@@ -1074,7 +1074,7 @@ void JBSTrace(NSString *step) {
             // 上面没地方了：整扇窗往下让，横幅始终待在屏幕和安全区里。
             CGFloat dy=usable.y-by;
             f.origin.y+=dy;
-            CGFloat maxH=CGRectGetMaxY(usable)-f.origin.y;
+            CGFloat maxH=(usable.y+usable.h)-f.origin.y;
             if (maxH > 200 && f.size.height > maxH) f.size.height=maxH;
             self.paneA.frame=f;
             self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-56,CGRectGetMaxY(f)-56,56,56);
