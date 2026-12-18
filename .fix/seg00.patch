@@ -1,0 +1,76 @@
+--- a/Prefs/Prefs.m
++++ b/Prefs/Prefs.m
+@@ -248,7 +248,7 @@
+     [self presentViewController:alert animated:YES completion:nil];
+ }
+ - (void)showGuide {
+-    [self showGuideText:@"1. 呼出：屏幕边缘那条细短柄往屏幕里轻扫；长按可左右换边、可继续上次分屏，上下拖可调高度。\n\n2. 上下分屏：面板里依次点两个应用，自动上下分屏。中间分隔条按住拖动调比例，双击回对半，拖到最上或最下退出那一侧。\n\n3. 悬浮小窗：面板顶部切到「小窗」，点一个应用即以小窗浮起。按住顶部横幅拖动，右下角小三角缩放，贴边收起成小标签，点一下还原。\n\n4. 顶栏：上下分屏是四颗（交换 / 悬浮 / 全屏 / 关闭）；悬浮小窗是四颗（结束 / 搜索 / 全屏 / 关闭）。搜索会弹出搜索框，点结果直接以小窗打开。\n\n5. 退出：底部小白条上滑，或点顶栏关闭。\n\n6. 微信、美团众包这类强校验应用只支持「切换模式」：分屏里是占位卡片，点卡片切到它全屏，回来点屏幕右边的白色「分屏」胶囊。\n\n7. 横屏会自动切成左右分屏；键盘弹出时分屏整块上收、小窗上移，输入框不会被盖住。\n\n8. 圆角半径、短柄长度、分隔条抓手都可以在设置里调；出问题进「查看运行日志」。"];
++    [self showGuideText:@"1. 呼出：屏幕边缘那条细短柄往屏幕里轻扫；长按可左右换边、可继续上次分屏，上下拖可调高度。\n\n2. 上下分屏：面板里依次点两个应用，自动上下分屏。中间分隔条按住拖动调比例，双击回对半，拖到最上或最下退出那一侧。\n\n3. 悬浮小窗：面板顶部切到「小窗」，点一个应用即以小窗浮起。按住顶部横幅拖动，右下角小三角缩放，贴边收起成小标签，点一下还原。\n\n4. 顶栏：上下分屏是四颗（交换 / 悬浮 / 全屏 / 关闭）；悬浮小窗是四颗（结束 / 搜索 / 全屏 / 关闭）。搜索会弹出搜索框，点结果直接以小窗打开。\n\n5. 退出：底部小白条上滑，或点顶栏关闭。\n\n6. 微信、美团众包这类强校验应用：默认会像普通应用一样先尝试放进窗口；万一它自己的界面接不上，会弹一次询问，选「改用原生窗格」后它改由系统正规启动再缩进窗口，以后直接这样打开。设置页「清空兼容性记录」可以把这些判断全部重置，重新尝试放进窗口。\n\n7. 横屏会自动切成左右分屏；键盘弹出时分屏整块上收、小窗上移，输入框不会被盖住。\n\n8. 圆角半径、短柄长度、分隔条抓手都可以在设置里调；出问题进「查看运行日志」。"];
+ }
+ - (void)maybeShowGuideOnce {
+     id shown=(__bridge_transfer id)CFPreferencesCopyAppValue((__bridge CFStringRef)kGuideShownKey,
+@@ -281,6 +281,25 @@
+         UIPasteboard.generalPasteboard.string=shown;
+     }]];
+     [alert addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
++    [self presentViewController:alert animated:YES completion:nil];
++}
++// 「清空兼容性记录」：把 NativeOnlyApps / RiskyApps 全部清掉，
++// 让之前被判定为"接不上画面"的应用重新有机会放进窗口。
++- (void)clearCompat {
++    if (self.presentedViewController) return;
++    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"清空兼容性记录"
++                                                                 message:@"被标记过的应用会重新尝试放进窗口；如果它确实接不上，下次仍然会再问一次。"
++                                                          preferredStyle:UIAlertControllerStyleAlert];
++    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
++    [alert addAction:[UIAlertAction actionWithTitle:@"清空" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
++        CFPreferencesSetAppValue((__bridge CFStringRef)@"NativeOnlyApps", (__bridge CFPropertyListRef)@[],
++                                 CFSTR("com.jiboteng.split"));
++        CFPreferencesSetAppValue((__bridge CFStringRef)@"RiskyApps", (__bridge CFPropertyListRef)@[],
++                                 CFSTR("com.jiboteng.split"));
++        CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
++        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
++                                             (__bridge CFStringRef)@"com.jiboteng.split/preferences",NULL,NULL,true);
++    }]];
+     [self presentViewController:alert animated:YES completion:nil];
+ }
+ - (void)showSponsor { showSponsor(self,_cmd); }
+--- a/Sources/JBS.h
++++ b/Sources/JBS.h
+@@ -46,10 +46,24 @@
+ }
+ 
+ #ifdef __OBJC__
++
++/* 失败原因分级：控制器据此决定"重试 / 降级成卡片 / 直接全屏"，
++ * 而不是像以前那样按包名猜（微信、美团众包就是这样被永久挡在窗口外的）。 */
++typedef NS_ENUM(NSInteger, JBSHostFailure) {
++    JBSHostFailureNone = 0,
++    JBSHostFailureUnsupported,   // 系统缺接口，重试没意义
++    JBSHostFailureProcess,       // 进程拉不起来，多半是用户没手动开过一次
++    JBSHostFailureSceneRejected, // scene 被系统拒，换层级可重试
++    JBSHostFailurePresenter,     // 呈现器建不出来
++    JBSHostFailureNoContent,     // scene 建了但 App 没接画面（强校验应用的典型表现）
++    JBSHostFailureException,     // 私有键异常
++};
++
+ // Experimental runtime adapter. A host view is not evidence of delivered touch/keyboard.
+ @interface JBSHostedApp : NSObject
+ @property(nonatomic, readonly) NSString *bundleID;
+ @property(nonatomic, readonly, nullable) UIView *view;
++@property(nonatomic, readonly) JBSHostFailure failureKind;
+ + (nullable NSString *)unavailableReason;
+ - (instancetype)initWithBundleID:(NSString *)bundleID;
+ - (void)startWithCompletion:(void (^)(NSError * _Nullable))completion;
+--- a/Sources/JBSController.m
++++ b/Sources/JBSController.m
+@@ -194,7 +194,8 @@
+ @property(nonatomic) BOOL swipeExitFired;
+ @property(nonatomic) UIPanGestureRecognizer *swipeUpExit;   // 挂在窗口上，pane 吃掉触摸也能收到
+ @property(nonatomic) UIButton *collapseTag;  // 悬浮窗贴边后收起的图标标签
+-@property(nonatomic) UIView *homePill;          // 切到全屏应用时，右侧那颗"回分屏"胶囊
++@property(nonatomic) UIButton *homePill;        // 切到全屏应用时，右侧那颗"回分屏"胶囊（真按钮才对 setTitle:forState: 有效）
++@property(nonatomic, copy) NSString *nativeOnlyBundle;  // 当前正走系统原生窗格的应用
+ @property(nonatomic) BOOL collapsed;
+ @property(nonatomic) UITapGestureRecognizer *statusBarTap;   // 双击状态栏呼出
+ @property(nonatomic, weak) UIWindow *keyBeforeKeyboard;
