@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.7";
+static NSString *const JBSBuildTag = @"0.2.8";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -177,7 +177,8 @@ void JBSTrace(NSString *step) {
 @property(nonatomic) UIView *resizeHandleLeft;    // 左下角缩放
 @property(nonatomic) UIButton *swapButton;        // 悬浮窗外围中间：换应用
 @property(nonatomic) UIButton *fullButton;        // 悬浮窗外围：当前面板切到全屏
-@property(nonatomic) UIView *banner;              // 悬浮窗顶部的细横幅（拖动 + 按钮位）
+@property(nonatomic) UIView *banner;       // 悬浮窗顶部的细横幅（拖动 + 按钮位）
+@property(nonatomic) UIView *splitShell;       // 上下分屏整块（横幅+两个面板），圆角只圆在外层
 @property(nonatomic) BOOL riskConfirmed;
 @property(nonatomic) BOOL swipeExitFired;
 @property(nonatomic) UIPanGestureRecognizer *swipeUpExit;   // 挂在窗口上，pane 吃掉触摸也能收到
@@ -975,6 +976,8 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
 }
 - (void)buildStage {
     BOOL single=(self.second==nil);
+    [self.splitShell removeFromSuperview];
+    self.splitShell=nil;
     if (!single) JBSAddQuickPair(self.first.bundleID, self.second.bundleID, self.floating);
     JBSStageView *stage=[[JBSStageView alloc] initWithFrame:self.window.bounds];
     // 悬浮单窗：桌面要透出来，空白区域也不能拦触摸。
@@ -1353,8 +1356,23 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
 }
 - (void)systemOverlayWillShow:(NSNotification *)note { self.stage.hidden = YES; }
 - (void)systemOverlayDidHide:(NSNotification *)note { self.stage.hidden = NO; }
+- (void)ensureParent:(UIView *)child under:(UIView *)parent {
+    if (!child || !parent) return;
+    if (child.superview == parent) return;
+    [parent addSubview:child];
+}
+
 - (void)layoutStage {
     if (!self.stage) return;
+    self.splitShell.hidden=YES;
+    // 离开上下分屏时把子视图搬回舞台：容器只是分屏模式的外壳。
+    if (self.floating || self.soloPane) {
+        [self ensureParent:self.banner under:self.stage];
+        [self ensureParent:self.paneA under:self.stage];
+        [self ensureParent:self.divider under:self.stage];
+        if (self.paneB) [self ensureParent:self.paneB under:self.stage];
+        [self ensureParent:self.splitShell under:self.stage];
+    }
     JBSRect bounds=jr(self.stage.bounds); JBSInsets safe=[self safe];
     // 面板要铺到屏幕最底：只让内容避开 Home 指示条，不留桌面空白。
     JBSInsets flush=safe; flush.bottom=0;
@@ -1504,42 +1522,76 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         self.killButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
         [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
     } else {
-        // 上下分屏：顶栏和小窗模式完全是同一套 —— 一条深色横幅 + 四个中文胶囊，拼在分屏区顶部。
+        // 上下分屏：横幅和两块面板装进同一个圆角容器，轮廓完全一致，不会有缺角漏白。
         CGFloat barH=38;
         JBSInsets splitSafe=safe; splitSafe.top+=barH;
         JBSLayout layout=JBSSplitLayout(bounds,splitSafe,self.ratio,10);
-        self.paneA.frame=cg(layout.first); self.paneB.frame=cg(layout.second);
-        self.divider.frame=cg(layout.divider); self.divider.hidden=NO;
-        if (self.dividerPill) {
-            self.dividerPill.frame=CGRectMake((self.divider.bounds.size.width-40)/2,
-                                              (self.divider.bounds.size.height-4)/2,40,4);
-            [self.divider bringSubviewToFront:self.dividerPill];
+
+        JBSRect whole=JBSUsableRect(bounds,safe);
+        UIView *shell=self.splitShell;
+        if (!shell) {
+            shell=[UIView new];
+            shell.backgroundColor=[UIColor colorWithWhite:0.05 alpha:1];
+            shell.layer.cornerRadius=19;
+            shell.layer.cornerCurve=kCACornerCurveContinuous;
+            shell.clipsToBounds=YES;
+            self.splitShell=shell;
+            [self.stage addSubview:shell];
         }
-        [self.stage bringSubviewToFront:self.divider];
-        // 上一块：上接横幅、下接分隔条，四角全直角，缝隙处不会露底色。
+        shell.hidden=NO;
+        shell.frame=cg(whole);
+
+        // 四个子视图统一挪进容器，坐标改成相对容器的。
+        [self ensureParent:self.banner under:shell];
+        [self ensureParent:self.paneA under:shell];
+        [self ensureParent:self.divider under:shell];
+        if (self.paneB) [self ensureParent:self.paneB under:shell];
+
+        CGFloat shellW=whole.w, shellY=whole.y;
+        CGFloat firstH=layout.first.h, divH=layout.divider.h, secondH=layout.second.h;
+
+        self.banner.hidden=self.collapsed;
+        self.banner.frame=CGRectMake(0, 0, shellW, barH);
+        self.banner.layer.cornerRadius=0;          // 圆角交给容器
+        self.banner.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|
+                                       kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
+
+        // 上块：四角全直，紧贴横幅和分隔条。
+        self.paneA.frame=CGRectMake(0, barH, shellW, firstH);
         self.paneA.layer.cornerRadius=0;
         self.paneA.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|
                                       kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
-        // 下一块：上接分隔条用直角，只圆最下面两角，和横幅上下呼应。
-        self.paneB.layer.cornerRadius=19; self.paneB.layer.cornerCurve=kCACornerCurveContinuous;
-        self.paneB.layer.maskedCorners=kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
+        self.paneA.hidden=self.collapsed;
+
+        // 分隔条：满宽、直角，两侧不再留缝。
+        self.divider.frame=CGRectMake(0, barH+firstH, shellW, divH);
+        self.divider.hidden=NO;
         self.divider.layer.cornerRadius=0;
+        if (self.dividerPill) {
+            self.dividerPill.frame=CGRectMake((shellW-40)/2, (divH-4)/2, 40, 4);
+            [self.divider bringSubviewToFront:self.dividerPill];
+        }
+        [shell bringSubviewToFront:self.divider];
+
+        // 下块：只圆最底部两角，容器已经负责外面的轮廓。
+        if (self.paneB) {
+            self.paneB.frame=CGRectMake(0, barH+firstH+divH, shellW, secondH);
+            self.paneB.layer.cornerRadius=0;
+            self.paneB.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|
+                                          kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
+            self.paneB.hidden=NO;
+        }
+
         self.resizeHandle.hidden=YES; self.resizeHandleLeft.hidden=YES;
         self.grip.hidden=YES;
-        // 横幅本体：跟小窗那条一样高、一样圆角，只圆上两角。
-        self.banner.hidden=self.collapsed;
-        self.banner.frame=CGRectMake(usable.x, usable.y, usable.w, barH);
-        self.banner.layer.cornerRadius=19;
-        self.banner.layer.cornerCurve=kCACornerCurveContinuous;
-        self.banner.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner;
-        [self.stage bringSubviewToFront:self.banner];
-        // 四个胶囊：按宽度均分，彼此留 10pt。
+
+        // 四个胶囊贴在横幅里，绝对坐标 = 容器原点 + 相对位置。
         CGFloat bgap2=10;
-        CGFloat bsz=MIN(58,(usable.w-24-bgap2*3)/4.0);
+        CGFloat bsz=MIN(58,(shellW-24-bgap2*3)/4.0);
         CGFloat bh2=MIN(26,barH-10);
         CGFloat total=bsz*4+bgap2*3;
-        CGFloat bx=CGRectGetMidX(self.banner.frame)-total/2;
-        CGFloat bcy=CGRectGetMinY(self.banner.frame)+(barH-bh2)/2;
+        CGFloat bx=whole.x+(shellW-total)/2;
+        CGFloat bcy=shellY+(barH-bh2)/2;
         NSArray<UIButton *> *btns=@[self.killButton,self.swapButton,self.fullButton,self.closeButton];
         for (NSUInteger i=0;i<btns.count;i++) {
             UIButton *b=btns[i];
