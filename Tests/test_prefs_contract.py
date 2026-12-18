@@ -46,8 +46,8 @@ for asset,suffix,size,digest in m.ICONS:
 switches=[r for r in page['items'] if r.get('cell')=='PSSwitchCell']
 switches={r['key']:r['default'] for r in switches}
 ok(switches=={'Enabled':False,'FullScreenRender':True,'CornerSwipe':True,'SwipeEdgeRight':True,'BottomSwipeExit':True},'switch set/defaults')
-ok({r['action'] for r in page['items'] if r.get('cell')=='PSButtonCell'}=={'showSponsor','joinQQGroup','refreshStatus'},'support actions retained')
-ok(any(r.get('id')=='statusGroup' for r in page['items']),'runtime status group present')
+ok({r['action'] for r in page['items'] if r.get('cell')=='PSButtonCell'}=={'showSponsor','joinQQGroup'},'support actions retained')
+ok(not any(r.get('id')=='statusGroup' for r in page['items']),'runtime status group removed')
 pick=(p/'Sources/JBSAppPicker.m').read_text()
 ok('Sources/JBSAppPicker.m' in make,'picker compiled into runtime')
 ok('allInstalledApplications' in (p/'Sources/JBSFavorites.m').read_text() and

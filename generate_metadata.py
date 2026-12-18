@@ -64,9 +64,7 @@ add_plist(BUNDLE_DIR+'/Root.plist',{'title':'季伯分屏','items':[
     {'cell':'PSGroupCell','label':'分屏行为','footerText':'整屏渲染：不跟随窗口的 App 也能完整显示；关掉则由 App 自己按窗口重排，画面更清晰。'},
     dict(base,cell='PSSwitchCell',label='应用按整屏渲染再缩放',key='FullScreenRender',default=True),
     dict(base,cell='PSSwitchCell',label='底部小白条上滑退出分屏',key='BottomSwipeExit',default=True),
-    {'cell':'PSGroupCell','label':'使用方式','footerText':'上下分屏：拖中间药丸调比例，松手吸附对半/三七；拖到最上或最下退出那一侧；单击弹操作条（交换 / 小窗 / 全屏输入 / 结束）；双击回对半。悬浮小窗：按住窗顶拖动，右下角缩放，贴边会收成图标标签，点一下还原。退出分屏：底部小白条上滑，或右上角 ✕。'},
-    {'cell':'PSGroupCell','label':'运行状态','id':'statusGroup','footerText':'显示桌面侧最后一次回写。若一直是“尚无回写”，说明插件没进桌面进程，注销一次桌面再看。'},
-    {'cell':'PSButtonCell','label':'刷新状态','action':'refreshStatus'},
+    {'cell':'PSGroupCell','label':'使用方式','footerText':'上下分屏：拖中间药丸调比例，松手吸附对半/三七；拖到最上或最下退出那一侧；单击弹操作条（交换 / 小窗 / 结束）；双击回对半。悬浮小窗：按住窗顶拖动，右下角缩放，贴边会收成图标标签，点一下还原。退出分屏：底部小白条上滑，或右上角 ✕。'},
     {'cell':'PSGroupCell','label':'帮助与交流','footerText':'赞助完全自愿，不影响任何功能。QQ群：934601686。'},
     {'cell':'PSButtonCell','label':'赞助一下（喝杯饮料）','action':'showSponsor'},
     {'cell':'PSButtonCell','label':'加入 QQ 群（934601686）','action':'joinQQGroup'}]})
