@@ -2,7 +2,7 @@ name: JiboSplit dual experimental build
 on:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: jibosplit-${{ github.ref }}
   cancel-in-progress: false
@@ -80,6 +80,19 @@ jobs:
           git rev-parse HEAD > dist/SOURCE_COMMIT
           printf '%s\n' 'CI package checks passed. EXPERIMENTAL. No installation, scene hosting, touch, keyboard or recovery tested on a device. iOS 15.0-17.3.1 is a target, NOT validated compatibility.' > dist/STATUS.txt
           (cd dist && shasum -a 256 JiboSplit_*.deb JiboSplit_*source.zip > SHA256SUMS)
+      - name: Publish downloadable copy on isolated delivery ref
+        run: |
+          set -euo pipefail
+          DELIVERY_BRANCH="delivery-alpha40-${GITHUB_RUN_ID}"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch --orphan "$DELIVERY_BRANCH"
+          mkdir -p "ci-deliveries/alpha40-${GITHUB_RUN_ID}"
+          cp -R dist/. "ci-deliveries/alpha40-${GITHUB_RUN_ID}/"
+          git add "ci-deliveries/alpha40-${GITHUB_RUN_ID}"
+          git commit -m "Publish alpha40 CI packages ${GITHUB_RUN_ID}"
+          git push origin "HEAD:refs/heads/${DELIVERY_BRANCH}"
+          printf '%s\n' "$DELIVERY_BRANCH" > /tmp/delivery-branch.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
