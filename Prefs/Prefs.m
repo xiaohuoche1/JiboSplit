@@ -234,6 +234,33 @@ static void joinQQ(id object,SEL cmd) {
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self applyStatus];
+    [self maybeShowPopupGuideOnce];
+}
+
+/* 说明窗口：设置里点开随时能看，首次进设置页也会自动弹一次「弹窗说明」。 */
+static NSString *const kGuideShownKey=@"GuideShown";
+- (void)showGuideText:(NSString *)text {
+    if (self.presentedViewController) return;
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"使用说明"
+                                                                 message:text
+                                                          preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"我明白了" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (void)showGuide {
+    [self showGuideText:@"1. 呼出：屏幕边缘那条细短柄往屏幕里轻扫；长按可左右换边，上下拖可调高度。\n\n2. 上下分屏：面板里依次点两个应用，自动上下分屏。中间分隔条按住拖动调比例，双击回对半，拖到最上或最下退出那一侧。\n\n3. 悬浮小窗：面板顶部切到「小窗」，点一个应用即以小窗浮起。按住顶部横幅拖动，右下角小三角缩放，贴边收起成小标签，点一下还原。\n\n4. 顶栏四个钮：结束（杀掉应用进程）、搜索（弹出搜索框，点结果直接以小窗打开）、全屏（当前面板切成该应用全屏）、关闭（结束分屏）。\n\n5. 退出：底部小白条上滑，或点顶栏关闭。\n\n6. 微信、美团众包这类强校验应用只支持「切换模式」：分屏里是占位卡片，点卡片切到它全屏，回来点屏幕右边的白色「分屏」胶囊。"];
+}
+- (void)showPopupGuide {
+    [self showGuideText:@"「这个应用可能让桌面重启」\n它在私有分屏里会崩，建议改用小窗，或点卡片切到全屏用。\n\n「上次就是它把桌面带崩的」\n上一次分屏没正常结束，桌面被重启了。可以换应用，或点「仍然再试一次」。\n\n「恢复仍未完成」\n上一次的私有场景没清理干净，先别新建分屏，点「重试恢复」，一直失败就关掉那两个应用、必要时重启桌面。\n\n「切换模式」角标\n这个应用只能在切过去 / 切回来之间切换，不能在分屏里并排显示。\n\n「无法启动」\n系统拒绝了启动请求，用 Filza 看 /var/mobile/Library/JiboSplit/trace.log 最后几行。"];
+}
+- (void)maybeShowPopupGuideOnce {
+    id shown=(__bridge_transfer id)CFPreferencesCopyAppValue((__bridge CFStringRef)kGuideShownKey,
+                                                             CFSTR("com.jiboteng.split"));
+    if (shown && [shown boolValue]) return;
+    CFPreferencesSetAppValue((__bridge CFStringRef)kGuideShownKey, (__bridge CFPropertyListRef)@YES,
+                             CFSTR("com.jiboteng.split"));
+    CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
+    [self showPopupGuide];
 }
 - (void)showSponsor { showSponsor(self,_cmd); }
 - (void)closeSponsorPanel { closeSponsor(self,_cmd); }

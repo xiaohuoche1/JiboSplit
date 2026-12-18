@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.5";
+static NSString *const JBSBuildTag = @"0.2.6";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -1042,7 +1042,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     self.fullButton.layer.cornerRadius=11;
     self.fullButton.hidden=YES;
     [self.stage addSubview:self.fullButton];
-    self.swapButton=[self button:@"⌕" action:@selector(swapFloatingApp)];
+    self.swapButton=[self button:@"搜索" action:@selector(searchToFloat)];
     [self.swapButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     self.swapButton.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     self.swapButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.55];
@@ -1745,6 +1745,60 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     self.collapseTag.hidden = YES;
     self.paneA.hidden = NO;
     [self layoutStage];
+}
+
+/* 顶栏「搜索」：直接弹出搜索框，搜到谁就点谁，一下以小窗打开。
+ * 不经过"选两个"的分屏流程，所以面板是以小窗模式打开、并且一进来就展开键盘。 */
+- (void)searchToFloat {
+    if (![self optedIn]) return;
+    if (self.recoveryFailed) {
+        [self showError:@"上一次会话没恢复完，先点重试恢复，再搜索。"];
+        return;
+    }
+    NSMutableArray<NSString *> *favorites=[NSMutableArray array];
+    for (NSString *bundle in JBSStarredApps())
+        if ([bundle isKindOfClass:NSString.class] && bundle.length && ![favorites containsObject:bundle])
+            [favorites addObject:bundle];
+    NSMutableArray<NSString *> *installed=[NSMutableArray array];
+    for (NSDictionary *app in JBSInstalledAppList()) {
+        NSString *bundle=app[@"id"];
+        if ([bundle isKindOfClass:NSString.class] && bundle.length) [installed addObject:bundle];
+    }
+    BOOL hadStage=(self.stage!=nil);
+    if (hadStage) self.stage.hidden=YES;
+    for (UIView *v in self.window.subviews) {
+        if ([v isKindOfClass:JBSSplitSheet.class] || [v isKindOfClass:JBSNotice.class] ||
+            [v isKindOfClass:JBSAppPicker.class]) [v removeFromSuperview];
+    }
+    JBSSplitSheet *sheet=[JBSSplitSheet showIn:self.window
+                                     floating:YES
+                                    favorites:favorites
+                                    installed:installed
+                                 pendingFirst:nil];
+    __weak typeof(self) weak=self;
+    sheet.onPickApp=^(NSString *bundleID, BOOL floating){
+        typeof(self) s=weak; if (!s) return;
+        [s startFirst:bundleID second:nil floating:YES];
+    };
+    sheet.onClose=^{
+        typeof(self) s=weak; if (!s) return;
+        if (!hadStage) return;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.22*NSEC_PER_SEC)),
+                       dispatch_get_main_queue(),^{
+            typeof(self) s2=weak; if (!s2) return;
+            if (s2.pendingFirst.length || !s2.stage) return;
+            s2.stage.hidden=NO;
+        });
+    };
+    sheet.onKill=^{
+        typeof(self) s=weak; if (!s) return;
+        [s killHostedProcesses];
+    };
+    sheet.onCancelSession=^{
+        typeof(self) s=weak; if (!s) return;
+        [s closeSession];
+    };
+    [sheet beginSearch];
 }
 
 // 顶栏那个 ⤢：把当前这个面板切到全屏。卡片模式走"切过去"，真面板走原生打开。

@@ -103,6 +103,7 @@
     [sheet setNeedsLayout];
     [sheet layoutIfNeeded];
     [sheet animateIn];
+    if (sheet.startInSearch && !sheet.searching) [sheet searchTapped:nil];
     return sheet;
 }
 
@@ -272,6 +273,10 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     b.layer.cornerRadius = 6;
     b.layer.cornerCurve = kCACornerCurveContinuous;
     return b;
+}
+
+- (void)beginSearch {
+    if (!self.searching) [self searchTapped:nil];
 }
 
 - (void)searchTapped:(id)sender {
