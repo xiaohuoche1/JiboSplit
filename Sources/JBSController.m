@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.3.0";
+static NSString *const JBSBuildTag = @"0.3.1";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -92,6 +92,10 @@ void JBSTrace(NSString *step) {
 @implementation JBSDividerView
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
     CGRect r = self.bounds;
+    // 横向只留中间 70%：两侧各 15% 让给上下两块面板，别再抢它们底部的按钮。
+    CGFloat side = r.size.width * 0.15;
+    r.origin.x += side;
+    r.size.width = MAX(1, r.size.width - side * 2);
     r.origin.y -= 22;
     r.size.height += 44;
     return CGRectContainsPoint(r, point);
@@ -890,6 +894,17 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     JBSStatus(@"动作",single ? [NSString stringWithFormat:@"启动 %@（悬浮小窗）",a]
                              : [NSString stringWithFormat:@"启动 %@ + %@（%@）",a,b,floating?@"悬浮小窗":@"上下分屏"]);
     self.floating=floating;
+    // 恢复上次的上下比例（默认对半）。
+    id savedRatio=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("SplitRatio"),
+                                                                  CFSTR("com.jiboteng.split"));
+    if ([savedRatio respondsToSelector:@selector(doubleValue)])
+        self.ratio=JBSClamp([savedRatio doubleValue],0.2,0.8);
+    // 记住这一对，下次可以从短柄长按菜单一键恢复。
+    if (b.length) {
+        CFPreferencesSetAppValue(CFSTR("LastFirst"), (__bridge CFStringRef)a, CFSTR("com.jiboteng.split"));
+        CFPreferencesSetAppValue(CFSTR("LastSecond"), (__bridge CFStringRef)b, CFSTR("com.jiboteng.split"));
+        CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
+    }
     // 先记账：出画面后清掉；如果桌面重启了，这个标记还在，下次就知道是谁干的。
     JBSSetPendingStart([NSString stringWithFormat:@"%@|%@|%d", a, b ?: @"", floating ? 1 : 0]);
     self.first=[[JBSHostedApp alloc] initWithBundleID:a];
@@ -1003,6 +1018,10 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         [self.paneB addSubview:self.second.view];
         [self.stage addSubview:self.paneB];
     }
+    UITapGestureRecognizer *paneDouble=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(doubleTapPaneTop:)];
+    paneDouble.numberOfTapsRequired=2;
+    paneDouble.cancelsTouchesInView=NO;
+    [self.stage addGestureRecognizer:paneDouble];
     self.divider=[JBSDividerView new];
     self.divider.backgroundColor=[UIColor colorWithRed:0.10 green:0.11 blue:0.13 alpha:1.0];
     self.divider.userInteractionEnabled=YES;
@@ -1149,7 +1168,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
 }
 
-// 长按短柄：左右换边，立刻生效并记住。
+// 长按短柄：有上次分屏记录就给菜单（继续上次 / 换边），没有就直接换边。
 - (void)toggleEdgeSide:(UILongPressGestureRecognizer *)g {
     if (g.state!=UIGestureRecognizerStateBegan) return;
     self.edgeDidLongPress=YES;
@@ -1157,6 +1176,34 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.9*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
         typeof(self) se=weakEdge; if (se) se.edgeDidLongPress=NO;
     });
+    NSString *lastA=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("LastFirst"),
+                                                                    CFSTR("com.jiboteng.split"));
+    NSString *lastB=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("LastSecond"),
+                                                                    CFSTR("com.jiboteng.split"));
+    BOOL hasPair=([lastA isKindOfClass:NSString.class] && lastA.length &&
+                  [lastB isKindOfClass:NSString.class] && lastB.length);
+    if (!hasPair || self.stage) { [self flipEdgeSide]; return; }
+    UIImpactFeedbackGenerator *fb=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [fb impactOccurred];
+    __weak typeof(self) weakSelf=self;
+    UIView *host=self.window.rootViewController.view ?: self.window;
+    [JBSNotice showIn:host
+                title:@"短柄"
+              message:[NSString stringWithFormat:@"上次分屏：%@  ⇅  %@",
+                       JBSAppDisplayName(lastA), JBSAppDisplayName(lastB)]
+              actions:@[@{@"title":@"继续上次分屏",@"handler":^{
+                            typeof(self) s2=weakSelf; if (!s2) return;
+                            [s2 startFirst:lastA second:lastB floating:NO];
+                        }},
+                        @{@"title":@"换到另一边",@"handler":^{
+                            typeof(self) s2=weakSelf; if (!s2) return;
+                            [s2 flipEdgeSide];
+                        }},
+                        @{@"title":@"取消",@"cancel":@YES}]];
+}
+
+// 短柄左右换边，立刻生效并记住。
+- (void)flipEdgeSide {
     id pref=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("SwipeEdgeRight"),
                                                             CFSTR("com.jiboteng.split"));
     BOOL wasRight = pref ? [pref boolValue] : YES;
@@ -1369,6 +1416,15 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
 }
 - (void)systemOverlayWillShow:(NSNotification *)note { self.stage.hidden = YES; }
 - (void)systemOverlayDidHide:(NSNotification *)note { self.stage.hidden = NO; }
+// 分屏/小窗统一的圆角半径，设置页可调（8–26，默认 20）。
+- (CGFloat)splitCornerRadius {
+    CGFloat r = 20;
+    id v = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("CornerRadius"),
+                                                            CFSTR("com.jiboteng.split"));
+    if ([v respondsToSelector:@selector(doubleValue)]) r = [v doubleValue];
+    return JBSClamp(r, 8, 26);
+}
+
 - (void)ensureParent:(UIView *)child under:(UIView *)parent {
     if (!child || !parent) return;
     if (child.superview == parent) return;
@@ -1439,13 +1495,13 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         // 单应用悬浮：窗口按屏幕比例自适应，按住顶部条即可拖动，右下角缩放。
         self.floatingFrame=[self fitFloating:self.floatingFrame];
         self.paneA.frame=self.floatingFrame;
-        self.paneA.layer.cornerRadius=22;
+        self.paneA.layer.cornerRadius=[self splitCornerRadius];
         self.paneA.layer.cornerCurve=kCACornerCurveContinuous;
         self.paneA.layer.borderWidth=0;
         self.paneA.layer.shadowColor=UIColor.blackColor.CGColor;
-        self.paneA.layer.shadowOpacity=0.22;
-        self.paneA.layer.shadowRadius=18;
-        self.paneA.layer.shadowOffset=CGSizeMake(0,8);
+        self.paneA.layer.shadowOpacity=0.32;
+        self.paneA.layer.shadowRadius=22;
+        self.paneA.layer.shadowOffset=CGSizeMake(0,10);
         self.paneA.clipsToBounds=YES;
         self.divider.hidden=YES;
         self.resizeHandle.hidden=NO; self.resizeHandleLeft.hidden=NO;
@@ -1541,12 +1597,13 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         JBSInsets splitSafe=safe; splitSafe.top+=barH;
         JBSLayout layout=JBSSplitLayout(bounds,splitSafe,self.ratio,10);
 
-        JBSRect whole=JBSUsableRect(bounds,safe);
+        JBSInsets immersive=safe; immersive.top-=toolbar;   // 顶栏上提，贴着状态栏底沿，不留桌面缝
+        JBSRect whole=JBSUsableRect(bounds,immersive);
+        CGFloat shellR=[self splitCornerRadius];
         UIView *shell=self.splitShell;
         if (!shell) {
             shell=[UIView new];
             shell.backgroundColor=[UIColor colorWithWhite:0.05 alpha:1];
-            shell.layer.cornerRadius=19;
             shell.layer.cornerCurve=kCACornerCurveContinuous;
             shell.clipsToBounds=YES;
             self.splitShell=shell;
@@ -1554,6 +1611,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         }
         shell.hidden=NO;
         shell.frame=cg(whole);
+        shell.layer.cornerRadius=shellR;
 
         // 四个子视图统一挪进容器，坐标改成相对容器的。
         [self ensureParent:self.banner under:shell];
@@ -1740,6 +1798,8 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         for (NSNumber *target in @[@0.3,@0.5,@0.7])
             if (fabs(self.ratio-target.doubleValue) < 0.06) { self.ratio=target.doubleValue; break; }
         self.liveDrag=NO;
+        CFPreferencesSetAppValue(CFSTR("SplitRatio"), @(self.ratio), CFSTR("com.jiboteng.split"));
+        CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
     }
     [self layoutStage];
 }
@@ -1889,6 +1949,29 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
 }
 
 // 顶栏那个 ⤢：把当前这个面板切到全屏。卡片模式走"切过去"，真面板走原生打开。
+// 双击某块面板最上面 44pt：直接把这块切到全屏。
+- (void)fullScreenPane:(JBSHostedApp *)hosted {
+    if (!hosted) return;
+    if (hosted.borrowed) { [self enterNativeApp:hosted.bundleID]; return; }
+    [self openPaneNatively:hosted];
+}
+
+- (void)doubleTapPaneTop:(UITapGestureRecognizer *)g {
+    if (g.state!=UIGestureRecognizerStateEnded) return;
+    if (self.floating || self.collapsed) return;
+    CGPoint p=[g locationInView:self.stage];
+    if (self.paneA && !self.paneA.hidden &&
+        CGRectContainsPoint(self.paneA.frame,p) &&
+        p.y <= CGRectGetMinY(self.paneA.frame)+44) {
+        [self fullScreenPane:self.first]; return;
+    }
+    if (self.paneB && !self.paneB.hidden &&
+        CGRectContainsPoint(self.paneB.frame,p) &&
+        p.y <= CGRectGetMinY(self.paneB.frame)+44) {
+        [self fullScreenPane:self.second]; return;
+    }
+}
+
 - (void)fullScreenCurrent {
     JBSHostedApp *hosted=self.first;
     if (!hosted) return;
