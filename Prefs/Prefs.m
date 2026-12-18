@@ -167,6 +167,59 @@ static void joinQQ(id object,SEL cmd) {
         [weak applyStatus];
     });
 }
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"季伯分屏";
+    [self installHeaderCard];
+}
+
+// 设置页顶部一张卡片：图标 + 名字 + 一句话 + 版本，替代原来光秃秃的列表头。
+- (void)installHeaderCard {
+    if (!self.table) return;
+    CGFloat width = UIScreen.mainScreen.bounds.size.width;
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 118)];
+
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(16, 8, width - 32, 102)];
+    card.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    card.layer.cornerRadius = 16;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    [header addSubview:card];
+
+    UIImage *icon = [UIImage imageNamed:@"JBSplitIcon-v4" inBundle:[self bundle]
+                     compatibleWithTraitCollection:nil];
+    if (icon) {
+        UIImageView *view = [[UIImageView alloc] initWithImage:icon];
+        view.frame = CGRectMake(16, 23, 56, 56);
+        view.layer.cornerRadius = 13;
+        view.layer.cornerCurve = kCACornerCurveContinuous;
+        view.clipsToBounds = YES;
+        [card addSubview:view];
+    }
+
+    UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(88, 20, width - 32 - 104, 26)];
+    name.text = @"季伯分屏";
+    name.font = [UIFont systemFontOfSize:19 weight:UIFontWeightBold];
+    [card addSubview:name];
+
+    UILabel *tagline = [[UILabel alloc] initWithFrame:CGRectMake(88, 47, width - 32 - 104, 18)];
+    tagline.text = @"上下分屏 · 悬浮小窗 · 原生窗格";
+    tagline.font = [UIFont systemFontOfSize:12.5];
+    tagline.textColor = UIColor.secondaryLabelColor;
+    [card addSubview:tagline];
+
+    NSDictionary *info = [[self bundle] infoDictionary];
+    NSString *version = info[@"CFBundleShortVersionString"] ?: @"";
+    NSString *build = info[@"CFBundleVersion"] ?: @"";
+    UILabel *ver = [[UILabel alloc] initWithFrame:CGRectMake(88, 68, width - 32 - 104, 16)];
+    ver.text = build.length ? [NSString stringWithFormat:@"版本 %@ (%@)", version, build]
+                            : [NSString stringWithFormat:@"版本 %@", version];
+    ver.font = [UIFont systemFontOfSize:11];
+    ver.textColor = UIColor.tertiaryLabelColor;
+    [card addSubview:ver];
+
+    self.table.tableHeaderView = header;
+}
+
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self applyStatus];

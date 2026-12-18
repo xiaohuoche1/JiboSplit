@@ -708,8 +708,9 @@
 
 - (void)dismiss {
     if (self.onClose) self.onClose();
-    [UIView animateWithDuration:0.2 animations:^{
-        self.card.transform = CGAffineTransformMakeTranslation(0, 60);
+    [UIView animateWithDuration:0.24 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        self.card.transform = CGAffineTransformConcat(CGAffineTransformMakeTranslation(0, 110),
+                                                      CGAffineTransformMakeScale(0.97, 0.97));
         self.card.alpha = 0;
         self.dim.alpha = 0;
     } completion:^(BOOL finished) {
@@ -718,12 +719,17 @@
 }
 
 - (void)animateIn {
+    // 背景先轻轻压暗，卡片再从下面带一点回弹升上来，落地不抖。
     self.dim.alpha = 0;
-    self.card.transform = CGAffineTransformMakeTranslation(0, 70);
+    self.card.transform = CGAffineTransformConcat(CGAffineTransformMakeTranslation(0, 140),
+                                                  CGAffineTransformMakeScale(0.94, 0.94));
     self.card.alpha = 0;
-    [UIView animateWithDuration:0.34 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0.3
-                        options:UIViewAnimationOptionCurveEaseOut animations:^{
+    [UIView animateWithDuration:0.26 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
         self.dim.alpha = 1;
+    } completion:nil];
+    [UIView animateWithDuration:0.46 delay:0.02 usingSpringWithDamping:0.82 initialSpringVelocity:0.15
+                        options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
         self.card.transform = CGAffineTransformIdentity;
         self.card.alpha = 1;
     } completion:nil];

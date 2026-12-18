@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha50";
+static NSString *const JBSBuildTag = @"0.2.0-alpha51";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -624,50 +624,118 @@ void JBSTrace(NSString *step) {
     } @catch (id ignored) { return NO; }
 }
 
-- (void)launchNativeApp:(NSString *)app other:(NSString *)other {
-    JBSStatus(@"动作",[NSString stringWithFormat:@"%@ 走系统原生窗格", JBSAppDisplayName(app)]);
-    id workspace=nil;
+// SpringBoard 里最可靠的启动入口是 SBUIController，LSApplicationWorkspace 经常直接返回 NO。
+- (BOOL)openAppAnyWay:(NSString *)bundle {
+    Class uic=NSClassFromString(@"SBUIController");
+    if (uic && [uic respondsToSelector:NSSelectorFromString(@"sharedInstance")]) {
+        id ctrl=((id (*)(id, SEL))objc_msgSend)((id)uic, NSSelectorFromString(@"sharedInstance"));
+        SEL sel=NSSelectorFromString(@"_launchApplicationOrAlertBundleForDisplayIdentifier:");
+        if (ctrl && [ctrl respondsToSelector:sel]) {
+            @try {
+                ((void (*)(id, SEL, id))objc_msgSend)(ctrl, sel, bundle);
+                JBSTrace([NSString stringWithFormat:@"启动 %@ 走 SBUIController", bundle]);
+                return YES;
+            } @catch (id ignored) {}
+        }
+        SEL sel2=NSSelectorFromString(@"launchApplicationWithIdentifier:animated:");
+        if (ctrl && [ctrl respondsToSelector:sel2]) {
+            @try {
+                ((void (*)(id, SEL, id, BOOL))objc_msgSend)(ctrl, sel2, bundle, NO);
+                JBSTrace([NSString stringWithFormat:@"启动 %@ 走 SBUIController(旧)", bundle]);
+                return YES;
+            } @catch (id ignored) {}
+        }
+    }
+    // FBSOpenApplicationService：系统服务层，失败会回错误而不是静默。
+    Class svcClass=NSClassFromString(@"FBSOpenApplicationService");
+    if (svcClass) {
+        id svc=nil;
+        @try {
+            SEL withEndpoint=NSSelectorFromString(@"serviceWithDefaultShellEndpoint");
+            if ([svcClass respondsToSelector:withEndpoint])
+                svc=((id (*)(id, SEL))objc_msgSend)((id)svcClass, withEndpoint);
+            if (!svc && [svcClass respondsToSelector:NSSelectorFromString(@"sharedInstance")])
+                svc=((id (*)(id, SEL))objc_msgSend)((id)svcClass, NSSelectorFromString(@"sharedInstance"));
+        } @catch (id ignored) {}
+        Class optClass=NSClassFromString(@"FBSOpenApplicationOptions");
+        if (svc && optClass) {
+            @try {
+                id options=((id (*)(id, SEL, id))objc_msgSend)((id)optClass,
+                                                             NSSelectorFromString(@"optionsWithDictionary:"), @{});
+                NSError *error=nil;
+                SEL open=NSSelectorFromString(@"openApplication:withOptions:error:");
+                if ([svc respondsToSelector:open]) {
+                    BOOL ok=((BOOL (*)(id, SEL, id, id, NSError **))objc_msgSend)(svc, open, bundle, options, &error);
+                    JBSTrace([NSString stringWithFormat:@"启动 %@ 走 FBSOpenApplicationService ok=%d err=%@",
+                              bundle, ok, error.localizedDescription ?: @"-"] );
+                    if (ok) return YES;
+                }
+            } @catch (id ignored) {}
+        }
+    }
+    // 最后才是 LSApplicationWorkspace。
     Class wsClass=NSClassFromString(@"LSApplicationWorkspace");
+    id workspace=nil;
     if (wsClass && [wsClass respondsToSelector:NSSelectorFromString(@"defaultWorkspace")])
         workspace=((id (*)(id, SEL))objc_msgSend)((id)wsClass, NSSelectorFromString(@"defaultWorkspace"));
     SEL openSel=NSSelectorFromString(@"openApplicationWithBundleID:");
-    BOOL opened=NO;
-    if (workspace && [workspace respondsToSelector:openSel])
-        opened=((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, openSel, app);
-    if (!opened) {
-        Class appClass=NSClassFromString(@"UIApplication");
-        if (appClass) {
-            id shared=((id (*)(id, SEL))objc_msgSend)((id)appClass, NSSelectorFromString(@"sharedApplication"));
-            if (shared && [shared respondsToSelector:openSel])
-                opened=((BOOL (*)(id, SEL, id))objc_msgSend)(shared, openSel, app);
+    if (workspace && [workspace respondsToSelector:openSel]) {
+        @try {
+            BOOL ok=((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, openSel, bundle);
+            JBSTrace([NSString stringWithFormat:@"启动 %@ 走 LSApplicationWorkspace ok=%d", bundle, ok]);
+            if (ok) return YES;
+        } @catch (id ignored) {}
+    }
+    Class appClass=NSClassFromString(@"UIApplication");
+    if (appClass) {
+        id shared=((id (*)(id, SEL))objc_msgSend)((id)appClass, NSSelectorFromString(@"sharedApplication"));
+        if (shared && [shared respondsToSelector:openSel]) {
+            @try {
+                if (((BOOL (*)(id, SEL, id))objc_msgSend)(shared, openSel, bundle)) return YES;
+            } @catch (id ignored) {}
         }
     }
-    if (!opened) { [self showError:[NSString stringWithFormat:@"%@ 无法启动。", JBSAppDisplayName(app)]]; return; }
+    return NO;
+}
+
+- (void)launchNativeApp:(NSString *)app other:(NSString *)other {
+    JBSStatus(@"动作",[NSString stringWithFormat:@"%@ 走系统原生窗格", JBSAppDisplayName(app)]);
+    if (![self openAppAnyWay:app]) {
+        [self showError:[NSString stringWithFormat:@"%@ 无法启动。", JBSAppDisplayName(app)]];
+        return;
+    }
 
     CGRect area=cg(JBSUsableRect(jr(self.window.bounds), [self safe]));
     CGRect target=CGRectZero;
     if (other.length) {
-        // 上下分屏：原生这个放下半屏，另一个应用在上半屏做小窗。
         CGFloat mid=CGRectGetMidY(area);
         target=CGRectMake(area.origin.x, mid+4, area.size.width, CGRectGetMaxY(area)-mid-4);
     } else {
-        target=[self fitFloating:self.floatingFrame];   // 悬浮：给它一个窗格的位置
+        target=[self fitFloating:self.floatingFrame];
     }
     __weak typeof(self) weak=self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.7*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-        typeof(self) s=weak; if (!s) return;
-        id scene=[s findSystemSceneForBundle:app];
-        BOOL ok=[s applyFrame:target toScene:scene];
-        JBSTrace([NSString stringWithFormat:@"原生窗格 %@ scene=%@ frame=%@ 结果=%@",
-                  app, scene?@"找到":@"没找到", NSStringFromCGRect(target), ok?@"已下发":@"未成功"]);
-        if (other.length) {
-            // 另一个应用占上半屏：用现有悬浮窗，位置先摆在上半屏。
-            s.floatingFrame=CGRectMake(area.origin.x+8, area.origin.y+8,
-                                       area.size.width-16,
-                                       MAX(180, CGRectGetMidY(area)-area.origin.y-16));
+    // App 冷启动要几秒，scene 出现的时间不固定：多试几次，哪次找到就改哪次。
+    NSArray<NSNumber *> *delays=@[@0.45,@0.9,@1.5,@2.4];
+    for (NSNumber *delay in delays) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            typeof(self) s=weak; if (!s) return;
+            id scene=[s findSystemSceneForBundle:app];
+            if (!scene) return;
+            BOOL ok=[s applyFrame:target toScene:scene];
+            JBSTrace([NSString stringWithFormat:@"原生窗格 %@ scene=找到 frame=%@ 结果=%@",
+                      app, NSStringFromCGRect(target), ok?@"已下发":@"未成功"]);
+        });
+    }
+    if (other.length) {
+        // 另一个应用同时开：两边的进程并行预热，别一个个等。
+        self.floatingFrame=CGRectMake(area.origin.x+8, area.origin.y+8,
+                                      area.size.width-16,
+                                      MAX(180, CGRectGetMidY(area)-area.origin.y-16));
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            typeof(self) s=weak; if (!s) return;
             [s startFirst:other second:nil floating:YES];
-        }
-    });
+        });
+    }
 }
 
 - (void)startFirst:(NSString *)a second:(NSString *)b floating:(BOOL)floating {
