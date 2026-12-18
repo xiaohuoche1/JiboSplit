@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.4.1";
+static NSString *const JBSBuildTag = @"0.4.2";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -179,6 +179,9 @@ void JBSTrace(NSString *step) {
 @property(nonatomic) UIView *dividerPill;    // 分隔条中间的小抓手
 @property(nonatomic) UIView *resizeHandle;        // 右下角缩放
 @property(nonatomic) UIView *resizeHandleLeft;    // 左下角缩放
+@property(nonatomic) UIButton *peekLeftButton;    // 小窗顶栏左端：贴到左边隐藏
+@property(nonatomic) UIButton *peekRightButton;   // 小窗顶栏右端：贴到右边隐藏
+@property(nonatomic) CGFloat peekOffset;          // 贴边后整体横移的距离，0 = 完全显示
 @property(nonatomic) UIButton *orderButton;      // 分屏顶栏：交换上下
 @property(nonatomic) UIButton *floatButton;      // 分屏顶栏：转悬浮小窗
 @property(nonatomic) UIButton *swapButton;        // 悬浮窗外围中间：换应用
@@ -1039,6 +1042,9 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         [self.paneB addSubview:self.second.view];
         [self.stage addSubview:self.paneB];
     }
+    UITapGestureRecognizer *peekTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapPeekStrip:)];
+    peekTap.cancelsTouchesInView=NO;
+    [self.stage addGestureRecognizer:peekTap];
     UITapGestureRecognizer *paneDouble=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(doubleTapPaneTop:)];
     paneDouble.numberOfTapsRequired=2;
     paneDouble.cancelsTouchesInView=NO;
@@ -1084,6 +1090,20 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     self.fullButton.layer.cornerRadius=11;
     self.fullButton.hidden=YES;
     [self.stage addSubview:self.fullButton];
+    self.peekLeftButton=[self button:@"◀" action:@selector(peekLeft)];
+    [self.peekLeftButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    self.peekLeftButton.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    self.peekLeftButton.backgroundColor=[UIColor colorWithWhite:1 alpha:0.13];
+    self.peekLeftButton.layer.cornerRadius=13;
+    self.peekLeftButton.hidden=YES;
+    [self.stage addSubview:self.peekLeftButton];
+    self.peekRightButton=[self button:@"▶" action:@selector(peekRight)];
+    [self.peekRightButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    self.peekRightButton.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    self.peekRightButton.backgroundColor=[UIColor colorWithWhite:1 alpha:0.13];
+    self.peekRightButton.layer.cornerRadius=13;
+    self.peekRightButton.hidden=YES;
+    [self.stage addSubview:self.peekRightButton];
     self.orderButton=[self button:@"交换" action:@selector(swapPanes)];
     [self.orderButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     self.orderButton.titleLabel.font=[UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
@@ -1523,12 +1543,12 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         self.divider.hidden=YES; self.resizeHandle.hidden=YES; self.resizeHandleLeft.hidden=YES;
         self.banner.hidden=YES; self.swapButton.hidden=YES;
         self.grip.hidden=YES; self.bar.hidden=YES;
-        self.closeButton.hidden=self.collapsed; self.killButton.hidden=self.collapsed;
+        self.closeButton.hidden=self.collapsed; self.killButton.hidden=YES;
         self.fullButton.hidden=self.collapsed;
-        // 三个中文胶囊，右对齐、彼此留 8pt。
+        // 两个中文胶囊，右对齐、彼此留 8pt。
         CGFloat sw=46, sh=26, sgap=8, sy=usable.y+5;
-        CGFloat sx=usable.x+usable.w-(sw*3+sgap*2)-6;
-        NSArray<UIButton *> *soloButtons=@[self.killButton,self.fullButton,self.closeButton];
+        CGFloat sx=usable.x+usable.w-(sw*2+sgap)-6;
+        NSArray<UIButton *> *soloButtons=@[self.fullButton,self.closeButton];
         for (NSUInteger i=0;i<soloButtons.count;i++) {
             UIButton *b=soloButtons[i];
             b.frame=CGRectMake(sx+i*(sw+sgap), sy, sw, sh);
@@ -1538,8 +1558,7 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
             [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
             [self.stage bringSubviewToFront:b];
         }
-        [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
-        [self.killButton setTitle:@"结束" forState:UIControlStateNormal];
+        self.killButton.hidden=YES;
         [self.fullButton setTitle:@"全屏" forState:UIControlStateNormal];
         [self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];
     } else if (self.floating && !self.second) {
@@ -1594,14 +1613,24 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         self.paneA.layer.maskedCorners=kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
         self.paneA.layer.cornerRadius=19;
         [self.stage bringSubviewToFront:self.banner];
-        // 四个中文胶囊：按窗宽算列宽，彼此留 10pt，绝不贴在一起。
-        CGFloat bgap2=12;
-        CGFloat bs=(f.size.width-2*10-bgap2*3)/4.0;
+        // 横幅左右两端各一颗贴边钮，中间四个中文胶囊。
         CGFloat bh2=MIN(26, bh-10);
         CGFloat bcy=by+(bh-bh2)/2;
-        CGFloat total=bs*4+bgap2*3;
-        CGFloat bx=CGRectGetMidX(f)-total/2;
-        NSArray<UIButton *> *bannerButtons=@[self.killButton,self.swapButton,self.fullButton,self.closeButton];
+        CGFloat sideW=MIN(30, bh2), sidePad=8;
+        self.peekLeftButton.hidden=self.collapsed;
+        self.peekRightButton.hidden=self.collapsed;
+        self.peekLeftButton.frame=CGRectMake(CGRectGetMinX(f)+sidePad, bcy, sideW, bh2);
+        self.peekLeftButton.layer.cornerRadius=bh2/2;
+        self.peekRightButton.frame=CGRectMake(CGRectGetMaxX(f)-sidePad-sideW, bcy, sideW, bh2);
+        self.peekRightButton.layer.cornerRadius=bh2/2;
+        [self.stage bringSubviewToFront:self.peekLeftButton];
+        [self.stage bringSubviewToFront:self.peekRightButton];
+        CGFloat innerW=f.size.width-2*(sidePad*2+sideW);
+        CGFloat bgap2=10;
+        CGFloat bs=MAX(46,(innerW-bgap2*2)/3.0);      // 三颗：搜索 / 全屏 / 关闭
+        CGFloat total=bs*3+bgap2*2;
+        CGFloat bx=CGRectGetMinX(f)+sidePad*2+sideW+(innerW-total)/2;
+        NSArray<UIButton *> *bannerButtons=@[self.swapButton,self.fullButton,self.closeButton];
         for (NSUInteger i=0;i<bannerButtons.count;i++) {
             UIButton *b=bannerButtons[i];
             b.frame=CGRectMake(bx+i*(bs+bgap2), bcy, bs, bh2);
@@ -1614,8 +1643,7 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
         [self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];
         [self.closeButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        [self.killButton setTitle:@"结束" forState:UIControlStateNormal];
-        [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
+        self.killButton.hidden=YES;
         [self.swapButton setTitle:@"搜索" forState:UIControlStateNormal];
         [self.swapButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         self.swapButton.hidden=self.collapsed;
@@ -1624,7 +1652,6 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         self.fullButton.hidden=self.collapsed;
         [self.stage bringSubviewToFront:self.fullButton];
         [self.stage bringSubviewToFront:self.closeButton];
-        [self.stage bringSubviewToFront:self.killButton];
         [self.stage bringSubviewToFront:self.swapButton];
         self.bar.enabled=NO;
     } else if (self.floating) {
@@ -1644,10 +1671,7 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         self.closeButton.layer.cornerRadius=14;
         self.closeButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
         [self.closeButton setTitle:@"✕" forState:UIControlStateNormal];
-        self.killButton.frame=CGRectMake(usable.x+usable.w-70, usable.y+6, 28, 28);
-        self.killButton.layer.cornerRadius=14;
-        self.killButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
-        [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
+        self.killButton.hidden=YES;   // 结束按钮已下线，进程随关闭一起回收
     } else {
         // 分屏：横幅和两块面板装进同一个圆角容器，轮廓完全一致，不会有缺角漏白。
         // 竖屏上下分，横屏自动改成左右分 —— 横屏高度不够，上下分每块只剩一百多点。
@@ -1788,6 +1812,16 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
     if (self.edgeHot) [self.window bringSubviewToFront:self.edgeHot];
     // 0.2.0：scene 由我们自己创建，直接把面板尺寸作为 scene 的 frame 下发，
     // 应用会按面板真实尺寸重新布局，不再用 transform 缩放整幅画面。
+    // 贴边半隐藏：整窗（含横幅和钮）一起横移出去，只留 26pt 在屏内。
+    if (self.floating && !self.second && self.peekOffset != 0.0) {
+        self.paneA.frame = CGRectOffset(self.paneA.frame, self.peekOffset, 0);
+        if (!self.banner.hidden) self.banner.frame = CGRectOffset(self.banner.frame, self.peekOffset, 0);
+        NSArray<UIButton *> *shift = @[self.killButton,self.swapButton,self.fullButton,self.closeButton,
+                                       self.peekLeftButton,self.peekRightButton];
+        for (UIButton *b in shift) if (!b.hidden) b.frame = CGRectOffset(b.frame, self.peekOffset, 0);
+        self.resizeHandle.hidden = YES;
+        self.resizeHandleLeft.hidden = YES;
+    }
     NSArray<UIView *> *panes = self.paneB ? @[self.paneA,self.paneB] : @[self.paneA];
     BOOL bannerInset = NO;   // 按钮已经挪到窗外围，App 画面整块铺满
     for (UIView *pane in panes) {
@@ -1965,6 +1999,31 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
                      forState:UIControlStateNormal];
     self.collapseTag.hidden = NO;
     [self.stage bringSubviewToFront:self.collapseTag];
+}
+
+// 贴到左边/右边：整窗滑出屏幕，只留一条 26pt 的边，点一下滑回来。
+- (void)peekLeft  { [self peekTo:-1]; }
+- (void)peekRight { [self peekTo:1]; }
+
+- (void)peekTo:(NSInteger)dir {
+    if (!self.floating || self.second || !self.first) return;
+    CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
+    CGFloat w = self.floatingFrame.size.width;
+    CGFloat peek = 26;
+    if (dir < 0) self.peekOffset = (area.origin.x + peek) - (self.floatingFrame.origin.x + w);
+    else         self.peekOffset = (CGRectGetMaxX(area) - peek) - self.floatingFrame.origin.x;
+    [self layoutStage];
+}
+
+// 点一下屏边那条：滑回完整显示。
+- (void)tapPeekStrip:(UITapGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateEnded) return;
+    if (self.peekOffset == 0.0) return;
+    CGPoint p = [g locationInView:self.stage];
+    if (CGRectContainsPoint(self.paneA.frame, p)) {
+        self.peekOffset = 0.0;
+        [self layoutStage];
+    }
 }
 
 // 点标签展开回原来的悬浮窗。
@@ -2166,6 +2225,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
 
 - (void)dragWindow:(UIPanGestureRecognizer *)g {
     if (!self.floating) return;
+    if (self.peekOffset != 0.0) { self.peekOffset = 0.0; [self layoutStage]; }
     CGPoint d=[g translationInView:self.stage];
     self.floatingFrame=CGRectOffset(self.floatingFrame,d.x,d.y);
     [g setTranslation:CGPointZero inView:self.stage];
@@ -2179,8 +2239,9 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
         else if (rightGap < 28) frame.origin.x = CGRectGetMaxX(area) - frame.size.width - 8;
         self.floatingFrame = frame;
         [self rememberFloatingFrame];
-        // 完全贴住左右边缘就收成一个图标标签，点一下再展开。
-        if (!self.second && (leftGap <= 2 || rightGap <= 2)) [self collapseFloating];
+        // 拖到边上就半隐藏：整窗滑出去，只留一条边，点一下滑回来。
+        if (!self.second && leftGap <= 16) [self peekLeft];
+        else if (!self.second && rightGap <= 16) [self peekRight];
     }
     [self layoutStage];
 }
@@ -2247,9 +2308,11 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     self.collapseTag=nil; self.exitBar=nil; self.exitHot=nil;
     self.collapsed=NO; self.soloPane=NO; self.liveDrag=NO; self.swipeExitFired=NO;
+    self.peekOffset=0;
     self.statusFill=nil; self.dividerPill=nil; self.resizeHandle=nil; self.resizeHandleLeft=nil;
     self.banner=nil; self.divider=nil; self.grip=nil; self.swapButton=nil;
     self.orderButton=nil; self.floatButton=nil; self.splitShell=nil;
+    self.peekLeftButton=nil; self.peekRightButton=nil;
     [self.keyboardTimer invalidate]; self.keyboardTimer=nil; self.keyboardInset=0;
     if (self.swipeUpExit) { [self.window removeGestureRecognizer:self.swipeUpExit]; self.swipeUpExit=nil; }
     self.riskConfirmed=NO;
