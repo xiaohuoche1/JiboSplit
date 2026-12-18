@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.6";
+static NSString *const JBSBuildTag = @"0.2.7";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -1504,7 +1504,9 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         self.killButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
         [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
     } else {
-        JBSInsets splitSafe=safe; splitSafe.top+=28;    // 上下分屏也留出顶部按钮条
+        // 上下分屏：顶栏和小窗模式完全是同一套 —— 一条深色横幅 + 四个中文胶囊，拼在分屏区顶部。
+        CGFloat barH=38;
+        JBSInsets splitSafe=safe; splitSafe.top+=barH;
         JBSLayout layout=JBSSplitLayout(bounds,splitSafe,self.ratio,10);
         self.paneA.frame=cg(layout.first); self.paneB.frame=cg(layout.second);
         self.divider.frame=cg(layout.divider); self.divider.hidden=NO;
@@ -1514,20 +1516,42 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
             [self.divider bringSubviewToFront:self.dividerPill];
         }
         [self.stage bringSubviewToFront:self.divider];
-        self.paneA.layer.cornerRadius=12; self.paneA.layer.cornerCurve=kCACornerCurveContinuous;
-        self.paneA.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
-        self.paneB.layer.cornerRadius=12; self.paneB.layer.cornerCurve=kCACornerCurveContinuous;
+        // 上面接横幅：只圆下面两角，中间严丝合缝。
+        self.paneA.layer.cornerRadius=19; self.paneA.layer.cornerCurve=kCACornerCurveContinuous;
+        self.paneA.layer.maskedCorners=kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
+        self.paneB.layer.cornerRadius=19; self.paneB.layer.cornerCurve=kCACornerCurveContinuous;
         self.resizeHandle.hidden=YES; self.resizeHandleLeft.hidden=YES;
-        self.banner.hidden=YES; self.swapButton.hidden=YES;
         self.grip.hidden=YES;
-        self.closeButton.frame=CGRectMake(usable.x+usable.w-34, usable.y+6, 28, 28);
-        self.closeButton.layer.cornerRadius=14;
-        self.closeButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
-        [self.closeButton setTitle:@"✕" forState:UIControlStateNormal];
-        self.killButton.frame=CGRectMake(usable.x+usable.w-70, usable.y+6, 28, 28);
-        self.killButton.layer.cornerRadius=14;
-        self.killButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
-        [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
+        // 横幅本体：跟小窗那条一样高、一样圆角，只圆上两角。
+        self.banner.hidden=self.collapsed;
+        self.banner.frame=CGRectMake(usable.x, usable.y, usable.w, barH);
+        self.banner.layer.cornerRadius=19;
+        self.banner.layer.cornerCurve=kCACornerCurveContinuous;
+        self.banner.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner;
+        [self.stage bringSubviewToFront:self.banner];
+        // 四个胶囊：按宽度均分，彼此留 10pt。
+        CGFloat bgap2=10;
+        CGFloat bsz=MIN(58,(usable.w-24-bgap2*3)/4.0);
+        CGFloat bh2=MIN(26,barH-10);
+        CGFloat total=bsz*4+bgap2*3;
+        CGFloat bx=CGRectGetMidX(self.banner.frame)-total/2;
+        CGFloat bcy=CGRectGetMinY(self.banner.frame)+(barH-bh2)/2;
+        NSArray<UIButton *> *btns=@[self.killButton,self.swapButton,self.fullButton,self.closeButton];
+        for (NSUInteger i=0;i<btns.count;i++) {
+            UIButton *b=btns[i];
+            b.frame=CGRectMake(bx+i*(bsz+bgap2), bcy, bsz, bh2);
+            b.layer.cornerRadius=bh2/2;
+            b.backgroundColor=[UIColor colorWithWhite:1 alpha:0.13];
+            b.titleLabel.font=[UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
+            b.hidden=self.collapsed;
+            [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+            [self.stage bringSubviewToFront:b];
+        }
+        [self.killButton setTitle:@"结束" forState:UIControlStateNormal];
+        [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
+        [self.swapButton setTitle:@"搜索" forState:UIControlStateNormal];
+        [self.fullButton setTitle:@"全屏" forState:UIControlStateNormal];
+        [self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];
     }
     // 底部小白条只在分屏/单侧铺满时出现，悬浮小窗时让开桌面。
     BOOL swipeExit=CFPreferencesGetAppBooleanValue(CFSTR("BottomSwipeExit"),CFSTR("com.jiboteng.split"),NULL);
