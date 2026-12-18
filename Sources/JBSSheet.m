@@ -71,6 +71,7 @@
 @property(nonatomic) NSMutableArray<NSDictionary *> *rows;
 @property(nonatomic) NSMutableDictionary<NSString *, UIImage *> *iconCache;
 @property(nonatomic) CGFloat cardHeight;
+@property(nonatomic) NSInteger lastLaidTabIndex;
 @end
 
 @implementation JBSSplitSheet
@@ -87,6 +88,7 @@
     sheet.installed = installed ?: @[];
     sheet.pendingFirst = pendingFirst;
     sheet.tabIndex = sheet.favorites.count ? 0 : 1;
+    sheet.lastLaidTabIndex = -1;
     [sheet buildUI];
     [sheet reloadRows];
     [host addSubview:sheet];
@@ -288,6 +290,7 @@
     self.table.frame = CGRectMake(0, 246, cardW, cardH - 246 - 30);
     self.bottomHint.frame = CGRectMake(0, cardH - 24, cardW, 15);
     self.dim.frame = self.bounds;
+    self.lastLaidTabIndex = self.tabIndex;
 }
 
 #pragma mark - 数据
@@ -374,6 +377,14 @@
         self.bottomHint.textColor = UIColor.systemRedColor;
         return;
     }
+    // 上下分屏第一次点击：面板不关、不重建，原地变成“再选一个”，避免闪一下。
+    if (!self.floatingMode && !self.pendingFirst.length) {
+        self.pendingFirst = bid;
+        [self refreshSelection];
+        [self.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+        if (self.onPendingFirst) self.onPendingFirst(bid);
+        return;
+    }
     BOOL floating = self.floatingMode;
     if (self.onPickApp) self.onPickApp(bid, floating);
     [self dismiss];
@@ -382,10 +393,24 @@
 - (void)starTapped:(UIButton *)sender {
     NSString *bid = sender.accessibilityIdentifier;
     if (!bid.length) return;
+    BOOL wasStarred = JBSIsStarred(bid);
     JBSToggleStar(bid);
     self.favorites = JBSStarredApps();
-    if (self.tabIndex == 0) [self reloadRows];
-    else [self.table reloadData];
+    UIImage *image = [UIImage systemImageNamed:(wasStarred ? @"star" : @"star.fill")];
+    [sender setImage:image forState:UIControlStateNormal];
+    sender.tintColor = wasStarred ? UIColor.tertiaryLabelColor : UIColor.systemYellowColor;
+    if (self.tabIndex == 0 && wasStarred) {
+        // 在收藏页取消收藏：把这一行轻轻去掉，不整表重绘。
+        NSInteger row = -1;
+        for (NSUInteger i = 0; i < self.rows.count; i++)
+            if ([self.rows[i][@"id"] isEqualToString:bid]) { row = (NSInteger)i; break; }
+        if (row >= 0) {
+            [self.rows removeObjectAtIndex:(NSUInteger)row];
+            [self.table deleteRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:row inSection:0]]
+                              withRowAnimation:UITableViewRowAnimationFade];
+            if (!self.rows.count) [self reloadRows];
+        }
+    }
 }
 
 #pragma mark - 交互
@@ -395,8 +420,9 @@
     if (index == self.tabIndex) return;
     self.tabIndex = index;
     [self refreshSelection];
+    [self setNeedsLayout];
+    [self layoutIfNeeded];
     [self reloadRows];
-    [UIView animateWithDuration:0.16 animations:^{ [self layoutIfNeeded]; }];
 }
 
 - (void)refreshSelection {
@@ -431,7 +457,11 @@
         self.subtitleLabel.text = self.floatingMode ? @"选一个应用，以小窗浮在桌面上"
                                                     : @"选一个应用，和当前画面上下分屏";
     }
-    [self setNeedsLayout];
+    // 只有页签/副标题变了才重排，单纯点选不再整块重绘（否则会闪）。
+    if (self.tabIndex != self.lastLaidTabIndex) {
+        self.lastLaidTabIndex = self.tabIndex;
+        [self setNeedsLayout];
+    }
 }
 
 - (void)splitTileTapped:(UITapGestureRecognizer *)g {

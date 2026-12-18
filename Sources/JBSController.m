@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha39";
+static NSString *const JBSBuildTag = @"0.2.0-alpha40";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -433,6 +433,10 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         s.pendingFirst=nil;
         [s closeSession];
     };
+    sheet.onPendingFirst=^(NSString *bundleID){
+        typeof(self) s=weak; if (!s) return;
+        s.pendingFirst=bundleID;
+    };
     sheet.onModeChange=^(BOOL floating){
         typeof(self) s=weak; if (!s) return;
         s.floating=floating;
@@ -440,17 +444,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     sheet.onPickApp=^(NSString *bundleID,BOOL floating){
         typeof(self) s=weak; if (!s) return;
         if (floating) { s.pendingFirst=nil; [s startFirst:bundleID second:nil floating:YES]; return; }
-        // 上下分屏要两个应用：第一次只记住，面板再弹一次选第二个。
-        if (!s.pendingFirst.length) {
-            s.pendingFirst=bundleID;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.28*NSEC_PER_SEC)),
-                           dispatch_get_main_queue(),^{
-                typeof(self) s2=weak; if (!s2) return;
-                [s2 showMenu];
-            });
-            return;
-        }
-        NSString *first=s.pendingFirst;
+        // 面板里已经点过第一个应用，这次点的就是第二个（面板原地切换，不再重开）。
+        NSString *first=s.pendingFirst.length ? s.pendingFirst : bundleID;
         s.pendingFirst=nil;
         [s startFirst:first second:bundleID floating:NO];
     };
@@ -492,19 +487,21 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
 
 - (void)startFirst:(NSString *)a second:(NSString *)b floating:(BOOL)floating {
     if (![self optedIn]) return;
-    if (!floating && !self.riskConfirmed && ([self isRiskyBundle:a] || [self isRiskyBundle:b])) {
+    if (!self.riskConfirmed && ([self isRiskyBundle:a] || [self isRiskyBundle:b])) {
         NSString *risky = [self isRiskyBundle:a] ? a : b;
         __weak typeof(self) weakRisk=self;
         [JBSNotice showIn:self.window
                     title:@"这个应用可能让桌面重启"
-                  message:[NSString stringWithFormat:@"%@ 在私有分屏里可能带崩桌面（表现为直接注销）。建议先单独用悬浮小窗打开它，能出画面再试上下分屏。",
-                           JBSAppDisplayName(risky)]
-                  actions:@[@{@"title":@"改用悬浮小窗", @"handler":^{
+                  message:(floating
+                           ? [NSString stringWithFormat:@"%@ 在私有小窗里可能带崩桌面（表现为直接注销）。要现在试一次吗？", JBSAppDisplayName(risky)]
+                           : [NSString stringWithFormat:@"%@ 在私有分屏里可能带崩桌面（表现为直接注销）。建议先单独用悬浮小窗打开它，能出画面再试上下分屏。", JBSAppDisplayName(risky)])
+                  actions:@[@{@"title":floating ? @"取消" : @"改用悬浮小窗", @"cancel":@(floating), @"handler":^{
                       typeof(self) s=weakRisk; if (!s) return;
+                      if (floating) return;
                       s.riskConfirmed=YES;
                       [s startFirst:risky second:nil floating:YES];
                   }},
-                  @{@"title":@"仍然上下分屏", @"destructive":@YES, @"handler":^{
+                  @{@"title":floating ? @"仍然打开" : @"仍然上下分屏", @"destructive":@YES, @"handler":^{
                       typeof(self) s=weakRisk; if (!s) return;
                       s.riskConfirmed=YES;
                       [s startFirst:a second:b floating:NO];
@@ -897,7 +894,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
     safe.bottom=0;   // 分屏区域一直铺到屏幕最底，Home 指示条压在内容上也不留空白
     if (self.soloPane && self.first) {
         // 拖到最上/最下退出了一侧：剩下这个直接铺满可用区，没有分隔条。
-        self.paneA.frame=cg(JBSUsableRect(bounds,flush));
+        JBSInsets soloFlush=flush; soloFlush.top+=28;   // 顶部给按钮留一条，别压住 App 的顶栏
+        self.paneA.frame=cg(JBSUsableRect(bounds,soloFlush));
         self.paneA.layer.cornerRadius=0; self.paneA.layer.shadowOpacity=0;
         self.paneA.layer.borderWidth=0; self.paneA.hidden=self.collapsed;
         if (self.paneB) self.paneB.hidden=YES;
@@ -921,29 +919,37 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         self.paneA.layer.shadowRadius=18;
         self.paneA.layer.shadowOffset=CGSizeMake(0,8);
         self.paneA.clipsToBounds=YES;
-        self.divider.hidden=YES; self.resizeHandle.hidden=NO;
+        self.divider.hidden=YES;
+        self.resizeHandle.hidden=NO; self.resizeHandleLeft.hidden=NO;
         CGRect f=self.floatingFrame;
-        self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-26,CGRectGetMaxY(f)-26,26,26);
-        // 悬浮窗只留一条短横条拖动，不再压一整条粗标题栏。
-        self.grip.hidden=self.collapsed;
-        self.grip.frame=CGRectMake(0,0,f.size.width,26);
+        self.resizeHandle.frame=CGRectMake(CGRectGetMaxX(f)-42,CGRectGetMaxY(f)-42,42,42);
+        self.resizeHandleLeft.frame=CGRectMake(CGRectGetMinX(f),CGRectGetMaxY(f)-42,42,42);
+        [self.stage bringSubviewToFront:self.resizeHandle];
+        [self.stage bringSubviewToFront:self.resizeHandleLeft];
+        // 顶部细横幅（32pt）：App 内容从横幅下面开始，按钮不再压住 App 自己的顶栏。
+        self.banner.hidden=self.collapsed;
+        self.banner.frame=CGRectMake(0,0,f.size.width,32);
+        self.banner.layer.cornerRadius=22;
+        self.banner.layer.cornerCurve=kCACornerCurveContinuous;
+        self.banner.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner;
+        [self.paneA bringSubviewToFront:self.banner];
+        self.grip.hidden=YES;
         self.closeButton.hidden=self.collapsed; self.killButton.hidden=self.collapsed;
         self.paneA.hidden=self.collapsed;
         self.bar.hidden=YES;
-        self.closeButton.frame=CGRectMake(CGRectGetMaxX(f)-34, CGRectGetMinY(f)+6, 28, 28);
-        self.closeButton.layer.cornerRadius=14;
-        self.closeButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
+        self.closeButton.frame=CGRectMake(CGRectGetMaxX(f)-6-24, CGRectGetMinY(f)+4, 24, 24);
+        self.closeButton.layer.cornerRadius=12;
+        self.closeButton.backgroundColor=[UIColor colorWithWhite:1 alpha:0.16];
         [self.closeButton setTitle:@"✕" forState:UIControlStateNormal];
-        self.killButton.frame=CGRectMake(CGRectGetMinX(f)+6, CGRectGetMinY(f)+6, 28, 28);
-        self.killButton.layer.cornerRadius=14;
-        self.killButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
+        self.closeButton.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+        self.killButton.frame=CGRectMake(CGRectGetMaxX(f)-6-24-6-24, CGRectGetMinY(f)+4, 24, 24);
+        self.killButton.layer.cornerRadius=12;
+        self.killButton.backgroundColor=[UIColor colorWithWhite:1 alpha:0.16];
         [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
-        self.bar.enabled=NO;   // 标题条只显示状态，不再"点一下就关"
-        [self.bar setTitle:[NSString stringWithFormat:@"%@ · 按住窗顶拖动",
-                            JBSAppDisplayName(self.first.bundleID)] forState:UIControlStateNormal];
-        self.first.view.transform=CGAffineTransformIdentity;
-        self.first.view.frame=self.paneA.bounds;
-        [self.first setPaneFrame:self.paneA.bounds];
+        self.killButton.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+        [self.stage bringSubviewToFront:self.closeButton];
+        [self.stage bringSubviewToFront:self.killButton];
+        self.bar.enabled=NO;
     } else if (self.floating) {
         self.paneA.frame=cg(JBSUsableRect(bounds,flush));
         self.floatingFrame=[self fitFloating:self.floatingFrame];
@@ -966,7 +972,8 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         self.killButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
         [self.killButton setTitle:@"⏻" forState:UIControlStateNormal];
     } else {
-        JBSLayout layout=JBSSplitLayout(bounds,safe,self.ratio,10);
+        JBSInsets splitSafe=safe; splitSafe.top+=28;    // 上下分屏也留出顶部按钮条
+        JBSLayout layout=JBSSplitLayout(bounds,splitSafe,self.ratio,10);
         self.paneA.frame=cg(layout.first); self.paneB.frame=cg(layout.second);
         self.divider.frame=cg(layout.divider); self.divider.hidden=NO;
         if (self.dividerPill) {
@@ -1008,7 +1015,7 @@ void JBSTrace(NSString *step) { JBSStatus(@"引擎",step); }
         JBSHostedApp *hosted=pane==self.paneA ? self.first : self.second;
         hosted.view.transform=CGAffineTransformIdentity;
         CGRect content=pane.bounds;
-        if (bannerInset && pane==self.paneA) content=CGRectMake(0,26,content.size.width,MAX(1,content.size.height-26));
+        if (bannerInset && pane==self.paneA) content=CGRectMake(0,32,content.size.width,MAX(1,content.size.height-32));
         hosted.view.frame=content;
         if (self.liveDrag) {
             // 拖动过程只做等比缩放，跟随手指；松手后再真的让 App 重排。

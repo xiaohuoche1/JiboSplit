@@ -15,6 +15,7 @@
 @property(nonatomic, copy) void (^onPickApp)(NSString *bundleID, BOOL floating);
 @property(nonatomic, copy) void (^onClose)(void);
 /* 面板里直接管会话：结束掉拉起的应用进程 / 取消当前分屏。 */
+@property(nonatomic, copy) void (^onPendingFirst)(NSString *bundleID);  // 上下分屏已选第一个
 @property(nonatomic, copy) void (^onKill)(void);
 @property(nonatomic, copy) void (^onCancelSession)(void);
 + (instancetype)showIn:(UIView *)host
