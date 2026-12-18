@@ -108,7 +108,7 @@ void JBSTrace(NSString *step) {
         NSSet<UITouch *> *touches = [event allTouches];
         UITouch *touch = touches.count == 1 ? touches.anyObject : nil;
         if (touch) {
-            CGPoint p = [touch locationInWindow:self];
+            CGPoint p = [touch locationInView:self];
             CGFloat h = self.bounds.size.height;
             if (touch.phase == UITouchPhaseBegan) {
                 _swipeStart = p;
