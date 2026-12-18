@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.0-alpha41";
+static NSString *const JBSBuildTag = @"0.2.0-alpha42";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -142,6 +142,7 @@ void JBSTrace(NSString *step) {
 @property(nonatomic) UIButton *resizeHandleLeft;  // 左下角缩放
 @property(nonatomic) UIView *banner;              // 悬浮窗顶部的细横幅（拖动 + 按钮位）
 @property(nonatomic) BOOL riskConfirmed;
+@property(nonatomic) BOOL swipeExitFired;
 @property(nonatomic) UIButton *collapseTag;  // 悬浮窗贴边后收起的图标标签
 @property(nonatomic) BOOL collapsed;
 @property(nonatomic) UITapGestureRecognizer *statusBarTap;   // 双击状态栏呼出
@@ -862,19 +863,35 @@ void JBSTrace(NSString *step) {
 - (void)exitTapGesture:(UITapGestureRecognizer *)g {
     if (g.state!=UIGestureRecognizerStateEnded) return;
     if (self.exitHot.hidden) return;
-    JBSStatus(@"动作",@"点小白条退出分屏");
-    [self closeSession];
+    [self exitImmediately];
 }
 
 // 底部小白条上滑：退出分屏（回桌面，应用恢复原状）。
+// 上滑只要越过一小段就直接退：等手指抬起容易被系统手势抢走，表现就是卡住不动。
 - (void)bottomSwipeExit:(UIPanGestureRecognizer *)g {
-    if (g.state!=UIGestureRecognizerStateEnded) return;
+    if (g.state==UIGestureRecognizerStateBegan) { self.swipeExitFired=NO; return; }
     CGPoint t=[g translationInView:self.stage];
-    if (t.y > -22) return;
+    if (g.state==UIGestureRecognizerStateChanged || g.state==UIGestureRecognizerStateEnded) {
+        if (self.swipeExitFired) return;
+        if (t.y > -8) return;
+        self.swipeExitFired=YES;
+        [self exitImmediately];
+    }
+}
+
+// 先把界面收掉（视觉上立刻回到桌面），再在下一帧销毁 scene，避免看起来卡住。
+- (void)exitImmediately {
+    if (!self.stage) return;
     JBSStatus(@"动作",@"底部上滑退出分屏");
     UIImpactFeedbackGenerator *fb=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
     [fb impactOccurred];
-    [self closeSession];
+    self.stage.hidden=YES;
+    self.launcher.hidden=NO;
+    __weak typeof(self) weak=self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        typeof(self) s=weak; if (!s) return;
+        [s closeSession];
+    });
 }
 
 - (void)noop {}
@@ -1057,9 +1074,10 @@ void JBSTrace(NSString *step) {
     self.exitHot.hidden = !showExitBar;
     if (showExitBar) {
         // 热区抬到系统 Home 手势之上，避免手势被系统抢走。
-        CGFloat hotW=fmin(260,usable.w);
-        self.exitHot.frame=CGRectMake(usable.x+(usable.w-hotW)/2, bounds.h-150, hotW, 110);
-        self.exitBar.frame=CGRectMake((hotW-120)/2, 78, 120, 5);
+        CGFloat hotW=fmin(320,usable.w);
+        // 只占最底下一小条，系统 Home 手势仍然优先，避免"上滑没反应又退不出去"。
+        self.exitHot.frame=CGRectMake(usable.x+(usable.w-hotW)/2, bounds.h-78, hotW, 62);
+        self.exitBar.frame=CGRectMake((hotW-120)/2, 20, 120, 5);
         [self.stage bringSubviewToFront:self.exitHot];
     }
     // 0.2.0：scene 由我们自己创建，直接把面板尺寸作为 scene 的 frame 下发，
@@ -1352,7 +1370,7 @@ void JBSTrace(NSString *step) {
     self.paneA=nil; self.paneB=nil; self.bar=nil; self.closeButton=nil; self.killButton=nil;
     [NSNotificationCenter.defaultCenter removeObserver:self];
     self.collapseTag=nil; self.exitBar=nil; self.exitHot=nil;
-    self.collapsed=NO; self.soloPane=NO;
+    self.collapsed=NO; self.soloPane=NO; self.liveDrag=NO; self.swipeExitFired=NO;
     self.statusFill=nil; self.dividerPill=nil; self.resizeHandle=nil; self.resizeHandleLeft=nil;
     self.banner=nil; self.divider=nil; self.grip=nil;
     self.riskConfirmed=NO;
