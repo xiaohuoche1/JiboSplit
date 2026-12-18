@@ -18,31 +18,22 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
       HOMEBREW_NO_ANALYTICS: 1
-      JBS_PATCH_SHA: 22d3f989d21a206852bba869546b371902c7c6e7eb5d110ece38cff01a228044
     steps:
       - uses: actions/checkout@v4
       - name: Apply 0.4.7 source changes
         run: |
           set -euo pipefail
-          if [ -d .fix ]; then
-            # 每个分块单独补一个换行再拼：分块文件末尾可能没有换行，
-            # 直接 cat 会把两块粘成一行，base64 会静默解错。
-            for f in .fix/chunk*.b64; do sed -e '$a\' "$f"; done | base64 -d | gunzip > /tmp/jbs047.patch
-            actual=$(sha256sum /tmp/jbs047.patch | cut -d' ' -f1)
-            echo "0.4.7 patch sha256: $actual"
-            if [ "$actual" != "$JBS_PATCH_SHA" ]; then
-              echo "::error::patch reassembly checksum mismatch (expected $JBS_PATCH_SHA)"
-              exit 1
-            fi
-            # 这个 workflow 文件本身也在补丁里；先移走，避免"文件已存在"冲突。
-            mv .github/workflows/build.yml /tmp/build.yml.orig
-            patch -p1 --fuzz=0 < /tmp/jbs047.patch
-            # 补丁里那份 build.yml 只是版本号替换，应用后要把真正带本步骤的
-            # workflow 放回去，否则后续步骤在运行时就丢了。
-            cp /tmp/build.yml.orig .github/workflows/build.yml
-            rm -rf .fix
+          if [ -d .fix2 ]; then
+            # 每个文件一个独立补丁，逐个应用；任何一处不干净就立刻失败，
+            # 不会带着半套改动去构建。
+            for p in .fix2/*.patch; do
+              echo "--- applying $p"
+              patch -p1 --fuzz=0 --no-backup-if-mismatch < "$p"
+            done
+            rm -rf .fix2
           fi
           grep -q "0.4.7" generate_metadata.py
+          ! grep -n "hasPrefix:prefix" Sources/JBSController.m
       - name: Portable regressions and metadata
         run: |
           set -euo pipefail
