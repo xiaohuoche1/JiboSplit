@@ -1,0 +1,27 @@
+--- a/Sources/JBS.h
++++ b/Sources/JBS.h
+@@ -46,10 +46,24 @@
+ }
+ 
+ #ifdef __OBJC__
++
++/* 失败原因分级：控制器据此决定"重试 / 降级成卡片 / 直接全屏"，
++ * 而不是像以前那样按包名猜（微信、美团众包就是这样被永久挡在窗口外的）。 */
++typedef NS_ENUM(NSInteger, JBSHostFailure) {
++    JBSHostFailureNone = 0,
++    JBSHostFailureUnsupported,   // 系统缺接口，重试没意义
++    JBSHostFailureProcess,       // 进程拉不起来，多半是用户没手动开过一次
++    JBSHostFailureSceneRejected, // scene 被系统拒，换层级可重试
++    JBSHostFailurePresenter,     // 呈现器建不出来
++    JBSHostFailureNoContent,     // scene 建了但 App 没接画面（强校验应用的典型表现）
++    JBSHostFailureException,     // 私有键异常
++};
++
+ // Experimental runtime adapter. A host view is not evidence of delivered touch/keyboard.
+ @interface JBSHostedApp : NSObject
+ @property(nonatomic, readonly) NSString *bundleID;
+ @property(nonatomic, readonly, nullable) UIView *view;
++@property(nonatomic, readonly) JBSHostFailure failureKind;
+ + (nullable NSString *)unavailableReason;
+ - (instancetype)initWithBundleID:(NSString *)bundleID;
+ - (void)startWithCompletion:(void (^)(NSError * _Nullable))completion;
