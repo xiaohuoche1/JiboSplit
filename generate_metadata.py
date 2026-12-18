@@ -5,7 +5,7 @@ p=Path(__file__).resolve().parent
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
 DEBIAN_VERSION='0.4.7'
 FILE_VERSION='0.4.7'
-BUNDLE_VERSION='19'
+BUNDLE_VERSION='20'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
@@ -83,18 +83,16 @@ CONTROL=f'''Package: com.jiboteng.split
 Name: 季伯分屏
 Version: {DEBIAN_VERSION}
 Architecture: iphoneos-arm64
-Description: 季伯分屏 —— 让 iPhone 同时开两个应用：上下分屏、悬浮小窗、边缘呼出。
- 上下分屏：两个应用各占一半，各自独立操作。拖中间药丸调比例，
- 双击回对半，拖到最上或最下即退出那一侧。
- 悬浮小窗：任意应用做成可拖动小窗浮在桌面，右下角缩放，
- 贴边自动收成图标标签，点一下还原；窗上横幅中间可随时换应用。
- 选应用面板：底部卡片，收藏 / 全部两页，支持中文名、全拼、拼音首字母搜索，
- 点一下选中、再点一下取消，选满两个直接开分屏。
- 呼出方式：屏幕边缘短柄向内轻扫或轻点即出面板，长按可左右换边、
- 上下拖动调位置；分屏时底部小白条上滑立即退出。
- 兼容处理：微信、美团众包、App Store 等强校验应用改走系统原生窗格，
- 由系统正规启动后再缩放其窗口，不再把桌面带崩。
- 适配 iOS 15.0 - 17.3.1，无根（Dopamine 等）与隐根（roothide）双包可选。
+Description: 季伯分屏 —— 同时开两个应用：上下分屏、悬浮小窗、边缘呼出。
+ 上下分屏：两块各自独立操作，拖中间药丸调比例，双击回对半，
+ 拖到最上或最下即退出那一侧。
+ 悬浮小窗：按住顶部拖动，右下角缩放，贴边收成图标标签，点一下还原。
+ 选应用：底部卡片，收藏 / 全部两页，支持中文名、全拼、首字母搜索。
+ 呼出：屏幕边缘短柄向内轻扫或轻点，长按换边、上下拖调位置；
+ 分屏时底部小白条上滑即可退出。
+ 兼容处理：对画面上不来的应用自动改走系统原生窗格，
+ 由系统正规启动后再缩放窗口，不影响桌面稳定。
+ 适配 iOS 15.0 - 17.3.1，无根与隐根双包可选。
 Maintainer: 季伯腾
 Author: 季伯腾
 Section: Tweaks
