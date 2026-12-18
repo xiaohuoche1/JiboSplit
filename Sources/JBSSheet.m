@@ -74,6 +74,11 @@
 @property(nonatomic) NSInteger lastLaidTabIndex;
 @property(nonatomic, copy) NSSet<NSString *> *riskySet;
 @property(nonatomic) NSMutableArray<NSString *> *picked;   // 已点选的应用，最多两个
+@property(nonatomic) NSMutableString *query;                  // 搜索关键字
+@property(nonatomic) BOOL searching;
+@property(nonatomic) UIView *searchBar;                       // 面板内搜索条
+@property(nonatomic) UILabel *searchLabel;
+@property(nonatomic) UIView *keyboard;                        // 自绘键盘（SB 里系统键盘弹不出来）
 @end
 
 @implementation JBSSplitSheet
@@ -152,10 +157,29 @@
     self.killButton = [self roundButton:@"⏻" color:UIColor.systemRedColor
                                 action:@selector(killTapped:)];
     [self.card addSubview:self.killButton];
-    // 取消分屏：选了第一个应用却不想继续时，直接收掉会话。
-    self.cancelButton = [self roundButton:@"⊘" color:UIColor.systemOrangeColor
-                                  action:@selector(cancelSessionTapped:)];
+    // 搜索应用：面板里就地筛选，不用翻长列表。
+    self.cancelButton = [self roundButton:@"⌕" color:UIColor.systemBlueColor
+                                  action:@selector(searchTapped:)];
     [self.card addSubview:self.cancelButton];
+
+    self.searchBar = [UIView new];
+    self.searchBar.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    self.searchBar.layer.cornerRadius = 10;
+    self.searchBar.hidden = YES;
+    [self.card addSubview:self.searchBar];
+    self.searchLabel = [self label:@"搜索应用" size:13.5 weight:UIFontWeightRegular
+                             color:UIColor.tertiaryLabelColor];
+    [self.searchBar addSubview:self.searchLabel];
+    UIButton *clear = [UIButton buttonWithType:UIButtonTypeSystem];
+    clear.tag = 601;
+    [clear setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];
+    clear.tintColor = UIColor.tertiaryLabelColor;
+    [clear addTarget:self action:@selector(clearQuery) forControlEvents:UIControlEventTouchUpInside];
+    [self.searchBar addSubview:clear];
+
+    self.keyboard = [self buildKeyboard];
+    self.keyboard.hidden = YES;
+    [self.card addSubview:self.keyboard];
 
     self.splitTile = [self tileWithIconFloating:NO action:@selector(splitTileTapped:)];
     self.floatTile = [self tileWithIconFloating:YES action:@selector(floatTileTapped:)];
@@ -190,6 +214,99 @@
 
     self.iconCache = [NSMutableDictionary dictionary];
     [self refreshSelection];
+}
+
+// 自绘键盘：SpringBoard 注入窗口里系统键盘弹不出来，只能自己画一套点着用。
+- (UIView *)buildKeyboard {
+    UIView *kb = [UIView new];
+    kb.backgroundColor = UIColor.clearColor;
+    NSArray<NSString *> *rows = @[@"qwertyuiop", @"asdfghjkl", @"zxcvbnm"];
+    for (NSUInteger r = 0; r < rows.count; r++) {
+        NSString *letters = rows[r];
+        for (NSUInteger c = 0; c < letters.length; c++) {
+            NSString *ch = [letters substringWithRange:NSMakeRange(c, 1)];
+            UIButton *key = [self keyButton:ch tag:700];
+            key.tag = 700 + (NSInteger)r;
+            [key addTarget:self action:@selector(keyTapped:) forControlEvents:UIControlEventTouchUpInside];
+            [key setTitle:ch forState:UIControlStateNormal];
+            [kb addSubview:key];
+        }
+    }
+    NSArray<NSString *> *funcs = @[@"⌫", @"空格", @"清空", @"完成"];
+    for (NSUInteger i = 0; i < funcs.count; i++) {
+        UIButton *key = [self keyButton:funcs[i] tag:800];
+        key.tag = 800 + (NSInteger)i;
+        [key addTarget:self action:@selector(keyTapped:) forControlEvents:UIControlEventTouchUpInside];
+        if ([funcs[i] isEqualToString:@"完成"]) {
+            key.backgroundColor = UIColor.systemBlueColor;
+            [key setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        }
+        [kb addSubview:key];
+    }
+    return kb;
+}
+
+- (UIButton *)keyButton:(NSString *)title tag:(NSInteger)tag {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    (void)tag;
+    [b setTitle:title forState:UIControlStateNormal];
+    [b setTitleColor:UIColor.labelColor forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightRegular];
+    b.backgroundColor = UIColor.tertiarySystemFillColor;
+    b.layer.cornerRadius = 6;
+    b.layer.cornerCurve = kCACornerCurveContinuous;
+    return b;
+}
+
+- (void)searchTapped:(id)sender {
+    (void)sender;
+    self.searching = !self.searching;
+    if (self.searching) {
+        self.query = [NSMutableString string];
+        self.searchBar.hidden = NO;
+        self.keyboard.hidden = NO;
+        [self reloadRows];
+    } else {
+        self.searchBar.hidden = YES;
+        self.keyboard.hidden = YES;
+        self.query = [NSMutableString string];
+        [self reloadRows];
+    }
+    [self setNeedsLayout];
+    [self layoutIfNeeded];
+    [self updateSearchLabel];
+}
+
+- (void)updateSearchLabel {
+    if (!self.searchLabel) return;
+    BOOL empty = (self.query.length == 0);
+    self.searchLabel.text = empty ? @"搜索应用" : self.query;
+    self.searchLabel.textColor = empty ? UIColor.tertiaryLabelColor : UIColor.labelColor;
+}
+
+- (void)clearQuery {
+    self.query = [NSMutableString string];
+    [self updateSearchLabel];
+    [self reloadRows];
+}
+
+- (void)keyTapped:(UIButton *)sender {
+    NSString *t = [sender titleForState:UIControlStateNormal];
+    if (!t.length) return;
+    if ([t isEqualToString:@"完成"]) { [self searchTapped:nil]; return; }
+    if ([t isEqualToString:@"清空"]) { [self clearQuery]; return; }
+    if ([t isEqualToString:@"⌫"]) {
+        if (self.query.length) {
+            [self.query deleteCharactersInRange:NSMakeRange(self.query.length - 1, 1)];
+            [self updateSearchLabel];
+            [self reloadRows];
+        }
+        return;
+    }
+    if ([t isEqualToString:@"空格"]) [self.query appendString:@" "];
+    else [self.query appendString:t];
+    [self updateSearchLabel];
+    [self reloadRows];
 }
 
 - (UIButton *)roundButton:(NSString *)title color:(UIColor *)color action:(SEL)action {
@@ -283,6 +400,50 @@
     }
 
     CGFloat tabY = 206;
+    if (self.searching) {
+        self.splitTile.hidden = YES; self.floatTile.hidden = YES;
+        self.searchBar.frame = CGRectMake(16, 78, cardW - 32, 38);
+        self.searchLabel.frame = CGRectMake(12, 0, cardW - 32 - 44, 38);
+        [[self.searchBar viewWithTag:601] setFrame:CGRectMake(cardW - 32 - 34, 9, 20, 20)];
+        tabY = 126;
+        CGFloat kbH = 214;
+        self.keyboard.frame = CGRectMake(0, cardH - kbH, cardW, kbH);
+        CGFloat kbW = cardW - 16;
+        NSArray<NSString *> *rows = @[@"qwertyuiop", @"asdfghjkl", @"zxcvbnm"];
+        CGFloat keyGap = 4, keyH = 40;
+        for (NSInteger r = 0; r < 3; r++) {
+            NSString *letters = rows[(NSUInteger)r];
+            CGFloat kw = (kbW - (letters.length - 1) * keyGap) / letters.length;
+            CGFloat x0 = (cardW - (kw * letters.length + keyGap * (letters.length - 1))) / 2;
+            NSInteger idx = 0;
+            for (UIView *v in self.keyboard.subviews) {
+                if (![v isKindOfClass:UIButton.class]) continue;
+                if (v.tag < 700 || v.tag > 702) continue;
+                if (v.tag - 700 != r) continue;
+                v.frame = CGRectMake(x0 + idx * (kw + keyGap), 8 + r * (keyH + 6), kw, keyH);
+                idx++;
+            }
+        }
+        CGFloat fy = 8 + 3 * (keyH + 6);
+        UIButton *fnDel = (UIButton *)[self.keyboard viewWithTag:800];
+        UIButton *fnSpace = (UIButton *)[self.keyboard viewWithTag:801];
+        UIButton *fnClear = (UIButton *)[self.keyboard viewWithTag:802];
+        UIButton *fnDone = (UIButton *)[self.keyboard viewWithTag:803];
+        CGFloat delW = 58, clearW = 58, doneW = 70;
+        CGFloat spaceW = cardW - 16 - delW - clearW - doneW - keyGap * 3;
+        fnDel.frame = CGRectMake(8, fy, delW, keyH);
+        fnSpace.frame = CGRectMake(8 + delW + keyGap, fy, spaceW, keyH);
+        fnClear.frame = CGRectMake(8 + delW + spaceW + keyGap * 2, fy, clearW, keyH);
+        fnDone.frame = CGRectMake(8 + delW + spaceW + clearW + keyGap * 3, fy, doneW, keyH);
+        self.table.frame = CGRectMake(0, tabY + 40, cardW, MAX(80, cardH - (tabY + 40) - kbH - 6));
+        self.bottomHint.hidden = YES;
+    } else {
+        self.splitTile.hidden = NO; self.floatTile.hidden = NO;
+        self.searchBar.hidden = YES;
+        self.keyboard.hidden = YES;
+        self.bottomHint.hidden = NO;
+        self.table.frame = CGRectMake(0, 246, cardW, cardH - 246 - 30);
+    }
     CGFloat tabW = (cardW - 32) / 2;
     self.tabFavButton.frame = CGRectMake(16, tabY, tabW, 34);
     self.tabAllButton.frame = CGRectMake(16 + tabW, tabY, tabW, 34);
@@ -290,7 +451,7 @@
     CGFloat lineX = (self.tabIndex == 0) ? 16 + (tabW - lineW) / 2 : 16 + tabW + (tabW - lineW) / 2;
     self.tabLine.frame = CGRectMake(lineX, tabY + 30, lineW, 3);
 
-    self.table.frame = CGRectMake(0, 246, cardW, cardH - 246 - 30);
+    if (!self.searching) self.table.frame = CGRectMake(0, 246, cardW, cardH - 246 - 30);
     self.bottomHint.frame = CGRectMake(0, cardH - 24, cardW, 15);
     self.dim.frame = self.bounds;
     self.lastLaidTabIndex = self.tabIndex;
@@ -312,6 +473,10 @@
         if (![known containsObject:bid]) continue;      // 已卸载的收藏不显示
         NSString *name = JBSAppDisplayName(bid);
         if (!name.length || [name isEqualToString:bid]) continue;
+        if (self.query.length) {
+            NSString *hay = [name lowercaseString];
+            if ([hay rangeOfString:[self.query lowercaseString]].location == NSNotFound) continue;
+        }
         [rows addObject:@{@"id":bid, @"name":name}];
     }
     self.rows = rows;
