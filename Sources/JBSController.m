@@ -1600,13 +1600,15 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         self.grip.hidden=YES;
 
         // 四个胶囊贴在横幅里，绝对坐标 = 容器原点 + 相对位置。
-        CGFloat bgap2=12;
-        CGFloat bsz=(shellW-2*10-bgap2*4)/5.0;
+        // 分屏顶栏就四颗：交换 / 悬浮 / 全屏 / 关闭。搜索只留小窗那一套。
+        CGFloat bmargin=14;
+        CGFloat availW=shellW-bmargin*2;
+        CGFloat bsz=MIN(64,(availW-3*12)/4.0);
         CGFloat bh2=MIN(26,barH-10);
-        CGFloat total=bsz*5+bgap2*4;
-        CGFloat bx=whole.x+(shellW-total)/2;
+        CGFloat bgap2=(availW-bsz*4)/3.0;   // 剩下的宽度全分给间距，四颗自然散开
+        CGFloat bx=whole.x+bmargin;
         CGFloat bcy=shellY+(barH-bh2)/2;
-        NSArray<UIButton *> *btns=@[self.orderButton,self.floatButton,self.killButton,self.fullButton,self.closeButton];
+        NSArray<UIButton *> *btns=@[self.orderButton,self.floatButton,self.fullButton,self.closeButton];
         for (NSUInteger i=0;i<btns.count;i++) {
             UIButton *b=btns[i];
             b.frame=CGRectMake(bx+i*(bsz+bgap2), bcy, bsz, bh2);
@@ -1621,14 +1623,13 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         [self.orderButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         [self.floatButton setTitle:@"悬浮" forState:UIControlStateNormal];
         [self.floatButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        [self.killButton setTitle:@"杀进程" forState:UIControlStateNormal];
-        [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
         [self.fullButton setTitle:@"全屏" forState:UIControlStateNormal];
         [self.fullButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         [self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];
         [self.closeButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        // 分屏顶栏不放开搜索，搜索只留小窗那一套。
+        // 分屏顶栏不放开搜索/杀进程，搜索与结束进程只留小窗那一套。
         self.swapButton.hidden=YES;
+        self.killButton.hidden=YES;
     }
     // 底部小白条只在分屏/单侧铺满时出现，悬浮小窗时让开桌面。
     BOOL swipeExit=CFPreferencesGetAppBooleanValue(CFSTR("BottomSwipeExit"),CFSTR("com.jiboteng.split"),NULL);
