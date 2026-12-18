@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.4.4";
+static NSString *const JBSBuildTag = @"0.4.5";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -1133,6 +1133,13 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     banner.layer.cornerCurve=kCACornerCurveContinuous;
     // 横幅挂在 stage 上：它是"窗口外面的那条"，不能进 pane，否则会压住 App 画面。
     [banner addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragWindow:)]];
+    // 横幅上的胶囊和贴边钮也吃拖动：不然按住按钮那一下完全拖不动，显得很迟钝。
+    for (UIButton *pb in @[self.killButton,self.swapButton,self.fullButton,self.closeButton,
+                           self.peekLeftButton,self.peekRightButton]) {
+        UIPanGestureRecognizer *pd=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragWindow:)];
+        pd.maximumNumberOfTouches=1;
+        [pb addGestureRecognizer:pd];
+    }
     [self.stage addSubview:banner];
     self.banner=banner;
     CGSize screen=UIScreen.mainScreen.bounds.size;

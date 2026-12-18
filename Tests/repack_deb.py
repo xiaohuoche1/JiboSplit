@@ -22,7 +22,7 @@ scheme=sys.argv[1]
 assert scheme in ('rootless','roothide')
 packages=list(Path('packages').glob('*.deb'))
 assert len(packages)==1,packages
-out=Path(f'dist/JiboSplit_0.4.4_{scheme}.deb')
+out=Path(f'dist/JiboSplit_0.4.5_{scheme}.deb')
 with tempfile.TemporaryDirectory() as td:
     run('dpkg-deb','-R',str(packages[0]),td)
     tree=Path(td)
