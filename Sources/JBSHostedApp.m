@@ -321,7 +321,25 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
     card.layer.cornerCurve = kCACornerCurveContinuous;
     card.userInteractionEnabled = YES;
 
-    UIImageView *iconView = [[UIImageView alloc] initWithImage:JBSAppIconImage(self.bundleID)];
+    UIImage *appIcon = JBSAppIconImage(self.bundleID);
+
+    // 用应用图标放大做一层虚化底：卡片看起来是"暂停中的这个应用"，不是一块坏掉的黑屏。
+    if (appIcon) {
+        UIImageView *backdrop = [[UIImageView alloc] initWithImage:appIcon];
+        backdrop.contentMode = UIViewContentModeScaleAspectFill;
+        backdrop.frame = card.bounds;
+        backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        backdrop.alpha = 0.55;
+        [card addSubview:backdrop];
+        UIVisualEffectView *blur = [[UIVisualEffectView alloc]
+            initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]];
+        blur.frame = card.bounds;
+        blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        blur.userInteractionEnabled = NO;
+        [card addSubview:blur];
+    }
+
+    UIImageView *iconView = [[UIImageView alloc] initWithImage:appIcon];
     iconView.contentMode = UIViewContentModeScaleAspectFit;
     iconView.translatesAutoresizingMaskIntoConstraints = NO;
     [card addSubview:iconView];
