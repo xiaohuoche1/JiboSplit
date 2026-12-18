@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.2.9";
+static NSString *const JBSBuildTag = @"0.3.0";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -1482,8 +1482,8 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         self.paneA.layer.cornerRadius=19;
         [self.stage bringSubviewToFront:self.banner];
         // 四个中文胶囊：按窗宽算列宽，彼此留 10pt，绝不贴在一起。
-        CGFloat bgap2=10;
-        CGFloat bs=MIN(46, (f.size.width-2*8-bgap2*3)/4.0);
+        CGFloat bgap2=12;
+        CGFloat bs=(f.size.width-2*10-bgap2*3)/4.0;
         CGFloat bh2=MIN(26, bh-10);
         CGFloat bcy=by+(bh-bh2)/2;
         CGFloat total=bs*4+bgap2*3;
@@ -1494,7 +1494,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
             b.frame=CGRectMake(bx+i*(bs+bgap2), bcy, bs, bh2);
             b.layer.cornerRadius=bh2/2;
             b.backgroundColor=[UIColor colorWithWhite:1 alpha:0.13];
-            b.titleLabel.font=[UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
+            b.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
             b.hidden=self.collapsed;
             [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         }
@@ -1600,30 +1600,35 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         self.grip.hidden=YES;
 
         // 四个胶囊贴在横幅里，绝对坐标 = 容器原点 + 相对位置。
-        CGFloat bgap2=9;
-        CGFloat bsz=MIN(58,(shellW-20-bgap2*4)/5.0);
+        CGFloat bgap2=12;
+        CGFloat bsz=(shellW-2*10-bgap2*4)/5.0;
         CGFloat bh2=MIN(26,barH-10);
         CGFloat total=bsz*5+bgap2*4;
         CGFloat bx=whole.x+(shellW-total)/2;
         CGFloat bcy=shellY+(barH-bh2)/2;
-        NSArray<UIButton *> *btns=@[self.orderButton,self.floatButton,self.swapButton,self.fullButton,self.closeButton];
+        NSArray<UIButton *> *btns=@[self.orderButton,self.floatButton,self.killButton,self.fullButton,self.closeButton];
         for (NSUInteger i=0;i<btns.count;i++) {
             UIButton *b=btns[i];
             b.frame=CGRectMake(bx+i*(bsz+bgap2), bcy, bsz, bh2);
             b.layer.cornerRadius=bh2/2;
             b.backgroundColor=[UIColor colorWithWhite:1 alpha:0.13];
-            b.titleLabel.font=[UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
+            b.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
             b.hidden=self.collapsed;
             [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
             [self.stage bringSubviewToFront:b];
         }
         [self.orderButton setTitle:@"交换" forState:UIControlStateNormal];
+        [self.orderButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         [self.floatButton setTitle:@"悬浮" forState:UIControlStateNormal];
-        [self.swapButton setTitle:@"搜索" forState:UIControlStateNormal];
+        [self.floatButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        [self.killButton setTitle:@"杀进程" forState:UIControlStateNormal];
+        [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
         [self.fullButton setTitle:@"全屏" forState:UIControlStateNormal];
+        [self.fullButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         [self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];
-        // 分屏时"结束"胶囊不再单独占位，结束就是关闭。
-        self.killButton.hidden=YES;
+        [self.closeButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        // 分屏顶栏不放开搜索，搜索只留小窗那一套。
+        self.swapButton.hidden=YES;
     }
     // 底部小白条只在分屏/单侧铺满时出现，悬浮小窗时让开桌面。
     BOOL swipeExit=CFPreferencesGetAppBooleanValue(CFSTR("BottomSwipeExit"),CFSTR("com.jiboteng.split"),NULL);
