@@ -92,6 +92,8 @@ typedef NS_ENUM(NSInteger, JBSHostFailure) {
 // YES only after all owned native changes have been restored; NO is retryable.
 @property(nonatomic, readonly) BOOL recoveryFailed;
 - (BOOL)stop;
+// keep=YES 时只拆掉 scene 和画面，进程留在后台继续跑（由控制器记账，之后「结束」再收）。
+- (BOOL)stopKeepingProcess:(BOOL)keep;
 @end
 
 /* 引擎每一步都回写到偏好域，设置页「运行状态」里能直接看到卡在哪一步。 */

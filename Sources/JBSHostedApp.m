@@ -629,6 +629,10 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
 }
 
 - (BOOL)stop {
+    return [self stopKeepingProcess:NO];
+}
+
+- (BOOL)stopKeepingProcess:(BOOL)keep {
     NSAssert(NSThread.isMainThread, @"main queue only");
     if (self.borrowed) {
         [self.view removeFromSuperview];
@@ -664,10 +668,11 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
     self.view = nil;
     self.scene = nil;
     // 只有我们自己挂起启动的进程才由我们收尾，用户已经在用的应用不动。
-    if (self.launchedByUs && self.pid > 0) {
+    // keep=YES 时一律不发信号：窗口关掉，应用留在后台，等「结束」按钮统一收。
+    if (!keep && self.launchedByUs && self.pid > 0) {
         kill((pid_t)self.pid, SIGTERM);
-        self.launchedByUs = NO;
     }
+    self.launchedByUs = NO;
     self.pid = -1;
     BOOL restored = JBSCleanupFinishAttempt(&_cleanup, sceneStopped, YES);
     if (!restored) NSLog(@"[JiboSplit] scene teardown incomplete; stop may be retried");

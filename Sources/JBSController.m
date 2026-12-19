@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.4.8";
+static NSString *const JBSBuildTag = @"0.4.9";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -203,6 +203,8 @@ void JBSTrace(NSString *step) {
 @property(nonatomic) BOOL soloPane;          // 拖到顶/底退出单侧后，剩下那个铺满
 @property(nonatomic) JBSHostedApp *first;
 @property(nonatomic) JBSHostedApp *second;
+// 关了窗口但按规定留在后台的进程号：只有「结束」按钮能收它们。
+@property(nonatomic) NSMutableArray<NSNumber *> *orphanPIDs;
 @property(nonatomic) BOOL floating;
 @property(nonatomic) double ratio;
 @property(nonatomic) CGRect floatingFrame;
@@ -216,6 +218,7 @@ void JBSTrace(NSString *step) {
 @property(nonatomic) CGFloat edgeStartY;
 @property(nonatomic, copy) NSString *lastPlaceNote;
 - (BOOL)stopSession;
+- (BOOL)stopSessionKeepingApps:(BOOL)keep;
 @end
 
 static BOOL JBSLaunchBundleOffMain(NSString *bundle);
@@ -1118,7 +1121,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     [self.bar addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragWindow:)]];
     self.closeButton=[self button:@"关闭" action:@selector(closeSession)];
     self.closeButton.backgroundColor=UIColor.clearColor;
-    self.killButton=[self button:@"结束进程" action:@selector(killHostedProcesses)];
+    self.killButton=[self button:@"结束" action:@selector(killHostedProcesses)];
     [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
     self.resizeHandle=[self cornerHandle:@"◢" atRight:YES];
     self.resizeHandleLeft=[self cornerHandle:@"◣" atRight:NO];
@@ -1598,12 +1601,12 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         self.divider.hidden=YES; self.resizeHandle.hidden=YES; self.resizeHandleLeft.hidden=YES;
         self.banner.hidden=YES; self.swapButton.hidden=YES;
         self.grip.hidden=YES; self.bar.hidden=YES;
-        self.closeButton.hidden=self.collapsed; self.killButton.hidden=YES;
+        self.closeButton.hidden=self.collapsed; self.killButton.hidden=self.collapsed;
         self.fullButton.hidden=self.collapsed;
-        // 两个中文胶囊，右对齐、彼此留 8pt。
+        // 三个中文胶囊，右对齐、彼此留 8pt。
         CGFloat sw=46, sh=26, sgap=8, sy=usable.y+5;
-        CGFloat sx=usable.x+usable.w-(sw*2+sgap)-6;
-        NSArray<UIButton *> *soloButtons=@[self.fullButton,self.closeButton];
+        CGFloat sx=usable.x+usable.w-(sw*3+sgap*2)-6;
+        NSArray<UIButton *> *soloButtons=@[self.killButton,self.fullButton,self.closeButton];
         for (NSUInteger i=0;i<soloButtons.count;i++) {
             UIButton *b=soloButtons[i];
             b.frame=CGRectMake(sx+i*(sw+sgap), sy, sw, sh);
@@ -1613,7 +1616,8 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
             [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
             [self.stage bringSubviewToFront:b];
         }
-        self.killButton.hidden=YES;
+        [self.killButton setTitle:@"结束" forState:UIControlStateNormal];
+        [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
         [self.fullButton setTitle:@"全屏" forState:UIControlStateNormal];
         [self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];
     } else if (self.floating && !self.second) {
@@ -1668,7 +1672,7 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         self.paneA.layer.maskedCorners=kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
         self.paneA.layer.cornerRadius=19;
         [self.stage bringSubviewToFront:self.banner];
-        // 横幅左右两端各一颗贴边钮，中间三颗中文胶囊。窗口窄的时候整体缩，不能互相压。
+        // 横幅左右两端各一颗贴边钮，中间四颗中文胶囊。窗口窄的时候整体缩，不能互相压。
         CGFloat bh2=MIN(26, bh-10);
         CGFloat bcy=by+(bh-bh2)/2;
         CGFloat sideW=MIN(30, MAX(22, bh2)), sidePad=(f.size.width>240 ? 8 : 5);
@@ -1683,12 +1687,12 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         [self.stage bringSubviewToFront:self.peekRightButton];
         CGFloat innerW=roomy ? f.size.width-2*(sidePad*2+sideW) : f.size.width-2*8;
         CGFloat bgap2=(innerW>190 ? 10 : 6);
-        CGFloat bs=MIN(58, MAX(34, (innerW-bgap2*2)/3.0));   // 三颗：搜索 / 全屏 / 关闭
-        CGFloat total=bs*3+bgap2*2;
+        CGFloat bs=MIN(58, MAX(32, (innerW-bgap2*3)/4.0));   // 四颗：搜索 / 全屏 / 结束 / 关闭
+        CGFloat total=bs*4+bgap2*3;
         CGFloat maxTotal=f.size.width-16;                    // 绝不允许超出横幅，避免压到两端
-        if (total > maxTotal) { bs=MAX(26,(maxTotal-bgap2*2)/3.0); total=bs*3+bgap2*2; }
+        if (total > maxTotal) { bs=MAX(24,(maxTotal-bgap2*3)/4.0); total=bs*4+bgap2*3; }
         CGFloat bx=CGRectGetMinX(f)+(f.size.width-total)/2.0;
-        NSArray<UIButton *> *bannerButtons=@[self.swapButton,self.fullButton,self.closeButton];
+        NSArray<UIButton *> *bannerButtons=@[self.swapButton,self.fullButton,self.killButton,self.closeButton];
         for (NSUInteger i=0;i<bannerButtons.count;i++) {
             UIButton *b=bannerButtons[i];
             b.frame=CGRectMake(bx+i*(bs+bgap2), bcy, bs, bh2);
@@ -1698,10 +1702,11 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
             b.hidden=self.collapsed;
             [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         }
-        [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
         [self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];
         [self.closeButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        self.killButton.hidden=YES;
+        [self.killButton setTitle:@"结束" forState:UIControlStateNormal];
+        [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
+        self.killButton.hidden=self.collapsed;
         [self.swapButton setTitle:@"搜索" forState:UIControlStateNormal];
         [self.swapButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         self.swapButton.hidden=self.collapsed;
@@ -1729,7 +1734,14 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         self.closeButton.layer.cornerRadius=14;
         self.closeButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
         [self.closeButton setTitle:@"✕" forState:UIControlStateNormal];
-        self.killButton.hidden=YES;   // 结束按钮已下线，进程随关闭一起回收
+        // 「结束」贴在 ✕ 左边：关闭只收窗口，要彻底停才按它。
+        self.killButton.frame=CGRectMake(usable.x+usable.w-34-36, usable.y+6, 32, 28);
+        self.killButton.layer.cornerRadius=14;
+        self.killButton.backgroundColor=[UIColor colorWithWhite:0 alpha:0.45];
+        self.killButton.titleLabel.font=[UIFont systemFontOfSize:10 weight:UIFontWeightMedium];
+        [self.killButton setTitle:@"结束" forState:UIControlStateNormal];
+        [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
+        self.killButton.hidden=self.collapsed;
     } else {
         // 分屏：横幅和两块面板装进同一个圆角容器，轮廓完全一致，不会有缺角漏白。
         // 竖屏上下分，横屏自动改成左右分 —— 横屏高度不够，上下分每块只剩一百多点。
@@ -1818,16 +1830,16 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         self.resizeHandle.hidden=YES; self.resizeHandleLeft.hidden=YES;
         self.grip.hidden=YES;
 
-        // 四个胶囊贴在横幅里，绝对坐标 = 容器原点 + 相对位置。
-        // 分屏顶栏就四颗：交换 / 悬浮 / 全屏 / 关闭。搜索只留小窗那一套。
-        CGFloat bmargin=14;
+        // 五个胶囊贴在横幅里，绝对坐标 = 容器原点 + 相对位置。
+        // 分屏顶栏五颗：交换 / 悬浮 / 全屏 / 结束 / 关闭。搜索只留小窗那一套。
+        CGFloat bmargin=12;
         CGFloat availW=shellW-bmargin*2;
-        CGFloat bsz=MIN(64,(availW-3*12)/4.0);
+        CGFloat bsz=MIN(64,(availW-4*8)/5.0);
         CGFloat bh2=MIN(26,barH-10);
-        CGFloat bgap2=(availW-bsz*4)/3.0;   // 剩下的宽度全分给间距，四颗自然散开
+        CGFloat bgap2=(availW-bsz*5)/4.0;   // 剩下的宽度全分给间距，五颗自然散开
         CGFloat bx=whole.x+bmargin;
         CGFloat bcy=shellY+(barH-bh2)/2;
-        NSArray<UIButton *> *btns=@[self.orderButton,self.floatButton,self.fullButton,self.closeButton];
+        NSArray<UIButton *> *btns=@[self.orderButton,self.floatButton,self.fullButton,self.killButton,self.closeButton];
         for (NSUInteger i=0;i<btns.count;i++) {
             UIButton *b=btns[i];
             b.frame=CGRectMake(bx+i*(bsz+bgap2), bcy, bsz, bh2);
@@ -1846,9 +1858,11 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         [self.fullButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         [self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];
         [self.closeButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        // 分屏顶栏不放开搜索/杀进程，搜索与结束进程只留小窗那一套。
+        // 分屏顶栏不放开搜索；「结束」五颗里已经有，随时能收进程。
         self.swapButton.hidden=YES;
-        self.killButton.hidden=YES;
+        [self.killButton setTitle:@"结束" forState:UIControlStateNormal];
+        [self.killButton setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
+        self.killButton.hidden=self.collapsed;
     }
     // 底部小白条只在分屏/单侧铺满时出现，悬浮小窗时让开桌面。
     BOOL swipeExit=CFPreferencesGetAppBooleanValue(CFSTR("BottomSwipeExit"),CFSTR("com.jiboteng.split"),NULL);
@@ -1948,6 +1962,11 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
 }
 
 // 一键结束我们拉起的 App 进程：分屏/小窗里开过的应用会一直占后台，久了发烫。
+- (NSMutableArray<NSNumber *> *)orphanPIDs {
+    if (!_orphanPIDs) _orphanPIDs=[NSMutableArray array];
+    return _orphanPIDs;
+}
+
 - (void)killHostedProcesses {
     NSMutableArray<NSNumber *> *pids = [NSMutableArray array];
     NSMutableArray<JBSHostedApp *> *apps = [NSMutableArray array];
@@ -1958,10 +1977,13 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
     }
     BOOL stopped = [self stopSession];
     NSUInteger killed = 0;
-    for (NSNumber *number in pids) {
+    NSMutableSet<NSNumber *> *all = [NSMutableSet setWithArray:pids];
+    [all addObjectsFromArray:self.orphanPIDs];
+    for (NSNumber *number in all) {
         pid_t pid = (pid_t)number.intValue;
         if (pid > 0 && kill(pid, SIGKILL) == 0) killed++;
     }
+    [self.orphanPIDs removeAllObjects];
 
     [JBSNotice showIn:self.window.rootViewController.view
                 title:@"已结束进程"
@@ -2418,11 +2440,21 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
     [self layoutStage];
 }
 - (BOOL)stopSession {
+    return [self stopSessionKeepingApps:NO];
+}
+
+- (BOOL)stopSessionKeepingApps:(BOOL)keepApps {
     NSAssert(NSThread.isMainThread,@"main queue only");
+    pid_t keepFirst = (keepApps && self.first.pid > 0) ? (pid_t)self.first.pid : -1;
+    pid_t keepSecond = (keepApps && self.second.pid > 0) ? (pid_t)self.second.pid : -1;
     uint64_t token=_session.generation;
     JBSSessionBeginStop(&_session,token);
-    BOOL firstStopped=!self.first || [self.first stop];
-    BOOL secondStopped=!self.second || [self.second stop];
+    BOOL firstStopped=!self.first || [self.first stopKeepingProcess:keepApps];
+    BOOL secondStopped=!self.second || [self.second stopKeepingProcess:keepApps];
+    if (keepApps) {
+        if (keepFirst > 0) [self.orphanPIDs addObject:@(keepFirst)];
+        if (keepSecond > 0) [self.orphanPIDs addObject:@(keepSecond)];
+    }
     JBSSceneGateClear();
     CFPreferencesSetAppValue(CFSTR("SessionActive"), (__bridge CFPropertyListRef)@NO, CFSTR("com.jiboteng.split"));
     CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
@@ -2463,7 +2495,8 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
 - (void)closeSession {
     self.homePill.hidden=YES;
     self.window.swipeEnabled=YES;
-    if (![self stopSession] && ![self locked]) {
+    // 关闭只收窗口：应用照旧在后台跑，想彻底停掉点顶栏「结束」。
+    if (![self stopSessionKeepingApps:YES] && ![self locked]) {
         dispatch_async(dispatch_get_main_queue(),^{
             if (self.recoveryFailed) [self showError:@"恢复未完成；原会话与恢复状态已保留，禁止新建。请点“重试恢复”；仍失败请关闭目标应用，必要时重启桌面。关闭开关不代表恢复成功。"];
         });
