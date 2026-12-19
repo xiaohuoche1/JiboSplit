@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.6.0";
+static NSString *const JBSBuildTag = @"0.6.1";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -2151,6 +2151,22 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
     self.paneA.hidden = NO;
     self.banner.hidden = NO;
     [self layoutStage];
+    // 从贴边方块展开时给一点弹性：从方块中心弹开，别硬生生出现。
+    CGRect from = self.collapseTag ? self.collapseTag.frame : CGRectZero;
+    if (CGRectIsEmpty(from)) return;
+    CGPoint center = CGPointMake(CGRectGetMidX(from), CGRectGetMidY(from));
+    CGRect target = self.paneA.frame;
+    CGFloat sx = MAX(0.12, from.size.width / MAX(1, target.size.width));
+    self.paneA.transform = CGAffineTransformMakeScale(sx, sx);
+    self.paneA.center = center;
+    self.banner.alpha = 0;
+    [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.72 initialSpringVelocity:0.3
+                        options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+        self.paneA.transform = CGAffineTransformIdentity;
+        self.paneA.frame = target;
+        self.banner.alpha = 1;
+    } completion:nil];
 }
 
 /* 顶栏「搜索」：直接弹出搜索框，搜到谁就点谁，一下以小窗打开。

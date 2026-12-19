@@ -843,9 +843,12 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 
 - (void)dismiss {
     if (self.onClose) self.onClose();
-    [UIView animateWithDuration:0.24 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
-        self.card.transform = CGAffineTransformConcat(CGAffineTransformMakeTranslation(0, 110),
-                                                      CGAffineTransformMakeScale(0.97, 0.97));
+    CATransform3D leave = CATransform3DIdentity;
+    leave.m34 = -1.0 / 900.0;
+    leave = CATransform3DTranslate(leave, 0, 120, 0);
+    leave = CATransform3DRotate(leave, -8 * M_PI / 180.0, 1, 0, 0);
+    [UIView animateWithDuration:0.26 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        self.card.layer.transform = leave;
         self.card.alpha = 0;
         self.dim.alpha = 0;
     } completion:^(BOOL finished) {
@@ -854,19 +857,89 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 }
 
 - (void)animateIn {
-    // 背景先轻轻压暗，卡片再从下面带一点回弹升上来，落地不抖。
+    // 入场：背景压暗并轻轻推近，卡片从下方带 10° 后仰弹上来，
+    // 落定之后三张模式卡、页签、右上胶囊依次错峰冒出。
     self.dim.alpha = 0;
-    self.card.transform = CGAffineTransformConcat(CGAffineTransformMakeTranslation(0, 140),
-                                                  CGAffineTransformMakeScale(0.94, 0.94));
+    self.dim.transform = CGAffineTransformMakeScale(1.05, 1.05);
+
+    CATransform3D tilt = CATransform3DIdentity;
+    tilt.m34 = -1.0 / 900.0;
+    tilt = CATransform3DTranslate(tilt, 0, 150, 0);
+    tilt = CATransform3DRotate(tilt, 10 * M_PI / 180.0, 1, 0, 0);
+    self.card.layer.transform = tilt;
     self.card.alpha = 0;
-    [UIView animateWithDuration:0.26 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+
+    NSArray<UIView *> *tiles = @[self.splitTile, self.floatTile, self.fullTile];
+    for (UIView *tile in tiles) {
+        tile.alpha = 0;
+        tile.transform = CGAffineTransformMakeTranslation(0, 16);
+    }
+    NSArray<UIButton *> *tabs = @[self.tabFavButton, self.tabWorkButton, self.tabLifeButton, self.tabAllButton];
+    for (UIButton *tab in tabs) tab.alpha = 0;
+    NSArray<UIButton *> *pills = @[self.cancelButton, self.killButton, self.closeButton];
+    for (UIButton *pill in pills) {
+        pill.alpha = 0;
+        pill.transform = CGAffineTransformMakeScale(0.5, 0.5);
+    }
+    self.titleLabel.alpha = 0;
+    self.subtitleLabel.alpha = 0;
+    self.titleLabel.transform = CGAffineTransformMakeTranslation(-10, 0);
+    self.subtitleLabel.transform = CGAffineTransformMakeTranslation(-10, 0);
+    self.table.alpha = 0;
+
+    [UIView animateWithDuration:0.30 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
         self.dim.alpha = 1;
+        self.dim.transform = CGAffineTransformIdentity;
     } completion:nil];
-    [UIView animateWithDuration:0.46 delay:0.02 usingSpringWithDamping:0.82 initialSpringVelocity:0.15
+
+    [UIView animateWithDuration:0.52 delay:0 usingSpringWithDamping:0.76 initialSpringVelocity:0.18
                         options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState
                      animations:^{
-        self.card.transform = CGAffineTransformIdentity;
+        self.card.layer.transform = CATransform3DIdentity;
         self.card.alpha = 1;
+    } completion:^(BOOL finished) {
+        if (finished) [self staggerInContents];
+    }];
+}
+
+// 卡片落定后内容依次出现：标题 → 三张卡 → 页签 → 列表。
+- (void)staggerInContents {
+    [UIView animateWithDuration:0.34 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self.titleLabel.alpha = 1; self.subtitleLabel.alpha = 1;
+        self.titleLabel.transform = CGAffineTransformIdentity;
+        self.subtitleLabel.transform = CGAffineTransformIdentity;
+    } completion:nil];
+
+    NSArray<UIView *> *tiles = @[self.splitTile, self.floatTile, self.fullTile];
+    for (NSInteger i = 0; i < (NSInteger)tiles.count; i++) {
+        UIView *tile = tiles[(NSUInteger)i];
+        [UIView animateWithDuration:0.42 delay:0.04 + 0.05 * i
+             usingSpringWithDamping:0.72 initialSpringVelocity:0.25
+                          options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{
+            tile.alpha = 1;
+            tile.transform = CGAffineTransformIdentity;
+        } completion:nil];
+    }
+    NSArray<UIButton *> *pills = @[self.cancelButton, self.killButton, self.closeButton];
+    for (NSInteger i = 0; i < (NSInteger)pills.count; i++) {
+        UIButton *pill = pills[(NSUInteger)i];
+        [UIView animateWithDuration:0.36 delay:0.10 + 0.05 * i
+             usingSpringWithDamping:0.62 initialSpringVelocity:0.3
+                          options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{
+            pill.alpha = 1;
+            pill.transform = CGAffineTransformIdentity;
+        } completion:nil];
+    }
+    NSArray<UIButton *> *tabs = @[self.tabFavButton, self.tabWorkButton, self.tabLifeButton, self.tabAllButton];
+    for (NSInteger i = 0; i < (NSInteger)tabs.count; i++) {
+        UIButton *tab = tabs[(NSUInteger)i];
+        [UIView animateWithDuration:0.30 delay:0.18 + 0.03 * i options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{ tab.alpha = 1; } completion:nil];
+    }
+    [UIView animateWithDuration:0.30 delay:0.24 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self.table.alpha = 1;
     } completion:nil];
 }
 

@@ -1,5 +1,4 @@
 #import "JBS.h"
-#import <libproc.h>
 #import "JBSFavorites.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -117,23 +116,42 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
 // 借用系统窗口模式用到的状态。
 @end
 
+// 这个 pid 现在归哪个应用管：问 SpringBoard 自己的进程表（FBProcessManager）。
+// 不引 libproc（iOS SDK 里没有公开头文件），也不靠路径猜。
+static NSString *JBSBundleIDForPID(pid_t pid) {
+    if (pid <= 0) return nil;
+    Class mgrCls = NSClassFromString(@"FBProcessManager");
+    id mgr = nil;
+    if (mgrCls && [mgrCls respondsToSelector:NSSelectorFromString(@"sharedInstance")]) {
+        @try {
+            mgr = ((id (*)(id, SEL))objc_msgSend)((id)mgrCls, NSSelectorFromString(@"sharedInstance"));
+        } @catch (id ignored) {}
+    }
+    id process = nil;
+    SEL byPid = NSSelectorFromString(@"processForPID:");
+    if (mgr && [mgr respondsToSelector:byPid]) {
+        @try {
+            process = ((id (*)(id, SEL, int))objc_msgSend)(mgr, byPid, (int)pid);
+        } @catch (id ignored) {}
+    }
+    if (!process) return nil;
+    NSString *bid = nil;
+    @try {
+        id identity = [process valueForKey:@"identity"];
+        bid = [identity valueForKey:@"bundleIdentifier"];
+    } @catch (id ignored) {}
+    if (!bid.length) {
+        @try { bid = [process valueForKey:@"bundleIdentifier"]; } @catch (id ignored) {}
+    }
+    return [bid isKindOfClass:NSString.class] ? bid : nil;
+}
+
 BOOL JBSProcessBelongsToBundle(pid_t pid, NSString *bundleID) {
     if (pid <= 0 || !bundleID.length) return NO;
-    char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
-    if (proc_pidpath(pid, path, sizeof(path)) <= 0) return NO;
-    NSString *p = [NSString stringWithUTF8String:path];
-    if (![p containsString:@".app/"]) return NO;      // 不落在任何 .app 里：不是 App 进程
-    Class proxyCls = NSClassFromString(@"LSApplicationProxy");
-    if (!proxyCls) return NO;
-    id proxy = nil;
-    @try {
-        proxy = ((id (*)(id, SEL, id))objc_msgSend)((id)proxyCls,
-                NSSelectorFromString(@"applicationProxyForIdentifier:"), bundleID);
-    } @catch (id ignored) {}
-    NSString *exe = nil;
-    @try { exe = [proxy valueForKey:@"executableName"]; } @catch (id ignored) {}
-    if (!exe.length) return NO;                        // 拿不到名字就不动手
-    return [p.lastPathComponent isEqualToString:exe];
+    if (pid == getpid()) return NO;                  // 绝不碰自己（SpringBoard）
+    NSString *owner = JBSBundleIDForPID(pid);
+    if (!owner.length) return NO;                    // 查不到归属就不动手
+    return [owner isEqualToString:bundleID];
 }
 
 @implementation JBSHostedApp
