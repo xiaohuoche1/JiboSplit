@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.5.1";
+static NSString *const JBSBuildTag = @"0.6.0";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -203,8 +203,8 @@ void JBSTrace(NSString *step) {
 @property(nonatomic) BOOL soloPane;          // 拖到顶/底退出单侧后，剩下那个铺满
 @property(nonatomic) JBSHostedApp *first;
 @property(nonatomic) JBSHostedApp *second;
-// 关了窗口但按规定留在后台的进程号：只有「结束」按钮能收它们。
-@property(nonatomic) NSMutableArray<NSNumber *> *orphanPIDs;
+// 关了窗口但按规定留在后台的进程：@{pid, bundle}，只有「结束」按钮能收它们。
+@property(nonatomic) NSMutableArray<NSDictionary *> *orphanProcs;
 @property(nonatomic) BOOL floating;
 @property(nonatomic) double ratio;
 @property(nonatomic) CGRect floatingFrame;
@@ -1962,34 +1962,44 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
 }
 
 // 一键结束我们拉起的 App 进程：分屏/小窗里开过的应用会一直占后台，久了发烫。
-- (NSMutableArray<NSNumber *> *)orphanPIDs {
-    if (!_orphanPIDs) _orphanPIDs=[NSMutableArray array];
-    return _orphanPIDs;
+- (NSMutableArray<NSDictionary *> *)orphanProcs {
+    if (!_orphanProcs) _orphanProcs=[NSMutableArray array];
+    return _orphanProcs;
 }
 
 - (void)killHostedProcesses {
-    NSMutableArray<NSNumber *> *pids = [NSMutableArray array];
+    NSMutableArray<NSDictionary *> *targets = [NSMutableArray array];
     NSMutableArray<JBSHostedApp *> *apps = [NSMutableArray array];
     if (self.first) [apps addObject:self.first];
     if (self.second) [apps addObject:self.second];
     for (JBSHostedApp *app in apps) {
-        if (app.pid > 0) [pids addObject:@(app.pid)];
+        if (app.pid > 0) [targets addObject:@{@"pid": @(app.pid), @"bundle": app.bundleID ?: @""}];
     }
+    [targets addObjectsFromArray:self.orphanProcs];
     BOOL stopped = [self stopSession];
-    NSUInteger killed = 0;
-    NSMutableSet<NSNumber *> *all = [NSMutableSet setWithArray:pids];
-    [all addObjectsFromArray:self.orphanPIDs];
-    for (NSNumber *number in all) {
-        pid_t pid = (pid_t)number.intValue;
-        if (pid > 0 && kill(pid, SIGKILL) == 0) killed++;
+    // 杀之前逐个核对 pid 现在挂的是不是这个应用：pid 会被系统复用，
+    // 杀错一个就是一次注销，宁可留着不杀。
+    NSUInteger killed = 0, skipped = 0;
+    NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
+    for (NSDictionary *target in targets) {
+        NSNumber *pidNum = target[@"pid"];
+        if (![pidNum isKindOfClass:NSNumber.class]) continue;
+        if ([seen containsObject:pidNum]) continue;
+        [seen addObject:pidNum];
+        pid_t pid = (pid_t)pidNum.intValue;
+        NSString *bundle = target[@"bundle"];
+        if (![bundle isKindOfClass:NSString.class] || !bundle.length) { skipped++; continue; }
+        if (!JBSProcessBelongsToBundle(pid, bundle)) { skipped++; continue; }
+        if (kill(pid, SIGKILL) == 0) killed++;
     }
-    [self.orphanPIDs removeAllObjects];
+    [self.orphanProcs removeAllObjects];
 
+    NSString *extra = skipped ? [NSString stringWithFormat:@"，%lu 个进程已经不是原应用，留着没动", (unsigned long)skipped] : @"";
     [JBSNotice showIn:self.window.rootViewController.view
                 title:@"已结束进程"
-              message:[NSString stringWithFormat:@"清理了 %lu 个应用进程%@。分屏已关闭。",
-                       (unsigned long)killed, stopped ? @"" : @"（部分会话未能完全恢复）"]
-              actions:@[@{@"title":@"好",@"cancel":@YES}]];
+              message:[NSString stringWithFormat:@"清理了 %lu 个应用进程%@%@。分屏已关闭。",
+                       (unsigned long)killed, extra, stopped ? @"" : @"（部分会话未能完全恢复）"]
+              actions:[NSArray arrayWithObject:@{@"title":@"好",@"cancel":@YES}]];
 }
 
 - (void)toggleMode {
@@ -2404,7 +2414,8 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
     CGFloat ratio = [self floatingRatio];
     CGFloat h = r.size.height;
     CGFloat limit = MIN(r.size.width, h / ratio);
-    if (limit > 100) { r.size.width = limit; r.size.height = limit * ratio; }
+    // 下限放到 150：再小顶栏四颗就压到一起了。
+    if (limit > 150) { r.size.width = limit; r.size.height = limit * ratio; }
     CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
     if (r.size.height > area.size.height) { r.size.height = area.size.height; r.size.width = r.size.height / ratio; }
     r.origin.x = JBSClamp(r.origin.x, area.origin.x, CGRectGetMaxX(area) - r.size.width);
@@ -2422,7 +2433,8 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
     CGFloat ratio = [self floatingRatio];
     CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
     CGFloat cap = MIN(area.size.width - 8, (area.size.height - 8) / ratio);
-    CGFloat w = JBSClamp(r.size.width + (fromLeft ? -d.x : d.x), 220, cap);
+    // 最小 150pt 宽（原来 220）：还能缩两档，App 内容会挤，但窗口本身不会塌。
+    CGFloat w = JBSClamp(r.size.width + (fromLeft ? -d.x : d.x), 150, cap);
     CGFloat newX = fromLeft ? CGRectGetMaxX(r) - w : r.origin.x;
     newX = JBSClamp(newX, area.origin.x, CGRectGetMaxX(area) - w);
     self.floatingFrame = CGRectMake(newX, r.origin.y, w, w * ratio);
@@ -2452,8 +2464,8 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
     BOOL firstStopped=!self.first || [self.first stopKeepingProcess:keepApps];
     BOOL secondStopped=!self.second || [self.second stopKeepingProcess:keepApps];
     if (keepApps) {
-        if (keepFirst > 0) [self.orphanPIDs addObject:@(keepFirst)];
-        if (keepSecond > 0) [self.orphanPIDs addObject:@(keepSecond)];
+        if (keepFirst > 0) [self.orphanProcs addObject:@{@"pid": @(keepFirst), @"bundle": self.first.bundleID ?: @""}];
+        if (keepSecond > 0) [self.orphanProcs addObject:@{@"pid": @(keepSecond), @"bundle": self.second.bundleID ?: @""}];
     }
     JBSSceneGateClear();
     CFPreferencesSetAppValue(CFSTR("SessionActive"), (__bridge CFPropertyListRef)@NO, CFSTR("com.jiboteng.split"));

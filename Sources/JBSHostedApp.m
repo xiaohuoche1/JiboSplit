@@ -1,4 +1,5 @@
 #import "JBS.h"
+#import <libproc.h>
 #import "JBSFavorites.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -107,8 +108,33 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
 @property(nonatomic) id processHandle;
 @property(nonatomic) id processIdentity;
 @property(nonatomic) CGRect paneFrame;
+// 跨进程推 scene 设置的记账：次数、上一次的帧、上次时间。
+@property(nonatomic) NSInteger settingsPushCount;
+@property(nonatomic) CGRect lastPushFrame;
+@property(nonatomic) NSTimeInterval lastPushTime;
+// 这个 scene 已经销毁过，别再对同一个 ID 发第二次 destroy。
+@property(nonatomic) BOOL sceneDestroyed;
 // 借用系统窗口模式用到的状态。
 @end
+
+BOOL JBSProcessBelongsToBundle(pid_t pid, NSString *bundleID) {
+    if (pid <= 0 || !bundleID.length) return NO;
+    char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
+    if (proc_pidpath(pid, path, sizeof(path)) <= 0) return NO;
+    NSString *p = [NSString stringWithUTF8String:path];
+    if (![p containsString:@".app/"]) return NO;      // 不落在任何 .app 里：不是 App 进程
+    Class proxyCls = NSClassFromString(@"LSApplicationProxy");
+    if (!proxyCls) return NO;
+    id proxy = nil;
+    @try {
+        proxy = ((id (*)(id, SEL, id))objc_msgSend)((id)proxyCls,
+                NSSelectorFromString(@"applicationProxyForIdentifier:"), bundleID);
+    } @catch (id ignored) {}
+    NSString *exe = nil;
+    @try { exe = [proxy valueForKey:@"executableName"]; } @catch (id ignored) {}
+    if (!exe.length) return NO;                        // 拿不到名字就不动手
+    return [p.lastPathComponent isEqualToString:exe];
+}
 
 @implementation JBSHostedApp
 
@@ -162,9 +188,23 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
     return nil;
 }
 
+- (void)notePushDone:(CGRect)frame {
+    self.settingsPushCount += 1;
+    self.lastPushFrame = frame;
+    self.lastPushTime = CACurrentMediaTime();
+}
+
 - (BOOL)applyFrame:(CGRect)frame {
     id scene = self.scene;
     if (!scene) return NO;
+    // 跨进程改 scene 设置是有代价的：推得太勤（键盘轮询、反复重排）系统会判定非法操作，
+    // 直接把 SpringBoard 带走。这里做三道闸：帧没变不推、12 次/秒封顶、单 scene 累计 240 次。
+    if (self.settingsPushCount >= 240) return NO;
+    CGRect rounded = CGRectMake(round(frame.origin.x), round(frame.origin.y),
+                                round(frame.size.width), round(frame.size.height));
+    if (self.settingsPushCount > 0 && CGRectEqualToRect(rounded, self.lastPushFrame)) return YES;
+    NSTimeInterval now = CACurrentMediaTime();
+    if (self.settingsPushCount > 0 && now - self.lastPushTime < 0.08) return NO;
     id current = JBSObj(scene, @"settings");
     if (!current) return NO;
     id settings = [current respondsToSelector:@selector(mutableCopy)] ? [current mutableCopy] : nil;
@@ -189,18 +229,25 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
                     [mutable setValue:@(0) forKey:@"statusBarDisabled"];
                 } @catch (id ignored) {}
             });
+            [self notePushDone:rounded];
             return YES;
         } @catch (id ignored) {}
     }
     SEL three = NSSelectorFromString(@"updateSettings:withTransitionContext:completion:");
     SEL two = NSSelectorFromString(@"updateSettings:withTransitionContext:");
     if ([scene respondsToSelector:three]) {
-        ((void (*)(id, SEL, id, id, id))objc_msgSend)(scene, three, settings, nil, nil);
-        return YES;
+        @try {
+            ((void (*)(id, SEL, id, id, id))objc_msgSend)(scene, three, settings, nil, nil);
+            [self notePushDone:rounded];
+            return YES;
+        } @catch (id ignored) { return NO; }
     }
     if ([scene respondsToSelector:two]) {
-        ((void (*)(id, SEL, id, id))objc_msgSend)(scene, two, settings, nil);
-        return YES;
+        @try {
+            ((void (*)(id, SEL, id, id))objc_msgSend)(scene, two, settings, nil);
+            [self notePushDone:rounded];
+            return YES;
+        } @catch (id ignored) { return NO; }
     }
     return NO;
 }
@@ -653,11 +700,13 @@ static BOOL JBSCallWithStruct(id object, NSString *name, NSData *value) {
                 ((void (*)(id, SEL))objc_msgSend)(self.presenter, invalidate);
             self.presenter = nil;
         }
-        if (self.scene && self.sceneID) {
+        // destroyScene 只发一次：对已经销毁的 scene 再调一遍，系统会当非法操作处理。
+        if (self.scene && self.sceneID && !self.sceneDestroyed) {
             id sceneManager = JBSObj((id)NSClassFromString(@"FBSceneManager"), @"sharedInstance");
             SEL destroy = NSSelectorFromString(@"destroyScene:withTransitionContext:");
             if ([sceneManager respondsToSelector:destroy]) {
                 ((void (*)(id, SEL, id, id))objc_msgSend)(sceneManager, destroy, self.sceneID, nil);
+                self.sceneDestroyed = YES;
                 sceneStopped = YES;
             }
         }

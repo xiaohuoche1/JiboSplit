@@ -238,17 +238,20 @@ static void joinQQ(id object,SEL cmd) {
 }
 
 /* 说明窗口：设置里点开随时能看，首次进设置页会自动弹一次「使用说明」。 */
-static NSString *const kGuideShownKey=@"GuideShownV2";
+static NSString *const kGuideShownKey=@"GuideShownV3";
 - (void)showGuideText:(NSString *)text {
     if (self.presentedViewController) return;
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"使用说明"
                                                                  message:text
                                                           preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"我明白了" style:UIAlertActionStyleDefault handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"我明白了" style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *a) {
+        [alert dismissViewControllerAnimated:YES completion:nil];
+    }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)showGuide {
-    [self showGuideText:@"1. 呼出：屏幕边缘那条细短柄往屏幕里轻扫；长按可左右换边、可继续上次分屏，上下拖可调高度。\n\n2. 上下分屏：面板里依次点两个应用，自动上下分屏。中间分隔条按住拖动调比例，双击回对半，拖到最上或最下退出那一侧。\n\n3. 悬浮小窗：面板顶部切到「小窗」，点一个应用即以小窗浮起。按住顶部横幅拖动，右下角小三角缩放，贴边收起成小标签，点一下还原。\n\n4. 顶栏：上下分屏是四颗（交换 / 悬浮 / 全屏 / 关闭）；悬浮小窗是四颗（结束 / 搜索 / 全屏 / 关闭）。搜索会弹出搜索框，点结果直接以小窗打开。\n\n5. 退出：底部小白条上滑，或点顶栏关闭。\n\n6. 微信、美团众包这类强校验应用：默认会像普通应用一样先尝试放进窗口；万一它自己的界面接不上，会弹一次询问，选「改用原生窗格」后它改由系统正规启动再缩进窗口，以后直接这样打开。设置页「清空兼容性记录」可以把这些判断全部重置，重新尝试放进窗口。\n\n7. 横屏会自动切成左右分屏；键盘弹出时分屏整块上收、小窗上移，输入框不会被盖住。\n\n8. 圆角半径、短柄长度、分隔条抓手都可以在设置里调；出问题进「查看运行日志」。"];
+    [self showGuideText:@"1. 呼出：屏幕边缘那条细短柄往屏幕里轻扫或轻点，弹出选应用面板；长按短柄可左右换边、可继续上次分屏，上下拖可调高度。\n\n2. 三种模式（面板顶部三张卡）：\n上下分屏 —— 依次点两个应用，上下各占一半；\n悬浮小窗 —— 点一个应用，以小窗浮在桌面上；\n全屏打开 —— 点一个应用，跳过窗口直接整屏拉起。\n\n3. 分屏操作：按住中间药丸拖动调比例，双击回对半，拖到最上或最下退出那一侧。顶栏五颗：交换 / 悬浮 / 全屏 / 结束 / 关闭。\n\n4. 小窗操作：按住顶部横幅拖动，右下角小三角缩放；贴边会收成半隐藏的方块按钮，点一下还原。横幅四颗：搜索 / 全屏 / 结束 / 关闭。\n\n5. 关闭与结束：「关闭」只收窗口，应用继续在后台跑；红色「结束」才会把插件拉起的应用进程一次收掉。\n\n6. 收藏分类：面板下方是 常用 / 工作 / 生活 / 全部 四页。点应用右侧 ★ 收藏，默认进「常用」；长按 ★ 可以换到工作或生活。\n\n7. 搜索：点「搜索」展开搜索条，支持中文名、全拼、拼音首字母；再点「收起」回到列表。\n\n8. 强校验的应用会先尝试放进窗口，接不上画面时弹一次询问，选「改用原生窗格」后由系统正规启动再缩进窗口。设置里「清空兼容性记录」可以重置这些判断。\n\n9. 横屏自动切成左右分屏；键盘弹出时分屏整块上收、小窗上移。\n\n10. 圆角半径、短柄长度、分隔条抓手都能在设置里调；出问题进「查看运行日志」。"];
 }
 - (void)maybeShowGuideOnce {
     id shown=(__bridge_transfer id)CFPreferencesCopyAppValue((__bridge CFStringRef)kGuideShownKey,

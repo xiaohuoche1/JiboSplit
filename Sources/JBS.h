@@ -2,6 +2,7 @@
 #define JBS_H
 
 #include <stdbool.h>
+#include <sys/types.h>
 #include "../Core/JBSSession.h"
 
 #ifdef __OBJC__
@@ -60,6 +61,10 @@ typedef NS_ENUM(NSInteger, JBSHostFailure) {
 };
 
 // Experimental runtime adapter. A host view is not evidence of delivered touch/keyboard.
+/* 这个 pid 现在装载的是不是 bundleID 这个应用本身。
+ * 杀进程前必须过这一关：pid 会被系统复用，杀错一个就是一次注销。 */
+BOOL JBSProcessBelongsToBundle(pid_t pid, NSString *bundleID);
+
 @interface JBSHostedApp : NSObject
 @property(nonatomic, readonly) NSString *bundleID;
 @property(nonatomic, readonly, nullable) UIView *view;

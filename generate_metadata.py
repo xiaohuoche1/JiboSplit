@@ -3,9 +3,9 @@ import base64, hashlib, plistlib, shutil
 p=Path(__file__).resolve().parent
 
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
-DEBIAN_VERSION='0.5.1'
-FILE_VERSION='0.5.1'
-BUNDLE_VERSION='23'
+DEBIAN_VERSION='0.6.0'
+FILE_VERSION='0.6.0'
+BUNDLE_VERSION='25'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
@@ -70,7 +70,7 @@ add_plist(BUNDLE_DIR+'/Root.plist',{'title':'季伯分屏','items':[
     {'cell':'PSGroupCell','label':'使用方式','footerText':'上下分屏：拖中间药丸调比例，松手吸附对半/三七，比例会记住；拖到最上或最下退出那一侧；操作都在顶栏（交换 / 悬浮 / 全屏 / 关闭）；双击分隔条回对半；双击面板最上面切全屏。横屏会自动改成左右分屏。悬浮小窗：按住顶部拖动，右下角缩放，贴边收成图标标签，点一下还原。键盘弹出时分屏整块上收、小窗上移，输入框不会被盖住。退出：底部小白条上滑，或点顶栏关闭。'},
     {'cell':'PSGroupCell','label':'兼容性','footerText':'有些应用第一次放进窗口时，自己的界面接不上；确认之后会改走系统原生窗格，以后直接那样打开。点下面的按钮可以把这些判断全部清空，让它们重新尝试放进窗口。'},
     {'cell':'PSButtonCell','label':'清空兼容性记录','action':'clearCompat'},
-    {'cell':'PSGroupCell','label':'说明','footerText':'第一次进设置会弹一次「使用说明」，点「我明白了」之后不再自动弹；下面随时可以再看，出问题进「查看运行日志」。'},
+    {'cell':'PSGroupCell','label':'说明','footerText':'第一次进设置会弹一次「使用说明」，点「我明白了」立即关闭、之后不再自动弹；下面随时可以再看，出问题进「查看运行日志」。'},
     {'cell':'PSButtonCell','label':'使用说明','action':'showGuide'},
     {'cell':'PSButtonCell','label':'查看运行日志','action':'showLog'},
     {'cell':'PSGroupCell','label':'帮助与交流','footerText':'赞助完全自愿，不影响任何功能。QQ群：934601686。'},
@@ -111,6 +111,6 @@ def generate():
         f.write_bytes(plistlib.dumps(data,fmt=plistlib.FMT_XML,sort_keys=False))
     (p/'control').write_text(CONTROL)
     (p/'dist').mkdir(exist_ok=True)
-    print('Generated 0.5.1 metadata and icons; no packages installed.')
+    print('Generated 0.6.0 metadata and icons; no packages installed.')
 
 if __name__=='__main__': generate()
