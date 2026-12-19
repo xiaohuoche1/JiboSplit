@@ -251,15 +251,15 @@ void JBSClearNativeOnly(NSString *bundleID) {
  * 用户明确要求要能小窗，这里做一次性清理，清完写标记不再重复。 */
 void JBSResetCompatRecordsOnce(void) {
     Boolean exists = false;
-    CFPreferencesGetAppBooleanValue(CFSTR("CompatResetV3"), CFSTR(JBSFavDomain), &exists);
+    CFPreferencesGetAppBooleanValue(CFSTR("CompatResetV3"), (__bridge CFStringRef)JBSFavDomain, &exists);
     if (exists) return;
     JBSSetPrefArray(JBSFavNativeKey, @[]);
     JBSSetPrefArray(JBSFavRiskyKey, @[]);
     CFPreferencesSetAppValue(CFSTR(JBSFavCrashKey), (__bridge CFPropertyListRef)@{},
-                             CFSTR(JBSFavDomain));
+                             (__bridge CFStringRef)JBSFavDomain);
     CFPreferencesSetAppValue(CFSTR("CompatResetV3"), (__bridge CFPropertyListRef)@YES,
-                             CFSTR(JBSFavDomain));
-    CFPreferencesAppSynchronize(CFSTR(JBSFavDomain));
+                             (__bridge CFStringRef)JBSFavDomain);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)JBSFavDomain);
 }
 
 void JBSClearAllCompatibilityRecords(void) {
