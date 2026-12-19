@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.4.7";
+static NSString *const JBSBuildTag = @"0.4.8";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -571,6 +571,10 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
             if (s2.pendingFirst.length || !s2.stage) return;   // 正在选第二个，别把舞台放出来
             s2.stage.hidden=NO;
         });
+    };
+    sheet.onPickFullScreen=^(NSString *bundleID){
+        typeof(self) s=weak; if (!s) return;
+        [s openAppFullScreen:bundleID];
     };
     sheet.onKill=^{
         typeof(self) s=weak; if (!s) return;
@@ -2160,6 +2164,10 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
             s2.stage.hidden=NO;
         });
     };
+    sheet.onPickFullScreen=^(NSString *bundleID){
+        typeof(self) s=weak; if (!s) return;
+        [s openAppFullScreen:bundleID];
+    };
     sheet.onKill=^{
         typeof(self) s=weak; if (!s) return;
         [s killHostedProcesses];
@@ -2269,6 +2277,27 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
 }
 
 // 切到微信这类应用的全屏：分屏整个让位，屏幕上只留一颗"分屏"胶囊。
+// 面板「全屏打开」：不建舞台，直接用系统入口把这个应用整屏拉起来。
+// 手上已有分屏/小窗会话就先收掉，避免舞台留在后面挡着。
+- (void)openAppFullScreen:(NSString *)bundle {
+    if (!bundle.length) return;
+    BOOL hadSession = (self.first != nil || self.second != nil || self.stage != nil);
+    if (hadSession) {
+        [self stopSession];
+        [self enterNativeApp:bundle];
+        return;
+    }
+    JBSStatus(@"动作",[NSString stringWithFormat:@"全屏打开 %@", JBSAppDisplayName(bundle)]);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        BOOL ok = JBSLaunchBundleOffMain(bundle);
+        dispatch_async(dispatch_get_main_queue(),^{
+            if (!ok) {
+                JBSStatus(@"失败",[NSString stringWithFormat:@"全屏打开 %@ 被系统拒绝", JBSAppDisplayName(bundle)]);
+            }
+        });
+    });
+}
+
 - (void)enterNativeApp:(NSString *)bundle {
     if (!bundle.length) return;
     JBSStatus(@"动作",[NSString stringWithFormat:@"切到全屏 %@",JBSAppDisplayName(bundle)]);

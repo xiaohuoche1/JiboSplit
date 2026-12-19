@@ -1,15 +1,17 @@
 #import "JBSSheet.h"
 #import "JBSFavorites.h"
+#import "JBSNotice.h"
 
 /* 模式图标：自己画，避免 SF Symbol 在不同系统版本上缺名字。 */
 @interface JBSModeIcon : UIView
-@property(nonatomic) BOOL floatingStyle;
+@property(nonatomic) NSInteger style;   // 0 上下分屏 / 1 悬浮小窗 / 2 全屏打开
 @property(nonatomic, strong) UIColor *tint;
 @end
 
 @implementation JBSModeIcon
-- (void)setFloatingStyle:(BOOL)floatingStyle {
-    _floatingStyle = floatingStyle;
+- (void)setStyle:(NSInteger)style {
+    if (_style == style) return;
+    _style = style;
     [self setNeedsDisplay];
 }
 - (void)setTint:(UIColor *)tint {
@@ -21,7 +23,7 @@
     UIColor *c = self.tint ?: UIColor.labelColor;
     [c setStroke];
     [c setFill];
-    if (!self.floatingStyle) {
+    if (self.style == 0) {
         UIBezierPath *outer = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(2, 2, 30, 30)
                                                              cornerRadius:8];
         outer.lineWidth = 2.2;
@@ -31,7 +33,7 @@
         [mid addLineToPoint:CGPointMake(32, 17)];
         mid.lineWidth = 2.2;
         [mid stroke];
-    } else {
+    } else if (self.style == 1) {
         UIBezierPath *back = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(3, 3, 21, 21)
                                                             cornerRadius:6];
         back.lineWidth = 2.0;
@@ -42,6 +44,23 @@
         [front fill];
         front.lineWidth = 2.0;
         [front stroke];
+    } else {
+        // 全屏打开：外框 + 右上角朝外的箭头
+        UIBezierPath *outer = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(2, 2, 30, 30)
+                                                             cornerRadius:8];
+        outer.lineWidth = 2.2;
+        [outer stroke];
+        UIBezierPath *shaft = [UIBezierPath bezierPath];
+        [shaft moveToPoint:CGPointMake(13, 21)];
+        [shaft addLineToPoint:CGPointMake(22, 12)];
+        shaft.lineWidth = 2.2;
+        [shaft stroke];
+        UIBezierPath *head = [UIBezierPath bezierPath];
+        [head moveToPoint:CGPointMake(15, 11)];
+        [head addLineToPoint:CGPointMake(23, 11)];
+        [head addLineToPoint:CGPointMake(23, 19)];
+        head.lineWidth = 2.2;
+        [head stroke];
     }
 }
 @end
@@ -56,23 +75,30 @@
 @property(nonatomic) UIButton *cancelButton;
 @property(nonatomic) UIView *splitTile;
 @property(nonatomic) UIView *floatTile;
+@property(nonatomic) UIView *fullTile;
 @property(nonatomic) JBSModeIcon *splitIcon;
 @property(nonatomic) JBSModeIcon *floatIcon;
+@property(nonatomic) JBSModeIcon *fullIcon;
 @property(nonatomic) UILabel *splitTitle;
 @property(nonatomic) UILabel *floatTitle;
+@property(nonatomic) UILabel *fullTitle;
 @property(nonatomic) UILabel *splitSub;
 @property(nonatomic) UILabel *floatSub;
+@property(nonatomic) UILabel *fullSub;
 @property(nonatomic) UIButton *tabFavButton;
+@property(nonatomic) UIButton *tabWorkButton;
+@property(nonatomic) UIButton *tabLifeButton;
 @property(nonatomic) UIButton *tabAllButton;
 @property(nonatomic) UIView *tabLine;
 @property(nonatomic) UITableView *table;
 @property(nonatomic) UILabel *bottomHint;
-@property(nonatomic) NSInteger tabIndex;                 // 0=收藏 1=全部
+@property(nonatomic) NSInteger tabIndex;   // 0 常用 / 1 工作 / 2 生活 / 3 全部
 @property(nonatomic) NSMutableArray<NSDictionary *> *rows;
 @property(nonatomic) NSMutableDictionary<NSString *, UIImage *> *iconCache;
 @property(nonatomic) CGFloat cardHeight;
 @property(nonatomic) NSInteger lastLaidTabIndex;
 @property(nonatomic, copy) NSSet<NSString *> *riskySet;
+@property(nonatomic) BOOL fullScreenOnly;                  // 全屏打开模式（与 floatingMode 互斥）
 @property(nonatomic) NSMutableArray<NSString *> *picked;   // 已点选的应用，最多两个
 @property(nonatomic) NSMutableString *query;                  // 搜索关键字
 @property(nonatomic) BOOL searching;
@@ -91,11 +117,12 @@
     JBSSplitSheet *sheet = [[JBSSplitSheet alloc] initWithFrame:host.bounds];
     sheet.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     sheet.floatingMode = floating;
+    sheet.fullScreenOnly = NO;
     sheet.favorites = favorites ?: @[];
     sheet.installed = installed ?: @[];
     sheet.pendingFirst = pendingFirst;
     if (pendingFirst.length) [sheet.picked addObject:pendingFirst];
-    sheet.tabIndex = sheet.favorites.count ? 0 : 1;
+    sheet.tabIndex = 0;   // 默认落在「常用」
     sheet.lastLaidTabIndex = -1;
     [sheet buildUI];
     [sheet reloadRows];
@@ -198,14 +225,20 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     self.keyboard.hidden = YES;
     [self.card addSubview:self.keyboard];
 
-    self.splitTile = [self tileWithIconFloating:NO action:@selector(splitTileTapped:)];
-    self.floatTile = [self tileWithIconFloating:YES action:@selector(floatTileTapped:)];
+    self.splitTile = [self tileWithStyle:0 action:@selector(splitTileTapped:)];
+    self.floatTile = [self tileWithStyle:1 action:@selector(floatTileTapped:)];
+    self.fullTile = [self tileWithStyle:2 action:@selector(fullTileTapped:)];
     [self.card addSubview:self.splitTile];
     [self.card addSubview:self.floatTile];
+    [self.card addSubview:self.fullTile];
 
-    self.tabFavButton = [self tabButton:@"收藏" index:0];
-    self.tabAllButton = [self tabButton:@"全部" index:1];
+    self.tabFavButton = [self tabButton:JBSStarGroups()[0] index:0];
+    self.tabWorkButton = [self tabButton:JBSStarGroups()[1] index:1];
+    self.tabLifeButton = [self tabButton:JBSStarGroups()[2] index:2];
+    self.tabAllButton = [self tabButton:@"全部" index:3];
     [self.card addSubview:self.tabFavButton];
+    [self.card addSubview:self.tabWorkButton];
+    [self.card addSubview:self.tabLifeButton];
     [self.card addSubview:self.tabAllButton];
 
     self.tabLine = [UIView new];
@@ -350,7 +383,7 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     return b;
 }
 
-- (UIView *)tileWithIconFloating:(BOOL)floating action:(SEL)action {
+- (UIView *)tileWithStyle:(NSInteger)style action:(SEL)action {
     UIView *tile = [UIView new];
     tile.layer.cornerRadius = 16;
     tile.layer.cornerCurve = kCACornerCurveContinuous;
@@ -362,24 +395,28 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     JBSModeIcon *icon = [[JBSModeIcon alloc] initWithFrame:CGRectMake(0, 0, 34, 34)];
     icon.backgroundColor = UIColor.clearColor;
     icon.opaque = NO;
-    icon.floatingStyle = floating;
+    icon.style = style;
     icon.tag = 201;
     [tile addSubview:icon];
 
-    UILabel *title = [self label:(floating ? @"悬浮小窗" : @"上下分屏") size:14 weight:UIFontWeightSemibold
+    NSArray<NSString *> *titles = @[@"上下分屏", @"悬浮小窗", @"全屏打开"];
+    NSArray<NSString *> *subs = @[@"两边对照", @"随手打开", @"整个屏幕"];
+    UILabel *title = [self label:titles[(NSUInteger)style] size:13.5 weight:UIFontWeightSemibold
                            color:UIColor.labelColor];
     title.textAlignment = NSTextAlignmentCenter;
     title.tag = 202;
     [tile addSubview:title];
 
-    UILabel *sub = [self label:(floating ? @"随手打开，用完收起" : @"两边同时看，轻松对照")
-                          size:10.5 weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
+    UILabel *sub = [self label:subs[(NSUInteger)style]
+                          size:10 weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
     sub.textAlignment = NSTextAlignmentCenter;
     sub.tag = 203;
     [tile addSubview:sub];
 
-    if (floating) {
+    if (style == 1) {
         self.floatIcon = icon; self.floatTitle = title; self.floatSub = sub;
+    } else if (style == 2) {
+        self.fullIcon = icon; self.fullTitle = title; self.fullSub = sub;
     } else {
         self.splitIcon = icon; self.splitTitle = title; self.splitSub = sub;
     }
@@ -408,12 +445,13 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     self.killButton.frame = CGRectMake(right - (btn + gap), 18, btn, btn);
     self.cancelButton.frame = CGRectMake(right - 2 * (btn + gap), 18, btn, btn);
 
-    CGFloat tileGap = 10;
-    CGFloat tileW = (cardW - 32 - tileGap) / 2;
+    CGFloat tileGap = 8;
+    CGFloat tileW = (cardW - 32 - 2 * tileGap) / 3;
     self.splitTile.frame = CGRectMake(16, 80, tileW, 114);
     self.floatTile.frame = CGRectMake(16 + tileW + tileGap, 80, tileW, 114);
+    self.fullTile.frame = CGRectMake(16 + 2 * (tileW + tileGap), 80, tileW, 114);
 
-    for (UIView *tile in @[self.splitTile, self.floatTile]) {
+    for (UIView *tile in @[self.splitTile, self.floatTile, self.fullTile]) {
         CGFloat tw = tile.bounds.size.width;
         [[tile viewWithTag:201] setFrame:CGRectMake((tw - 34) / 2, 14, 34, 34)];
         [[tile viewWithTag:202] setFrame:CGRectMake(0, 58, tw, 18)];
@@ -422,7 +460,7 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 
     CGFloat tabY = 206;
     if (self.searching) {
-        self.splitTile.hidden = YES; self.floatTile.hidden = YES;
+        self.splitTile.hidden = YES; self.floatTile.hidden = YES; self.fullTile.hidden = YES;
         self.searchBar.frame = CGRectMake(16, 78, cardW - 32, 38);
         self.searchLabel.frame = CGRectMake(12, 0, cardW - 32 - 44, 38);
         [[self.searchBar viewWithTag:601] setFrame:CGRectMake(cardW - 32 - 34, 9, 20, 20)];
@@ -459,18 +497,19 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
         self.table.frame = CGRectMake(0, tabY + 40, cardW, MAX(80, cardH - (tabY + 40) - kbH - 6));
         self.bottomHint.hidden = YES;
     } else {
-        self.splitTile.hidden = NO; self.floatTile.hidden = NO;
+        self.splitTile.hidden = NO; self.floatTile.hidden = NO; self.fullTile.hidden = NO;
         self.searchBar.hidden = YES;
         self.keyboard.hidden = YES;
         self.bottomHint.hidden = NO;
         self.table.frame = CGRectMake(0, 246, cardW, cardH - 246 - 30);
     }
-    CGFloat tabW = (cardW - 32) / 2;
-    self.tabFavButton.frame = CGRectMake(16, tabY, tabW, 34);
-    self.tabAllButton.frame = CGRectMake(16 + tabW, tabY, tabW, 34);
-    CGFloat lineW = 22;
-    CGFloat lineX = (self.tabIndex == 0) ? 16 + (tabW - lineW) / 2 : 16 + tabW + (tabW - lineW) / 2;
-    self.tabLine.frame = CGRectMake(lineX, tabY + 30, lineW, 3);
+    CGFloat tabW = (cardW - 32) / 4;
+    NSArray<UIButton *> *tabs = @[self.tabFavButton, self.tabWorkButton, self.tabLifeButton, self.tabAllButton];
+    for (NSInteger i = 0; i < (NSInteger)tabs.count; i++)
+        tabs[(NSUInteger)i].frame = CGRectMake(16 + i * tabW, tabY, tabW, 34);
+    CGFloat lineW = MIN(22, tabW - 10);
+    NSInteger sel = MAX(0, MIN(3, self.tabIndex));
+    self.tabLine.frame = CGRectMake(16 + sel * tabW + (tabW - lineW) / 2, tabY + 30, lineW, 3);
 
     if (!self.searching) self.table.frame = CGRectMake(0, 246, cardW, cardH - 246 - 30);
     self.bottomHint.frame = CGRectMake(0, cardH - 24, cardW, 15);
@@ -487,7 +526,7 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 
 - (void)reloadRows {
     NSMutableArray<NSDictionary *> *rows = [NSMutableArray array];
-    NSArray<NSString *> *ids = (self.tabIndex == 0) ? self.favorites : self.installed;
+    NSArray<NSString *> *ids = (self.tabIndex < 3) ? JBSStarredAppsInGroup(self.tabIndex) : self.installed;
     NSSet<NSString *> *known = [NSSet setWithArray:self.installed];
     for (NSString *bid in ids) {
         if (![bid isKindOfClass:NSString.class] || !bid.length) continue;
@@ -510,8 +549,12 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 
     UILabel *empty = nil;
     if (!rows.count) {
-        empty = [self label:(self.tabIndex == 0 ? @"还没有收藏的应用\n在「全部」里点右侧 ★ 收藏"
-                                                : @"没有读到已安装应用")
+        NSString *hint = @"没有读到已安装应用";
+        if (self.tabIndex < 3) {
+            hint = [NSString stringWithFormat:@"「%@」还没有应用\n在全部里点右侧 ★ 收进来，长按 ★ 可以换分类",
+                    JBSStarGroups()[MAX(0, MIN(2, self.tabIndex))]];
+        }
+        empty = [self label:hint
                       size:13 weight:UIFontWeightRegular color:UIColor.tertiaryLabelColor];
         empty.numberOfLines = 0;
         empty.textAlignment = NSTextAlignmentCenter;
@@ -537,6 +580,10 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
         star.tag = 500;
         star.frame = CGRectMake(0, 0, 40, 40);
         [star addTarget:self action:@selector(starTapped:) forControlEvents:UIControlEventTouchUpInside];
+        UILongPressGestureRecognizer *hold =
+            [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(starLongPressed:)];
+        hold.minimumPressDuration = 0.45;
+        [star addGestureRecognizer:hold];
         cell.accessoryView = star;
     }
     NSDictionary *app = self.rows[(NSUInteger)ip.row];
@@ -588,6 +635,12 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     NSDictionary *app = self.rows[(NSUInteger)ip.row];
     NSString *bid = app[@"id"];
     if (!bid.length) return;
+    if (self.fullScreenOnly) {
+        // 全屏打开：选中即让系统把这个应用整屏拉起来。
+        if (self.onPickFullScreen) self.onPickFullScreen(bid);
+        [self dismiss];
+        return;
+    }
     if (self.floatingMode) {
         // 悬浮小窗只要一个应用：点谁就是谁。
         if (self.onPickApp) self.onPickApp(bid, YES);
@@ -630,11 +683,13 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     if (!bid.length) return;
     BOOL wasStarred = JBSIsStarred(bid);
     JBSToggleStar(bid);
+    // 新收进来的默认落在「常用」，之后可以长按 ★ 换分类。
+    if (!wasStarred) JBSSetStarGroup(bid, 0);
     self.favorites = JBSStarredApps();
     UIImage *image = [UIImage systemImageNamed:(wasStarred ? @"star" : @"star.fill")];
     [sender setImage:image forState:UIControlStateNormal];
     sender.tintColor = wasStarred ? UIColor.tertiaryLabelColor : UIColor.systemYellowColor;
-    if (self.tabIndex == 0 && wasStarred) {
+    if (self.tabIndex < 3 && wasStarred) {
         // 在收藏页取消收藏：把这一行轻轻去掉，不整表重绘。
         NSInteger row = -1;
         for (NSUInteger i = 0; i < self.rows.count; i++)
@@ -646,6 +701,32 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
             if (!self.rows.count) [self reloadRows];
         }
     }
+}
+
+- (void)starLongPressed:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    NSString *bid = ((UIButton *)g.view).accessibilityIdentifier;
+    if (!bid.length) return;
+    NSInteger current = JBSStarGroupOf(bid);
+    __weak typeof(self) weak = self;
+    NSArray<NSString *> *names = JBSStarGroups();
+    NSMutableArray<NSDictionary *> *actions = [NSMutableArray array];
+    for (NSInteger i = 0; i < (NSInteger)names.count; i++) {
+        BOOL on = (i == current);
+        NSString *title = on ? [names[(NSUInteger)i] stringByAppendingString:@"（当前）"]
+                             : names[(NSUInteger)i];
+        NSInteger target = i;
+        [actions addObject:@{@"title": title, @"handler": ^{
+            typeof(self) s = weak; if (!s) return;
+            JBSSetStarGroup(bid, target);
+            [s reloadRows];
+        }}];
+    }
+    [actions addObject:@{@"title": @"取消", @"cancel": @YES}];
+    [JBSNotice showIn:self
+                title:@"放到哪一类"
+              message:(JBSAppDisplayName(bid) ?: bid)
+              actions:actions];
 }
 
 #pragma mark - 交互
@@ -660,36 +741,44 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     [self reloadRows];
 }
 
+- (NSInteger)currentMode {
+    if (self.fullScreenOnly) return 2;
+    return self.floatingMode ? 1 : 0;
+}
+
 - (void)refreshSelection {
     UIColor *accent = UIColor.systemBlueColor;
-    for (UIView *tile in @[self.splitTile, self.floatTile]) {
-        BOOL selected = (tile == self.splitTile) ? !self.floatingMode : self.floatingMode;
+    NSInteger mode = [self currentMode];
+    NSArray<UIView *> *tiles = @[self.splitTile, self.floatTile, self.fullTile];
+    NSArray<JBSModeIcon *> *icons = @[self.splitIcon, self.floatIcon, self.fullIcon];
+    NSArray<UILabel *> *titles = @[self.splitTitle, self.floatTitle, self.fullTitle];
+    for (NSInteger i = 0; i < 3; i++) {
+        BOOL selected = (i == mode);
+        UIView *tile = tiles[(NSUInteger)i];
         tile.backgroundColor = selected ? [accent colorWithAlphaComponent:0.10]
                                         : UIColor.secondarySystemBackgroundColor;
         tile.layer.borderColor = selected ? accent.CGColor : UIColor.separatorColor.CGColor;
         tile.layer.borderWidth = selected ? 1.5 : 0.6;
+        icons[(NSUInteger)i].tint = selected ? accent : UIColor.labelColor;
+        titles[(NSUInteger)i].textColor = selected ? accent : UIColor.labelColor;
+        [icons[(NSUInteger)i] setNeedsDisplay];
     }
-    self.splitIcon.tint = self.floatingMode ? UIColor.labelColor : accent;
-    self.floatIcon.tint = self.floatingMode ? accent : UIColor.labelColor;
-    self.splitTitle.textColor = self.floatingMode ? UIColor.labelColor : accent;
-    self.floatTitle.textColor = self.floatingMode ? accent : UIColor.labelColor;
-    [self.splitIcon setNeedsDisplay];
-    [self.floatIcon setNeedsDisplay];
 
-    self.tabFavButton.titleLabel.font = [UIFont systemFontOfSize:14
-                                            weight:(self.tabIndex == 0) ? UIFontWeightBold : UIFontWeightMedium];
-    self.tabAllButton.titleLabel.font = [UIFont systemFontOfSize:14
-                                            weight:(self.tabIndex == 1) ? UIFontWeightBold : UIFontWeightMedium];
-    [self.tabFavButton setTitleColor:(self.tabIndex == 0) ? UIColor.labelColor : UIColor.secondaryLabelColor
-                            forState:UIControlStateNormal];
-    [self.tabAllButton setTitleColor:(self.tabIndex == 1) ? UIColor.labelColor : UIColor.secondaryLabelColor
-                            forState:UIControlStateNormal];
+    NSArray<UIButton *> *tabs = @[self.tabFavButton, self.tabWorkButton, self.tabLifeButton, self.tabAllButton];
+    for (NSInteger i = 0; i < (NSInteger)tabs.count; i++) {
+        BOOL on = (i == self.tabIndex);
+        UIButton *b = tabs[(NSUInteger)i];
+        b.titleLabel.font = [UIFont systemFontOfSize:14 weight:(on ? UIFontWeightBold : UIFontWeightMedium)];
+        [b setTitleColor:(on ? UIColor.labelColor : UIColor.secondaryLabelColor) forState:UIControlStateNormal];
+    }
 
     if (self.picked.count >= 2) {
         self.subtitleLabel.text = @"已选两个应用，正在分屏…";
     } else if (self.picked.count == 1) {
         self.subtitleLabel.text = [NSString stringWithFormat:@"已选 1/2：%@，再点一个应用",
                                    JBSAppDisplayName(self.picked.firstObject)];
+    } else if (mode == 2) {
+        self.subtitleLabel.text = @"选一个应用，直接全屏打开";
     } else {
         self.subtitleLabel.text = self.floatingMode ? @"选一个应用，以小窗浮在桌面上"
                                                     : @"选一个应用，和当前画面上下分屏";
@@ -701,21 +790,24 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     }
 }
 
-- (void)splitTileTapped:(UITapGestureRecognizer *)g {
-    if (self.floatingMode) {
-        self.floatingMode = NO;
-        [self refreshSelection];
-        if (self.onModeChange) self.onModeChange(NO);
+- (void)applyMode:(NSInteger)mode {
+    if (mode == [self currentMode]) return;
+    self.fullScreenOnly = (mode == 2);
+    self.floatingMode = (mode == 1);
+    if (mode == 2) {
+        // 全屏打开只要一个应用，先把手上的选点清掉。
+        [self.picked removeAllObjects];
+        self.pendingFirst = nil;
+        if (self.onPendingFirst) self.onPendingFirst(nil);
     }
+    [self refreshSelection];
+    [self reloadRows];
+    if (self.onModeChange) self.onModeChange(self.floatingMode);
 }
 
-- (void)floatTileTapped:(UITapGestureRecognizer *)g {
-    if (!self.floatingMode) {
-        self.floatingMode = YES;
-        [self refreshSelection];
-        if (self.onModeChange) self.onModeChange(YES);
-    }
-}
+- (void)splitTileTapped:(UITapGestureRecognizer *)g { (void)g; [self applyMode:0]; }
+- (void)floatTileTapped:(UITapGestureRecognizer *)g { (void)g; [self applyMode:1]; }
+- (void)fullTileTapped:(UITapGestureRecognizer *)g { (void)g; [self applyMode:2]; }
 
 - (void)killTapped:(id)sender {
     if (self.onKill) self.onKill();

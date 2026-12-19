@@ -80,6 +80,47 @@ void JBSToggleStar(NSString *bundleID) {
     JBSSetPrefArray(JBSFavStarsKey, stars);
 }
 
+static NSString *const JBSFavGroupsKey=@"StarredGroups";
+
+NSArray<NSString *> *JBSStarGroups(void) {
+    return @[@"常用", @"工作", @"生活"];
+}
+
+NSInteger JBSStarGroupOf(NSString *bundleID) {
+    if (!bundleID.length) return 0;
+    id value=(__bridge_transfer id)CFPreferencesCopyAppValue((__bridge CFStringRef)JBSFavGroupsKey,
+                                                             CFSTR("com.jiboteng.split"));
+    if ([value isKindOfClass:NSDictionary.class]) {
+        id g=[(NSDictionary *)value objectForKey:bundleID];
+        if ([g respondsToSelector:@selector(integerValue)]) {
+            NSInteger n=[g integerValue];
+            if (n>=0 && n<=2) return n;
+        }
+    }
+    return 0;   // 没记过的一律算「常用」
+}
+
+void JBSSetStarGroup(NSString *bundleID, NSInteger group) {
+    if (!bundleID.length) return;
+    if (group<0) group=0;
+    if (group>2) group=2;
+    id value=(__bridge_transfer id)CFPreferencesCopyAppValue((__bridge CFStringRef)JBSFavGroupsKey,
+                                                             CFSTR("com.jiboteng.split"));
+    NSMutableDictionary *dict=[value isKindOfClass:NSDictionary.class]
+        ? [value mutableCopy] : [NSMutableDictionary dictionary];
+    dict[bundleID]=@(group);
+    CFPreferencesSetAppValue((__bridge CFStringRef)JBSFavGroupsKey,
+                             (__bridge CFPropertyListRef)dict, CFSTR("com.jiboteng.split"));
+    CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
+}
+
+NSArray<NSString *> *JBSStarredAppsInGroup(NSInteger group) {
+    NSMutableArray<NSString *> *result=[NSMutableArray array];
+    for (NSString *bid in JBSStarredApps())
+        if (JBSStarGroupOf(bid)==group) [result addObject:bid];
+    return result;
+}
+
 static NSString *const JBSFavRiskyKey=@"RiskyApps";
 static NSString *const JBSFavNativeKey=@"NativeOnlyApps";
 static NSString *const JBSFavPendingStartKey=@"PendingStart";

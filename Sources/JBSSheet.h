@@ -4,15 +4,18 @@
 #import <UIKit/UIKit.h>
 
 /* 呼出面板：底部卡片式（不是 modal，也不碰 key window）。
- * 上面挑模式（上下分屏 / 悬浮小窗），下面两个标签：收藏 / 全部，直接点应用开始。 */
+ * 上面挑模式（上下分屏 / 悬浮小窗 / 全屏打开），下面四个标签：常用 / 工作 / 生活 / 全部，直接点应用开始。 */
 @interface JBSSplitSheet : UIView
 @property(nonatomic) BOOL floatingMode;
+/* 「全屏打开」模式：和 floatingMode 互斥，选中应用后直接整屏拉起。 */
+@property(nonatomic) BOOL fullScreenOnly;
 /* 上下分屏已经选好的第一个应用：列表里置灰、副标题提示再选一个。 */
 @property(nonatomic, copy) NSString *pendingFirst;
 @property(nonatomic, copy) NSArray<NSString *> *favorites;
 @property(nonatomic, copy) NSArray<NSString *> *installed;
 @property(nonatomic, copy) void (^onModeChange)(BOOL floating);
 @property(nonatomic, copy) void (^onPickApp)(NSString *bundleID, BOOL floating);
+@property(nonatomic, copy) void (^onPickFullScreen)(NSString *bundleID);
 @property(nonatomic, copy) void (^onClose)(void);
 /* 面板里直接管会话：结束掉拉起的应用进程 / 取消当前分屏。 */
 @property(nonatomic, copy) void (^onPendingFirst)(NSString *bundleID);  // 上下分屏已选第一个

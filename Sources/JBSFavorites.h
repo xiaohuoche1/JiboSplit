@@ -25,6 +25,12 @@ NSArray<NSString *> *JBSRiskyApps(void);
 void JBSMarkRiskyApp(NSString *bundleID);
 void JBSClearRiskyApp(NSString *bundleID);
 
+/* 收藏分三组：0 常用 / 1 工作 / 2 生活。老收藏默认落在「常用」。 */
+NSArray<NSString *> *JBSStarGroups(void);
+NSInteger JBSStarGroupOf(NSString *bundleID);
+void JBSSetStarGroup(NSString *bundleID, NSInteger group);
+NSArray<NSString *> *JBSStarredAppsInGroup(NSInteger group);
+
 /* 私有 scene 里确实接不上画面（微信、美团众包这类）的应用：
  * 记下之后该应用默认走系统原生窗格，而不是永远只给一张占位卡片。
  * 用户随时可以在设置页一键清空，重新尝试放进窗口。 */
