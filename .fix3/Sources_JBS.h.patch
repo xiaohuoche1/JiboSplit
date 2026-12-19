@@ -1,0 +1,45 @@
+--- a/Sources/JBS.h
++++ b/Sources/JBS.h
+@@ -46,10 +46,24 @@
+ }
+ 
+ #ifdef __OBJC__
++
++/* 失败原因分级：控制器据此决定"重试 / 降级成卡片 / 直接全屏"，
++ * 而不是像以前那样按包名猜（微信、美团众包就是这样被永久挡在窗口外的）。 */
++typedef NS_ENUM(NSInteger, JBSHostFailure) {
++    JBSHostFailureNone = 0,
++    JBSHostFailureUnsupported,   // 系统缺接口，重试没意义
++    JBSHostFailureProcess,       // 进程拉不起来，多半是用户没手动开过一次
++    JBSHostFailureSceneRejected, // scene 被系统拒，换层级可重试
++    JBSHostFailurePresenter,     // 呈现器建不出来
++    JBSHostFailureNoContent,     // scene 建了但 App 没接画面（强校验应用的典型表现）
++    JBSHostFailureException,     // 私有键异常
++};
++
+ // Experimental runtime adapter. A host view is not evidence of delivered touch/keyboard.
+ @interface JBSHostedApp : NSObject
+ @property(nonatomic, readonly) NSString *bundleID;
+ @property(nonatomic, readonly, nullable) UIView *view;
++@property(nonatomic, readonly) JBSHostFailure failureKind;
+ + (nullable NSString *)unavailableReason;
+ - (instancetype)initWithBundleID:(NSString *)bundleID;
+ - (void)startWithCompletion:(void (^)(NSError * _Nullable))completion;
+@@ -64,6 +78,8 @@
+ @property(nonatomic) BOOL borrowed;
+ // 卡片被点一下时回调：由控制器打开该应用的全屏并让位。
+ @property(nonatomic, copy, nullable) void (^onResumeTap)(void);
++// 画面迟迟接不上时，面板里那颗「改用系统窗格」按钮的回调。
++@property(nonatomic, copy, nullable) void (^onSwitchToNative)(void);
+ @property(nonatomic, readonly) NSInteger pid;   // 我们拉起/接管的进程号，用于一键结束
+ // scene 是否已经真的出画面（contentState==2）。
+ - (BOOL)sceneIsReady;
+@@ -73,6 +89,8 @@
+ - (NSInteger)contentLayerCount;
+ // 空面板就重挂一次呈现器。
+ - (void)reattachIfEmpty;
++// 画面真接上之后，把"等画面"的待机底和按钮撤掉。
++- (void)clearStandbyIfReady;
+ // 按 scene 实际尺寸把画面铺满/等比缩放到面板里。
+ - (void)fitPresentationView;
+ // YES only after all owned native changes have been restored; NO is retryable.
