@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.7.7";
+static NSString *const JBSBuildTag = @"0.7.8";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -122,9 +122,11 @@ void JBSTrace(NSString *step) {
             if (touch.phase == UITouchPhaseBegan) {
                 _swipeStart = p;
                 _swipeTracking = (p.y > h - 150);
+                if (_swipeTracking) JBSTrace([NSString stringWithFormat:@"上滑判定：窗口收到触摸 y=%.0f", p.y]);
             } else if (touch.phase == UITouchPhaseMoved) {
                 if (_swipeTracking && p.y < _swipeStart.y - 24) {
                     _swipeTracking = NO;
+                    JBSTrace(@"上滑判定：窗口侧判定为底部上滑");
                     [(id)self.swipeOwner performSelector:@selector(overlaySwipeUpExit)];
                 }
             } else {
@@ -1261,6 +1263,19 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     self.exitBar.layer.cornerRadius=2.5;
     self.exitBar.userInteractionEnabled=NO;
     [self.exitHot addSubview:self.exitBar];
+    // 文字提示：让人知道这里能上滑/点一下退出，别再靠猜。
+    UILabel *exitHint=[UILabel new];
+    exitHint.text=@"上滑或点按退出";
+    exitHint.font=[UIFont systemFontOfSize:10 weight:UIFontWeightMedium];
+    exitHint.textColor=[UIColor colorWithWhite:1 alpha:0.72];
+    exitHint.textAlignment=NSTextAlignmentCenter;
+    exitHint.backgroundColor=[UIColor colorWithWhite:0 alpha:0.42];
+    exitHint.layer.cornerRadius=8;
+    exitHint.layer.cornerCurve=kCACornerCurveContinuous;
+    exitHint.clipsToBounds=YES;
+    exitHint.userInteractionEnabled=NO;
+    exitHint.tag=902;
+    [self.exitHot addSubview:exitHint];
     self.collapsed=NO;
     self.soloPane=NO;
     self.launcher.hidden=YES;
@@ -1449,7 +1464,11 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
 // 底部小白条上滑：退出分屏（回桌面，应用恢复原状）。
 // 上滑只要越过一小段就直接退：等手指抬起容易被系统手势抢走，表现就是卡住不动。
 - (void)bottomSwipeExit:(UIPanGestureRecognizer *)g {
-    if (g.state==UIGestureRecognizerStateBegan) { self.swipeExitFired=NO; return; }
+    if (g.state==UIGestureRecognizerStateBegan) {
+        self.swipeExitFired=NO;
+        JBSTrace(@"上滑判定：白条热区开始拖动");
+        return;
+    }
     CGPoint t=[g translationInView:self.stage];
     if (g.state!=UIGestureRecognizerStateChanged && g.state!=UIGestureRecognizerStateEnded) return;
     if (self.swipeExitFired) return;
@@ -1504,11 +1523,13 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     if (!CFPreferencesGetAppBooleanValue(CFSTR("BottomSwipeExit"),CFSTR("com.jiboteng.split"),NULL)) return;
     if (self.swipeExitFired) return;
     self.swipeExitFired=YES;
+    JBSTrace(@"上滑判定：走窗口兜底退出");
     [self exitImmediately];
 }
 
 // 先把界面收掉（视觉上立刻回到桌面），再在下一帧销毁 scene，避免看起来卡住。
 - (void)exitImmediately {
+    JBSTrace(@"上滑判定：执行退出");
     self.homePill.hidden=YES;
     self.window.swipeEnabled=YES;
     if (!self.stage) return;
@@ -1939,7 +1960,9 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         // 系统 Home 手势占着最底下 ~34pt，白条压在那里手指一放就被系统接管。
         // 整条热区抬到离底 40–104pt，既不碰 Home 手势区，也在大拇指够得到的位置。
         self.exitHot.frame=CGRectMake(usable.x, bounds.h-104, usable.w, 64);
-        self.exitBar.frame=CGRectMake((hotW-140)/2, 64-26, 140, 5);
+        self.exitBar.frame=CGRectMake((hotW-140)/2, 64-22, 140, 5);
+        UIView *hint=[self.exitHot viewWithTag:902];
+        hint.frame=CGRectMake((usable.w-92)/2, 64-54, 92, 17);
         [self.stage bringSubviewToFront:self.exitHot];
     }
     if ([self.stage isKindOfClass:JBSStageView.class] && self.edgeHot) {
