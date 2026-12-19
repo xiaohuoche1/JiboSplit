@@ -255,7 +255,7 @@ void JBSResetCompatRecordsOnce(void) {
     if (exists) return;
     JBSSetPrefArray(JBSFavNativeKey, @[]);
     JBSSetPrefArray(JBSFavRiskyKey, @[]);
-    CFPreferencesSetAppValue(CFSTR(JBSFavCrashKey), (__bridge CFPropertyListRef)@{},
+    CFPreferencesSetAppValue((__bridge CFStringRef)JBSFavCrashKey, (__bridge CFPropertyListRef)@{},
                              (__bridge CFStringRef)JBSFavDomain);
     CFPreferencesSetAppValue(CFSTR("CompatResetV3"), (__bridge CFPropertyListRef)@YES,
                              (__bridge CFStringRef)JBSFavDomain);
