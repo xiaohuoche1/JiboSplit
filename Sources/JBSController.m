@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.7.1";
+static NSString *const JBSBuildTag = @"0.7.2";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -1663,7 +1663,7 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         self.paneA.hidden=self.collapsed;
         self.bar.hidden=YES;
         // 窗口上方独立一条横幅（在窗外），三个钮装在横幅里，压不到 App 自己的顶栏。
-        CGFloat bh=38, bgap=0;
+        CGFloat bh=30, bgap=0;
         CGFloat by=CGRectGetMinY(f)-bh-bgap;
         if (by < usable.y) {
             // 上面没地方了：整扇窗往下让，横幅始终待在屏幕和安全区里。
@@ -1679,15 +1679,15 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         self.banner.hidden=self.collapsed;
         self.banner.frame=CGRectMake(CGRectGetMinX(f), by, f.size.width, bh);
         // 横幅和窗口拼成一条：横幅只圆上两角，窗口只圆下两角，中间严丝合缝。
-        self.banner.layer.cornerRadius=19;
+        self.banner.layer.cornerRadius=15;
         self.banner.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner;
         self.paneA.layer.maskedCorners=kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner;
         self.paneA.layer.cornerRadius=19;
         [self.stage bringSubviewToFront:self.banner];
         // 横幅左右两端各一颗贴边钮，中间四颗中文胶囊。窗口窄的时候整体缩，不能互相压。
-        CGFloat bh2=MIN(26, bh-10);
+        CGFloat bh2=MIN(20, bh-8);
         CGFloat bcy=by+(bh-bh2)/2;
-        CGFloat sideW=MIN(30, MAX(22, bh2)), sidePad=(f.size.width>240 ? 8 : 5);
+        CGFloat sideW=MIN(24, MAX(20, bh2)), sidePad=(f.size.width>240 ? 6 : 4);
         BOOL roomy=(f.size.width>=250);      // 太窄就把两端贴边钮收起来，先保住中间三颗
         self.peekLeftButton.hidden=(self.collapsed || !roomy);
         self.peekRightButton.hidden=(self.collapsed || !roomy);
@@ -1698,11 +1698,11 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         [self.stage bringSubviewToFront:self.peekLeftButton];
         [self.stage bringSubviewToFront:self.peekRightButton];
         CGFloat innerW=roomy ? f.size.width-2*(sidePad*2+sideW) : f.size.width-2*8;
-        CGFloat bgap2=(innerW>190 ? 10 : 6);
-        CGFloat bs=MIN(58, MAX(32, (innerW-bgap2*3)/4.0));   // 四颗：搜索 / 全屏 / 结束 / 关闭
+        CGFloat bgap2=(innerW>190 ? 8 : 5);
+        CGFloat bs=MIN(46, MAX(30, (innerW-bgap2*3)/4.0));   // 四颗：搜索 / 全屏 / 结束 / 关闭
         CGFloat total=bs*4+bgap2*3;
         CGFloat maxTotal=f.size.width-16;                    // 绝不允许超出横幅，避免压到两端
-        if (total > maxTotal) { bs=MAX(24,(maxTotal-bgap2*3)/4.0); total=bs*4+bgap2*3; }
+        if (total > maxTotal) { bs=MAX(22,(maxTotal-bgap2*3)/4.0); total=bs*4+bgap2*3; }
         CGFloat bx=CGRectGetMinX(f)+(f.size.width-total)/2.0;
         NSArray<UIButton *> *bannerButtons=@[self.swapButton,self.fullButton,self.killButton,self.closeButton];
         for (NSUInteger i=0;i<bannerButtons.count;i++) {
@@ -1710,7 +1710,7 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
             b.frame=CGRectMake(bx+i*(bs+bgap2), bcy, bs, bh2);
             b.layer.cornerRadius=bh2/2;
             b.backgroundColor=[UIColor colorWithWhite:1 alpha:0.13];
-            b.titleLabel.font=[UIFont systemFontOfSize:(bs<44?9.5:11) weight:UIFontWeightMedium];
+            b.titleLabel.font=[UIFont systemFontOfSize:(bs<40?9:10) weight:UIFontWeightMedium];
             b.hidden=self.collapsed;
             [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
             // 横幅是不透明的黑条，四颗必须逐个提到横幅之上，漏一颗就会被整条盖掉。
@@ -1758,7 +1758,7 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         // 分屏：横幅和两块面板装进同一个圆角容器，轮廓完全一致，不会有缺角漏白。
         // 竖屏上下分，横屏自动改成左右分 —— 横屏高度不够，上下分每块只剩一百多点。
         BOOL landscape=(bounds.w > bounds.h);
-        CGFloat barH=landscape ? 32 : 38;
+        CGFloat barH=landscape ? 28 : 32;
         JBSInsets splitSafe=safe; splitSafe.top+=barH;
         JBSLayout layout=JBSSplitLayout(bounds,splitSafe,self.ratio,10);
 
@@ -1846,8 +1846,8 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         // 分屏顶栏五颗：交换 / 悬浮 / 全屏 / 结束 / 关闭。搜索只留小窗那一套。
         CGFloat bmargin=12;
         CGFloat availW=shellW-bmargin*2;
-        CGFloat bsz=MIN(64,(availW-4*8)/5.0);
-        CGFloat bh2=MIN(26,barH-10);
+        CGFloat bsz=MIN(52,(availW-4*8)/5.0);
+        CGFloat bh2=MIN(20,barH-8);
         CGFloat bgap2=(availW-bsz*5)/4.0;   // 剩下的宽度全分给间距，五颗自然散开
         CGFloat bx=whole.x+bmargin;
         CGFloat bcy=shellY+(barH-bh2)/2;
@@ -1857,7 +1857,7 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
             b.frame=CGRectMake(bx+i*(bsz+bgap2), bcy, bsz, bh2);
             b.layer.cornerRadius=bh2/2;
             b.backgroundColor=[UIColor colorWithWhite:1 alpha:0.13];
-            b.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+            b.titleLabel.font=[UIFont systemFontOfSize:10 weight:UIFontWeightMedium];
             b.hidden=self.collapsed;
             [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
             [self.stage bringSubviewToFront:b];
