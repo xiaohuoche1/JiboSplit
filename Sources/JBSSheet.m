@@ -153,38 +153,52 @@
 @interface JBSGlassPane : UIView
 @property(nonatomic) CGFloat glassRadius;
 @property(nonatomic) BOOL topSheen;
+@property(nonatomic) BOOL deepGlass;   // 厚玻璃：加底光、内暗边，适合大块面板与模式卡
 - (void)setGlassColors:(NSArray<UIColor *> *)colors;
 @end
 
 @implementation JBSGlassPane {
     CAGradientLayer *_tint;
+    CAGradientLayer *_bleed;
+    CAGradientLayer *_caustic;
     CAGradientLayer *_sheen;
     CAGradientLayer *_rim;
+    CAGradientLayer *_edgeShade;
     CAShapeLayer *_rimMask;
+    CAShapeLayer *_edgeMask;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         self.backgroundColor = UIColor.clearColor;
+
         _tint = [CAGradientLayer layer];
-        _tint.startPoint = CGPointMake(0.1, 0);
-        _tint.endPoint = CGPointMake(0.9, 1);
+        _tint.startPoint = CGPointMake(0.05, 0);
+        _tint.endPoint = CGPointMake(0.95, 1);
         _tint.colors = @[(id)[UIColor colorWithWhite:0.99 alpha:1].CGColor,
                          (id)[UIColor colorWithWhite:0.95 alpha:1].CGColor];
         [self.layer addSublayer:_tint];
 
-        _rim = [CAGradientLayer layer];
-        _rim.startPoint = CGPointMake(0, 0);
-        _rim.endPoint = CGPointMake(1, 1);
-        _rim.colors = @[(id)[UIColor colorWithWhite:1 alpha:1.0].CGColor,
-                        (id)[UIColor colorWithWhite:1 alpha:0.10].CGColor,
-                        (id)[UIColor colorWithWhite:1 alpha:0.62].CGColor];
-        _rimMask = [CAShapeLayer layer];
-        _rimMask.fillColor = UIColor.clearColor.CGColor;
-        _rimMask.strokeColor = UIColor.whiteColor.CGColor;
-        _rimMask.lineWidth = 2.0;
-        _rim.mask = _rimMask;
-        [self.layer addSublayer:_rim];
+        // 玻璃会把环境色吸进来一点：左下偏冷蓝、右上偏暖白，很淡，只是让白不那么死。
+        _bleed = [CAGradientLayer layer];
+        _bleed.startPoint = CGPointMake(0, 1);
+        _bleed.endPoint = CGPointMake(1, 0);
+        _bleed.colors = @[(id)[UIColor colorWithRed:0.62 green:0.74 blue:1.0 alpha:0.16].CGColor,
+                          (id)[UIColor colorWithWhite:1 alpha:0].CGColor,
+                          (id)[UIColor colorWithRed:1.0 green:0.86 blue:0.66 alpha:0.10].CGColor];
+        _bleed.locations = @[@0, @0.5, @1];
+        [self.layer addSublayer:_bleed];
+
+        // 底光：厚玻璃底部会把光聚起来，一道很淡的亮带。
+        _caustic = [CAGradientLayer layer];
+        _caustic.startPoint = CGPointMake(0.5, 0);
+        _caustic.endPoint = CGPointMake(0.5, 1);
+        _caustic.colors = @[(id)[UIColor colorWithWhite:1 alpha:0].CGColor,
+                            (id)[UIColor colorWithWhite:1 alpha:0.12].CGColor,
+                            (id)[UIColor colorWithWhite:1 alpha:0.34].CGColor];
+        _caustic.locations = @[@0.62, @0.88, @1];
+        _caustic.hidden = YES;
+        [self.layer addSublayer:_caustic];
 
         _sheen = [CAGradientLayer layer];
         _sheen.colors = @[(id)[UIColor colorWithWhite:1 alpha:0.62].CGColor,
@@ -193,6 +207,34 @@
         _sheen.locations = @[@0, @0.42, @1];
         _sheen.hidden = YES;
         [self.layer addSublayer:_sheen];
+
+        // 内暗边：玻璃厚度的"影子"，白底上全靠它把边缘压出来。
+        _edgeShade = [CAGradientLayer layer];
+        _edgeShade.startPoint = CGPointMake(0, 0);
+        _edgeShade.endPoint = CGPointMake(1, 1);
+        _edgeShade.colors = @[(id)[UIColor colorWithWhite:0.2 alpha:0.10].CGColor,
+                              (id)[UIColor colorWithWhite:0.2 alpha:0.03].CGColor,
+                              (id)[UIColor colorWithWhite:0.2 alpha:0.13].CGColor];
+        _edgeMask = [CAShapeLayer layer];
+        _edgeMask.fillColor = UIColor.clearColor.CGColor;
+        _edgeMask.strokeColor = UIColor.whiteColor.CGColor;
+        _edgeMask.lineWidth = 3.0;
+        _edgeShade.mask = _edgeMask;
+        [self.layer addSublayer:_edgeShade];
+
+        // 折射亮边：上沿最亮，两侧几乎消失，底部回一点。
+        _rim = [CAGradientLayer layer];
+        _rim.startPoint = CGPointMake(0, 0);
+        _rim.endPoint = CGPointMake(1, 1);
+        _rim.colors = @[(id)[UIColor colorWithWhite:1 alpha:1.0].CGColor,
+                        (id)[UIColor colorWithWhite:1 alpha:0.06].CGColor,
+                        (id)[UIColor colorWithWhite:1 alpha:0.55].CGColor];
+        _rimMask = [CAShapeLayer layer];
+        _rimMask.fillColor = UIColor.clearColor.CGColor;
+        _rimMask.strokeColor = UIColor.whiteColor.CGColor;
+        _rimMask.lineWidth = 1.6;
+        _rim.mask = _rimMask;
+        [self.layer addSublayer:_rim];
     }
     return self;
 }
@@ -205,6 +247,12 @@
 - (void)setTopSheen:(BOOL)topSheen {
     _topSheen = topSheen;
     _sheen.hidden = !topSheen;
+    [self setNeedsLayout];
+}
+
+- (void)setDeepGlass:(BOOL)deepGlass {
+    _deepGlass = deepGlass;
+    _caustic.hidden = !deepGlass;
     [self setNeedsLayout];
 }
 
@@ -223,16 +271,26 @@
     _tint.frame = bounds;
     _tint.cornerRadius = r;
     _tint.cornerCurve = kCACornerCurveContinuous;
+    _bleed.frame = bounds;
+    _bleed.cornerRadius = r;
+    _bleed.cornerCurve = kCACornerCurveContinuous;
+    _caustic.frame = bounds;
+    _caustic.cornerRadius = r;
+    _caustic.cornerCurve = kCACornerCurveContinuous;
+    _edgeShade.frame = bounds;
+    _edgeMask.frame = bounds;
+    _edgeMask.path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(bounds, 1.5, 1.5)
+                                               cornerRadius:MAX(0, r - 1.5)].CGPath;
     _rim.frame = bounds;
     _rimMask.frame = bounds;
-    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(bounds, 0.8, 0.8)
-                                                   cornerRadius:MAX(0, r - 0.8)];
-    _rimMask.path = path.CGPath;
+    _rimMask.path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(bounds, 0.8, 0.8)
+                                               cornerRadius:MAX(0, r - 0.8)].CGPath;
     _sheen.frame = CGRectMake(0, 0, bounds.size.width, MIN(bounds.size.height, 160));
     _sheen.cornerRadius = r;
     _sheen.cornerCurve = kCACornerCurveContinuous;
     [CATransaction commit];
 }
+
 @end
 
 
@@ -295,7 +353,7 @@
     CGFloat w = self.contentView.bounds.size.width;
     CGFloat h = self.contentView.bounds.size.height;
     if (w < 40 || h < 20) return;
-    _rowCard.frame = CGRectMake(2, 2, w - 4, h - 4);
+    _rowCard.frame = CGRectMake(3, 3, w - 6, h - 6);
     CGFloat iconSide = 30;
     _appIcon.frame = CGRectMake(16, floor((h - iconSide) / 2), iconSide, iconSide);
     CGFloat starSide = 34;
@@ -411,7 +469,7 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 
     self.dim = [[UIView alloc] initWithFrame:self.bounds];
     self.dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.dim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.18];
+    self.dim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.30];
     [self addSubview:self.dim];
     [self.dim addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
                                                                           action:@selector(closeTapped:)]];
@@ -420,6 +478,7 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     JBSGlassPane *cardPane = [JBSGlassPane new];
     cardPane.glassRadius = 28;
     cardPane.topSheen = YES;
+    cardPane.deepGlass = YES;
     [cardPane setGlassColors:@[[UIColor colorWithRed:0.995 green:1.0 blue:1.0 alpha:1],
                                [UIColor colorWithRed:0.945 green:0.955 blue:0.985 alpha:1],
                                [UIColor colorWithRed:0.90 green:0.915 blue:0.955 alpha:1]]];
@@ -488,6 +547,7 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 
     JBSGlassPane *tabPane = [JBSGlassPane new];
     tabPane.glassRadius = 17;
+    tabPane.deepGlass = YES;
     [tabPane setGlassColors:@[[UIColor colorWithRed:0.955 green:0.965 blue:0.99 alpha:1],
                               [UIColor colorWithRed:0.885 green:0.90 blue:0.935 alpha:1]]];
     tabPane.layer.cornerRadius = 17;
@@ -530,7 +590,7 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     self.table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.table.backgroundColor = UIColor.clearColor;
     self.table.separatorStyle = UITableViewCellSeparatorStyleNone;
-    self.table.rowHeight = 62;
+    self.table.rowHeight = 70;
     self.table.backgroundColor = UIColor.clearColor;
     self.table.showsVerticalScrollIndicator = YES;
     self.table.dataSource = self;
@@ -664,6 +724,7 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     JBSGlassPane *tile = [JBSGlassPane new];
     tile.glassRadius = 22;
     tile.topSheen = YES;
+    tile.deepGlass = YES;
     [tile setGlassColors:@[[UIColor colorWithRed:1.0 green:1.0 blue:1.0 alpha:1],
                            [UIColor colorWithRed:0.93 green:0.94 blue:0.97 alpha:1],
                            [UIColor colorWithRed:0.885 green:0.90 blue:0.94 alpha:1]]];
