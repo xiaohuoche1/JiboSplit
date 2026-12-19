@@ -3,9 +3,9 @@ import base64, hashlib, plistlib, shutil
 p=Path(__file__).resolve().parent
 
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
-DEBIAN_VERSION='0.7.4'
-FILE_VERSION='0.7.4'
-BUNDLE_VERSION='39'
+DEBIAN_VERSION='0.7.5'
+FILE_VERSION='0.7.5'
+BUNDLE_VERSION='40'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
@@ -67,6 +67,10 @@ add_plist(BUNDLE_DIR+'/Root.plist',{'title':'季伯分屏','items':[
     dict(base,cell='PSRadioGroupSpecifier',label='打开面板时默认选中',key='DefaultMode',
          default=0,validValues=[0,1,2],validTitles=['上下分屏','悬浮小窗','全屏打开']),
 
+    {'cell':'PSGroupCell','label':'面板布局','footerText':'网格模式图标在上、名字在下，右上角小星可收藏；列数越多字越小。'},
+    dict(base,cell='PSRadioGroupSpecifier',label='每行显示几个应用',key='GridColumns',
+         default=1,validValues=[1,2,3,4,5],validTitles=['1 个（列表）','2 个','3 个','4 个','5 个']),
+
     {'cell':'PSGroupCell','label':'短柄长度','footerText':'60–220，默认 140。太短不好抓，太长会挡内容。'},
     dict(base,cell='PSSliderCell',label='长度',key='ShortHandleLength',default=140,min=60,max=220),
 
@@ -118,6 +122,6 @@ def generate():
         f.write_bytes(plistlib.dumps(data,fmt=plistlib.FMT_XML,sort_keys=False))
     (p/'control').write_text(CONTROL)
     (p/'dist').mkdir(exist_ok=True)
-    print('Generated 0.7.4 metadata and icons; no packages installed.')
+    print('Generated 0.7.5 metadata and icons; no packages installed.')
 
 if __name__=='__main__': generate()

@@ -294,20 +294,128 @@
 @end
 
 
-/* ==================== 应用行 ====================
- * 原来用系统 cell 的 textLabel / imageView / accessoryView，行背板宽度按
- * cellForRow 那一刻的 bounds 算，拿到的常常是估算宽度 —— 于是玻璃片右侧
- * 留出一大块空白，星标孤零零挂在外面。现在整行自己排：玻璃片铺满，
- * 图标 / 名字 / 星标在 layoutSubviews 里按真实宽度重新居中对齐。
+/* ==================== 应用格 ====================
+ * 面板列表改成可切列数的网格：每行 1 个是原来的横排列表，2–5 个变成竖排
+ * 小格（图标在上、名字在下、右上角小星）。格子自己按真实宽度排版，不再依赖
+ * cell 创建时的估算宽度。
  */
-@interface JBSAppRowCell : UITableViewCell
-@property(nonatomic, readonly) JBSGlassPane *rowCard;
-@property(nonatomic, readonly) UIImageView *appIcon;
-@property(nonatomic, readonly) UILabel *nameLabel;
-@property(nonatomic, readonly) UIButton *starButton;
+@interface JBSAppTile : UIView
+@property(nonatomic, readonly) JBSGlassPane *card;
+@property(nonatomic, readonly) UIImageView *icon;
+@property(nonatomic, readonly) UILabel *name;
+@property(nonatomic, readonly) UIButton *star;
+@property(nonatomic, copy) NSString *bid;
+@property(nonatomic) NSInteger columns;
+@property(nonatomic, copy) void (^onTap)(NSString *bid);
+@property(nonatomic, copy) void (^onStar)(NSString *bid);
+@property(nonatomic, copy) void (^onStarHold)(NSString *bid);
 @end
 
-@implementation JBSAppRowCell
+@implementation JBSAppTile
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        _card = [JBSGlassPane new];
+        _card.userInteractionEnabled = NO;
+        _card.layer.cornerCurve = kCACornerCurveContinuous;
+        _card.layer.shadowColor = UIColor.blackColor.CGColor;
+        _card.layer.shadowOpacity = 0.06;
+        _card.layer.shadowRadius = 7;
+        _card.layer.shadowOffset = CGSizeMake(0, 3);
+        [self addSubview:_card];
+
+        _icon = [UIImageView new];
+        _icon.contentMode = UIViewContentModeScaleAspectFit;
+        _icon.layer.cornerCurve = kCACornerCurveContinuous;
+        _icon.clipsToBounds = YES;
+        [self addSubview:_icon];
+
+        _name = [UILabel new];
+        _name.textColor = UIColor.labelColor;
+        _name.textAlignment = NSTextAlignmentLeft;
+        _name.lineBreakMode = NSLineBreakByTruncatingTail;
+        [self addSubview:_name];
+
+        _star = [UIButton buttonWithType:UIButtonTypeSystem];
+        _star.layer.cornerCurve = kCACornerCurveContinuous;
+        [_star addTarget:self action:@selector(tileStarTapped:) forControlEvents:UIControlEventTouchUpInside];
+        UILongPressGestureRecognizer *hold =
+            [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(tileStarHeld:)];
+        hold.minimumPressDuration = 0.45;
+        [_star addGestureRecognizer:hold];
+        [self addSubview:_star];
+
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tileTapped:)];
+        [self addGestureRecognizer:tap];
+    }
+    return self;
+}
+
+- (void)tileTapped:(UITapGestureRecognizer *)g {
+    (void)g;
+    if (self.bid.length && self.onTap) self.onTap(self.bid);
+}
+
+- (void)tileStarTapped:(UIButton *)sender {
+    (void)sender;
+    if (self.bid.length && self.onStar) self.onStar(self.bid);
+}
+
+- (void)tileStarHeld:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    if (self.bid.length && self.onStarHold) self.onStarHold(self.bid);
+}
+
+- (void)setColumns:(NSInteger)columns {
+    _columns = columns;
+    CGFloat r = (columns <= 1) ? 16 : 14;
+    _card.glassRadius = r;
+    _card.layer.cornerRadius = r;
+    _star.layer.cornerRadius = (columns <= 1) ? 17 : 10;
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+    if (w < 20 || h < 20) return;
+    _card.frame = self.bounds;
+    if (self.columns <= 1) {
+        _name.textAlignment = NSTextAlignmentLeft;
+        CGFloat iconSide = 30;
+        _icon.layer.cornerRadius = 8;
+        _icon.frame = CGRectMake(16, floor((h - iconSide) / 2), iconSide, iconSide);
+        CGFloat starSide = 34;
+        _star.frame = CGRectMake(w - 12 - starSide, floor((h - starSide) / 2), starSide, starSide);
+        CGFloat textX = CGRectGetMaxX(_icon.frame) + 12;
+        CGFloat textW = MAX(1, CGRectGetMinX(_star.frame) - 10 - textX);
+        _name.frame = CGRectMake(textX, 0, textW, h);
+    } else {
+        _name.textAlignment = NSTextAlignmentCenter;
+        CGFloat iconSide = (self.columns >= 4) ? 28 : (self.columns == 3 ? 32 : 38);
+        CGFloat iconY = (self.columns >= 4) ? 19 : 15;
+        _icon.layer.cornerRadius = MIN(9, iconSide * 0.24);
+        _icon.frame = CGRectMake(floor((w - iconSide) / 2), iconY, iconSide, iconSide);
+        CGFloat nameY = CGRectGetMaxY(_icon.frame) + 5;
+        _name.frame = CGRectMake(3, nameY, MAX(1, w - 6), MAX(12, h - nameY - 5));
+        CGFloat starSide = (self.columns >= 4) ? 18 : 20;
+        _star.frame = CGRectMake(w - starSide - 4, 4, starSide, starSide);
+    }
+}
+
+@end
+
+@interface JBSAppRowCell : UITableViewCell
+@property(nonatomic) NSInteger columns;
+@property(nonatomic, copy) void (^onTap)(NSString *bid);
+@property(nonatomic, copy) void (^onStar)(NSString *bid);
+@property(nonatomic, copy) void (^onStarHold)(NSString *bid);
+- (void)configureWithApps:(NSArray<NSDictionary *> *)apps;
+@end
+
+@implementation JBSAppRowCell {
+    NSMutableArray<JBSAppTile *> *_tiles;
+}
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
     if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
@@ -316,36 +424,67 @@
         self.selectionStyle = UITableViewCellSelectionStyleNone;
         self.textLabel.hidden = YES;
         self.imageView.hidden = YES;
-
-        _rowCard = [JBSGlassPane new];
-        _rowCard.glassRadius = 16;
-        _rowCard.userInteractionEnabled = NO;
-        _rowCard.layer.cornerRadius = 16;
-        _rowCard.layer.cornerCurve = kCACornerCurveContinuous;
-        _rowCard.layer.shadowColor = UIColor.blackColor.CGColor;
-        _rowCard.layer.shadowOpacity = 0.06;
-        _rowCard.layer.shadowRadius = 7;
-        _rowCard.layer.shadowOffset = CGSizeMake(0, 3);
-        [self.contentView addSubview:_rowCard];
-
-        _appIcon = [UIImageView new];
-        _appIcon.contentMode = UIViewContentModeScaleAspectFit;
-        _appIcon.layer.cornerRadius = 8;
-        _appIcon.layer.cornerCurve = kCACornerCurveContinuous;
-        _appIcon.clipsToBounds = YES;
-        [self.contentView addSubview:_appIcon];
-
-        _nameLabel = [UILabel new];
-        _nameLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightRegular];
-        _nameLabel.textColor = UIColor.labelColor;
-        [self.contentView addSubview:_nameLabel];
-
-        _starButton = [UIButton buttonWithType:UIButtonTypeSystem];
-        _starButton.layer.cornerRadius = 17;
-        _starButton.layer.cornerCurve = kCACornerCurveContinuous;
-        [self.contentView addSubview:_starButton];
+        _tiles = [NSMutableArray array];
     }
     return self;
+}
+
+- (JBSAppTile *)tileAtIndex:(NSInteger)idx {
+    while ((NSInteger)_tiles.count <= idx) {
+        JBSAppTile *t = [JBSAppTile new];
+        __weak typeof(self) weak = self;
+        t.onTap = ^(NSString *bid) { typeof(self) s = weak; if (s && s.onTap) s.onTap(bid); };
+        t.onStar = ^(NSString *bid) { typeof(self) s = weak; if (s && s.onStar) s.onStar(bid); };
+        t.onStarHold = ^(NSString *bid) { typeof(self) s = weak; if (s && s.onStarHold) s.onStarHold(bid); };
+        [_tiles addObject:t];
+        [self.contentView addSubview:t];
+    }
+    return _tiles[(NSUInteger)idx];
+}
+
+- (void)setColumns:(NSInteger)columns {
+    _columns = columns;
+    for (JBSAppTile *t in _tiles) t.columns = columns;
+    [self setNeedsLayout];
+}
+
+- (void)configureWithApps:(NSArray<NSDictionary *> *)apps {
+    for (NSInteger i = 0; i < (NSInteger)apps.count; i++) {
+        NSDictionary *app = apps[(NSUInteger)i];
+        JBSAppTile *t = [self tileAtIndex:i];
+        t.hidden = NO;
+        t.bid = app[@"id"];
+        t.columns = self.columns;
+        BOOL chosen = [app[@"chosen"] boolValue];
+        BOOL starred = [app[@"starred"] boolValue];
+        NSString *label = app[@"name"] ?: @"";
+        if ([app[@"risky"] boolValue]) label = [label stringByAppendingString:@" ⚠"];
+        t.name.text = label;
+        t.name.font = [UIFont systemFontOfSize:(self.columns <= 1 ? 15 : (self.columns >= 4 ? 11 : 12.5))
+                                        weight:(chosen ? UIFontWeightSemibold : UIFontWeightRegular)];
+        t.name.textColor = chosen ? UIColor.systemBlueColor : UIColor.labelColor;
+
+        [t.card setGlassColors:chosen
+            ? @[[UIColor.systemBlueColor colorWithAlphaComponent:0.24],
+                [UIColor.systemBlueColor colorWithAlphaComponent:0.13]]
+            : @[[UIColor colorWithWhite:0.995 alpha:1],
+                [UIColor colorWithWhite:0.935 alpha:1],
+                [UIColor colorWithWhite:0.90 alpha:1]]];
+        t.card.layer.borderColor = chosen ? [UIColor.systemBlueColor colorWithAlphaComponent:0.5].CGColor
+                                           : UIColor.clearColor.CGColor;
+        t.card.layer.borderWidth = 1;
+
+        t.icon.image = app[@"icon"];
+        [t.star setImage:[UIImage systemImageNamed:(starred ? @"star.fill" : @"star")]
+                 forState:UIControlStateNormal];
+        t.star.tintColor = starred ? [UIColor colorWithRed:0.94 green:0.62 blue:0.06 alpha:1]
+                                   : UIColor.tertiaryLabelColor;
+        t.star.backgroundColor = starred ? [UIColor colorWithRed:1.0 green:0.80 blue:0.24 alpha:0.30]
+                                         : [UIColor colorWithWhite:0.5 alpha:0.08];
+        t.star.accessibilityIdentifier = app[@"id"];
+    }
+    for (NSInteger i = (NSInteger)apps.count; i < (NSInteger)_tiles.count; i++) _tiles[(NSUInteger)i].hidden = YES;
+    [self setNeedsLayout];
 }
 
 - (void)layoutSubviews {
@@ -353,14 +492,23 @@
     CGFloat w = self.contentView.bounds.size.width;
     CGFloat h = self.contentView.bounds.size.height;
     if (w < 40 || h < 20) return;
-    _rowCard.frame = CGRectMake(3, 3, w - 6, h - 6);
-    CGFloat iconSide = 30;
-    _appIcon.frame = CGRectMake(16, floor((h - iconSide) / 2), iconSide, iconSide);
-    CGFloat starSide = 34;
-    _starButton.frame = CGRectMake(w - 12 - starSide, floor((h - starSide) / 2), starSide, starSide);
-    CGFloat textX = CGRectGetMaxX(_appIcon.frame) + 12;
-    CGFloat textW = MAX(1, CGRectGetMinX(_starButton.frame) - 10 - textX);
-    _nameLabel.frame = CGRectMake(textX, 0, textW, h);
+    NSInteger cols = MAX(1, self.columns);
+    NSUInteger shown = 0;
+    for (JBSAppTile *t in _tiles) if (!t.hidden) shown++;
+    if (!shown) return;
+    if (cols == 1) {
+        for (JBSAppTile *c in _tiles) if (!c.hidden) { c.frame = CGRectInset(CGRectMake(0, 0, w, h), 3, 3); break; }
+        return;
+    }
+    CGFloat gap = 8, inset = 6;
+    CGFloat tileW = (w - inset * 2 - gap * (cols - 1)) / cols;
+    CGFloat tileH = h - 8;
+    NSInteger i = 0;
+    for (JBSAppTile *t in _tiles) {
+        if (t.hidden) continue;
+        t.frame = CGRectMake(inset + i * (tileW + gap), 4, tileW, tileH);
+        i++;
+    }
 }
 
 @end
@@ -393,6 +541,7 @@
 @property(nonatomic) UIView *tabPill;        // 页签的玻璃胶囊底
 @property(nonatomic) UIView *tabHighlight;   // 选中那块蓝色渐变滑块
 @property(nonatomic) UITableView *table;
+@property(nonatomic) NSInteger gridColumns;   // 每行几个应用：1 = 横排列表，2–5 = 网格
 @property(nonatomic) UILabel *bottomHint;
 @property(nonatomic) NSInteger tabIndex;   // 0 常用 / 1 工作 / 2 生活 / 3 全部
 @property(nonatomic) NSMutableArray<NSDictionary *> *rows;
@@ -603,6 +752,12 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     self.table.dataSource = self;
     self.table.delegate = self;
     self.table.contentInset = UIEdgeInsetsMake(0, 0, 4, 0);
+    self.table.allowsSelection = NO;   // 格子自己接手势，别和表格选中重复触发
+    NSInteger defaultCols = 1;
+    id savedCols = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("GridColumns"),
+                                                                   CFSTR("com.jiboteng.split"));
+    if (savedCols) defaultCols = [savedCols integerValue];
+    self.gridColumns = MAX(1, MIN(5, defaultCols));
     [self.card addSubview:self.table];
 
     self.bottomHint = [self label:@"点应用直接开始 · 点空白处收起" size:11 weight:UIFontWeightRegular
@@ -871,6 +1026,7 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     if (!self.searching) self.table.frame = CGRectMake(0, 246, cardW, cardH - 246 - 30);
     self.bottomHint.frame = CGRectMake(0, cardH - 24, cardW, 15);
     self.dim.frame = self.bounds;
+    [self syncGridMetrics];
     self.lastLaidTabIndex = self.tabIndex;
 }
 
@@ -922,7 +1078,27 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 }
 
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section {
-    return (NSInteger)self.rows.count;
+    NSInteger cols = MAX(1, self.gridColumns);
+    return (NSInteger)((self.rows.count + (NSUInteger)cols - 1) / (NSUInteger)cols);
+}
+
+- (CGFloat)rowHeightForColumns:(NSInteger)cols width:(CGFloat)w {
+    if (cols <= 1) return 70;
+    CGFloat tileH = (cols == 2) ? 92 : (cols == 3 ? 86 : 78);
+    return tileH + 8;
+}
+
+- (void)syncGridMetrics {
+    CGFloat w = self.table.bounds.size.width;
+    if (w < 60) return;
+    CGFloat h = [self rowHeightForColumns:MAX(1, self.gridColumns) width:w];
+    if (fabs(self.table.rowHeight - h) < 0.5) return;
+    self.table.rowHeight = h;
+    [self.table reloadData];
+}
+
+- (void)reloadVisibleRows {
+    [self.table reloadData];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -930,63 +1106,51 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     JBSAppRowCell *cell = (JBSAppRowCell *)[tv dequeueReusableCellWithIdentifier:reuse];
     if (!cell) {
         cell = [[JBSAppRowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuse];
-        [cell.starButton addTarget:self action:@selector(starTapped:) forControlEvents:UIControlEventTouchUpInside];
-        UILongPressGestureRecognizer *hold =
-            [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(starLongPressed:)];
-        hold.minimumPressDuration = 0.45;
-        [cell.starButton addGestureRecognizer:hold];
+        __weak typeof(self) weak = self;
+        cell.onTap = ^(NSString *bid) { typeof(self) s = weak; if (s) [s handleAppTap:bid]; };
+        cell.onStar = ^(NSString *bid) { typeof(self) s = weak; if (s) [s toggleStarForBundle:bid]; };
+        cell.onStarHold = ^(NSString *bid) { typeof(self) s = weak; if (s) [s showGroupMenuForBundle:bid]; };
     }
-    NSDictionary *app = self.rows[(NSUInteger)ip.row];
-    NSString *bid = app[@"id"];
-    BOOL chosen = [self.picked containsObject:bid];
-    BOOL risky = [self.riskySet containsObject:bid];
-    NSString *name = app[@"name"];
-    if (risky) name = [name stringByAppendingString:@" ⚠"];
-
-    cell.nameLabel.text = name;
-    cell.nameLabel.textColor = chosen ? UIColor.systemBlueColor : UIColor.labelColor;
-    cell.nameLabel.font = [UIFont systemFontOfSize:15 weight:(chosen ? UIFontWeightSemibold : UIFontWeightRegular)];
-
-    [cell.rowCard setGlassColors:chosen
-        ? @[[UIColor.systemBlueColor colorWithAlphaComponent:0.24],
-            [UIColor.systemBlueColor colorWithAlphaComponent:0.13]]
-        : @[[UIColor colorWithWhite:0.995 alpha:1],
-            [UIColor colorWithWhite:0.935 alpha:1],
-            [UIColor colorWithWhite:0.90 alpha:1]]];
-    cell.rowCard.layer.borderColor = chosen ? [UIColor.systemBlueColor colorWithAlphaComponent:0.5].CGColor
-                                            : UIColor.clearColor.CGColor;
-    cell.rowCard.layer.borderWidth = 1;
-
-    UIImage *icon = self.iconCache[bid];
-    if (!icon) {
-        icon = JBSAppIconImage(bid) ?: JBSLetterIconImage(app[@"name"]);
-        if (icon) self.iconCache[bid] = icon;
+    NSInteger cols = MAX(1, self.gridColumns);
+    cell.columns = cols;
+    NSInteger loc = ip.row * cols;
+    NSInteger len = MIN(cols, (NSInteger)self.rows.count - loc);
+    if (len <= 0) { [cell configureWithApps:@[]]; return cell; }
+    NSMutableArray<NSDictionary *> *apps = [NSMutableArray array];
+    for (NSInteger i = 0; i < len; i++) {
+        NSDictionary *app = self.rows[(NSUInteger)(loc + i)];
+        NSString *bid = app[@"id"];
+        NSMutableDictionary *d = [NSMutableDictionary dictionary];
+        d[@"id"] = bid ?: @"";
+        d[@"name"] = app[@"name"] ?: @"";
+        d[@"chosen"] = @([self.picked containsObject:bid]);
+        d[@"risky"] = @([self.riskySet containsObject:bid]);
+        d[@"starred"] = @(JBSIsStarred(bid));
+        UIImage *icon = self.iconCache[bid];
+        if (!icon) {
+            icon = JBSAppIconImage(bid) ?: JBSLetterIconImage(app[@"name"]);
+            if (icon) self.iconCache[bid] = icon;
+        }
+        if (icon && (icon.size.width > 40 || icon.size.height > 40)) {
+            UIGraphicsBeginImageContextWithOptions(CGSizeMake(40, 40), NO, 0);
+            [icon drawInRect:CGRectMake(0, 0, 40, 40)];
+            UIImage *scaled = UIGraphicsGetImageFromCurrentImageContext();
+            UIGraphicsEndImageContext();
+            if (scaled) icon = scaled;
+        }
+        if (icon) d[@"icon"] = icon;
+        [apps addObject:d];
     }
-    if (icon.size.width > 34 || icon.size.height > 34) {
-        UIGraphicsBeginImageContextWithOptions(CGSizeMake(30, 30), NO, 0);
-        [icon drawInRect:CGRectMake(0, 0, 30, 30)];
-        UIImage *scaled = UIGraphicsGetImageFromCurrentImageContext();
-        UIGraphicsEndImageContext();
-        if (scaled) icon = scaled;
-    }
-    cell.appIcon.image = icon;
-
-    BOOL starred = JBSIsStarred(bid);
-    [cell.starButton setImage:[UIImage systemImageNamed:(starred ? @"star.fill" : @"star")]
-                     forState:UIControlStateNormal];
-    cell.starButton.tintColor = starred ? [UIColor colorWithRed:0.94 green:0.62 blue:0.06 alpha:1]
-                                        : UIColor.tertiaryLabelColor;
-    cell.starButton.backgroundColor = starred ? [UIColor colorWithRed:1.0 green:0.80 blue:0.24 alpha:0.30]
-                                              : [UIColor colorWithWhite:0.5 alpha:0.08];
-    cell.starButton.accessibilityIdentifier = bid;   // 点击时靠这个拿 bundle id
-    [cell setNeedsLayout];
+    [cell configureWithApps:apps];
     return cell;
 }
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    // 应用格自己接手势；表格选中关掉后这里只是兜底。
     [tv deselectRowAtIndexPath:ip animated:YES];
-    NSDictionary *app = self.rows[(NSUInteger)ip.row];
-    NSString *bid = app[@"id"];
+}
+
+- (void)handleAppTap:(NSString *)bid {
     if (!bid.length) return;
     if (self.fullScreenOnly) {
         // 全屏打开：选中即让系统把这个应用整屏拉起来。
@@ -1004,7 +1168,7 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
         [self.picked removeObject:bid];
         self.pendingFirst = self.picked.firstObject;
         [self refreshSelection];
-        [self.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+        [self reloadVisibleRows];
         if (self.onPendingFirst) self.onPendingFirst(self.pendingFirst);
         return;
     }
@@ -1016,7 +1180,7 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     [self.picked addObject:bid];
     self.pendingFirst = self.picked.firstObject;
     [self refreshSelection];
-    [self.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+    [self reloadVisibleRows];
     if (self.onPendingFirst) self.onPendingFirst(self.pendingFirst);
     if (self.picked.count == 2) {
         // 让勾选先露一下再开分屏，不然看着像没点上。
@@ -1031,34 +1195,27 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     }
 }
 
-- (void)starTapped:(UIButton *)sender {
-    NSString *bid = sender.accessibilityIdentifier;
+- (void)toggleStarForBundle:(NSString *)bid {
     if (!bid.length) return;
     BOOL wasStarred = JBSIsStarred(bid);
     JBSToggleStar(bid);
     // 新收进来的默认落在「常用」，之后可以长按 ★ 换分类。
     if (!wasStarred) JBSSetStarGroup(bid, 0);
     self.favorites = JBSStarredApps();
-    UIImage *image = [UIImage systemImageNamed:(wasStarred ? @"star" : @"star.fill")];
-    [sender setImage:image forState:UIControlStateNormal];
-    sender.tintColor = wasStarred ? UIColor.tertiaryLabelColor : UIColor.systemYellowColor;
     if (self.tabIndex < 3 && wasStarred) {
-        // 在收藏页取消收藏：把这一行轻轻去掉，不整表重绘。
-        NSInteger row = -1;
-        for (NSUInteger i = 0; i < self.rows.count; i++)
-            if ([self.rows[i][@"id"] isEqualToString:bid]) { row = (NSInteger)i; break; }
-        if (row >= 0) {
-            [self.rows removeObjectAtIndex:(NSUInteger)row];
-            [self.table deleteRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:row inSection:0]]
-                              withRowAnimation:UITableViewRowAnimationFade];
-            if (!self.rows.count) [self reloadRows];
-        }
+        // 在收藏页取消收藏：把这一条去掉再整体重排，网格列数变了也对得上。
+        NSMutableArray<NSDictionary *> *kept = [NSMutableArray array];
+        for (NSDictionary *r in self.rows)
+            if (![r[@"id"] isEqualToString:bid]) [kept addObject:r];
+        self.rows = kept;
+        if (!self.rows.count) { [self reloadRows]; return; }
+        [self.table reloadData];
+        return;
     }
+    [self reloadVisibleRows];
 }
 
-- (void)starLongPressed:(UILongPressGestureRecognizer *)g {
-    if (g.state != UIGestureRecognizerStateBegan) return;
-    NSString *bid = ((UIButton *)g.view).accessibilityIdentifier;
+- (void)showGroupMenuForBundle:(NSString *)bid {
     if (!bid.length) return;
     NSInteger current = JBSStarGroupOf(bid);
     __weak typeof(self) weak = self;
