@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.7.5";
+static NSString *const JBSBuildTag = @"0.7.6";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -105,6 +105,7 @@ void JBSTrace(NSString *step) {
 @interface JBSOverlayWindow : UIWindow
 @property(nonatomic,weak) id swipeOwner;      // JBSController
 @property(nonatomic) BOOL swipeEnabled;       // 切到别的应用全屏时关掉，别抢 Home 手势
+@property(nonatomic) BOOL jbsExitWanted;      // 分屏且开了"底部上滑退出"时为真
 @end
 @implementation JBSOverlayWindow {
     CGPoint _swipeStart;
@@ -112,7 +113,7 @@ void JBSTrace(NSString *step) {
 }
 // 手势会被 SpringBoard 的 Home 手势抢掉，sendEvent 是最后一道必经之路。
 - (void)sendEvent:(UIEvent *)event {
-    if (event.type == UIEventTypeTouches && self.swipeOwner && self.swipeEnabled) {
+    if (event.type == UIEventTypeTouches && self.swipeOwner && (self.swipeEnabled || self.jbsExitWanted)) {
         NSSet<UITouch *> *touches = [event allTouches];
         UITouch *touch = touches.count == 1 ? touches.anyObject : nil;
         if (touch) {
@@ -120,9 +121,9 @@ void JBSTrace(NSString *step) {
             CGFloat h = self.bounds.size.height;
             if (touch.phase == UITouchPhaseBegan) {
                 _swipeStart = p;
-                _swipeTracking = (p.y > h - 140);
+                _swipeTracking = (p.y > h - 150);
             } else if (touch.phase == UITouchPhaseMoved) {
-                if (_swipeTracking && p.y < _swipeStart.y - 26) {
+                if (_swipeTracking && p.y < _swipeStart.y - 24) {
                     _swipeTracking = NO;
                     [(id)self.swipeOwner performSelector:@selector(overlaySwipeUpExit)];
                 }
@@ -390,9 +391,11 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     UIView *bar=[[UIView alloc] initWithFrame:CGRectMake((pillW-3)/2, 9*scale, 3, pillH-18*scale)];
     bar.backgroundColor=[UIColor colorWithWhite:1 alpha:0.92];
     bar.layer.cornerRadius=2;
+    bar.tag=901;
     [pill addSubview:bar];
     [edge addSubview:pill];
     self.edgeHandle=pill;
+    [self layoutEdgeHandle];   // 以后统一按偏好重排，滑块改了立刻生效
     JBSStatus(@"窗口",[NSString stringWithFormat:@"新建 层=%.0f 场景=%@ 场景总数=%lu",
                      w.windowLevel, scene?@"有":@"无",
                      (unsigned long)UIApplication.sharedApplication.connectedScenes.count]);
@@ -495,6 +498,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     }
     [self ensureWindow];
     self.window.hidden=NO;
+    [self layoutEdgeHandle];   // 设置里改了短柄长度/左右边，这里立刻重排
     [self startPlaceTimer];
     [self placeLauncher];
     // 窗口刚建好时 scene 可能还没绑上，2 秒后再确认一次。
@@ -1269,6 +1273,40 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     self.homePill.hidden=YES;
     self.window.swipeEnabled=YES;
 }
+// 短柄长度：滑块改了要能立刻看到，所以每次都从偏好读，不在建窗时定死。
+- (CGFloat)shortHandleLength {
+    CGFloat len=140;
+    id v=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("ShortHandleLength"),
+                                                         CFSTR("com.jiboteng.split"));
+    if ([v respondsToSelector:@selector(doubleValue)]) len=[v doubleValue];
+    return JBSClamp(len,60,220);
+}
+
+- (void)layoutEdgeHandle {
+    UIView *hot=self.edgeHot;
+    if (!hot) return;
+    CGSize screen=self.window.bounds.size;
+    if (screen.width<40 || screen.height<40) return;
+    CGFloat scale=MIN(screen.width,screen.height)/844.0;
+    scale=MAX(0.9, MIN(1.25, scale));
+    id pref=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("SwipeEdgeRight"),
+                                                            CFSTR("com.jiboteng.split"));
+    BOOL right = pref ? [pref boolValue] : YES;
+    CGFloat len=[self shortHandleLength];
+    CGFloat hotW=44*scale, hotH=len*scale;
+    CGFloat cy=hot.center.y;
+    if (cy<60 || cy>screen.height-60) cy=[self swipeHandleY];
+    cy=JBSClamp(cy, 90, screen.height-150);
+    hot.frame=CGRectMake(right ? screen.width-hotW : 0, cy-hotH/2, hotW, hotH);
+    UIView *handle=self.edgeHandle;
+    if (!handle) return;
+    CGFloat pw=8*scale;
+    CGFloat ph=JBSClamp(len*0.5,44,110)*scale;   // 短柄本体跟着长度一起变，不然只有热区变了看不出来
+    handle.frame=CGRectMake(right ? hotW-pw-4 : 4, (hotH-ph)/2, pw, ph);
+    UIView *bar=[handle viewWithTag:901];
+    if (bar) bar.frame=CGRectMake((pw-3)/2, 9*scale, 3, MAX(8, ph-18*scale));
+}
+
 - (CGFloat)swipeHandleY {
     CGFloat h=self.window.bounds.size.height;
     id saved=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("SwipeEdgeY"),
@@ -1346,6 +1384,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         CGFloat pw=handle.bounds.size.width, ph=handle.bounds.size.height;
         handle.frame=CGRectMake(right ? hotW-pw-4 : 4, (hotH-ph)/2, pw, ph);
     }
+    (void)screen;
 }
 
 // 轻点短柄：直接呼出面板。
@@ -1401,12 +1440,13 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
 - (void)bottomSwipeExit:(UIPanGestureRecognizer *)g {
     if (g.state==UIGestureRecognizerStateBegan) { self.swipeExitFired=NO; return; }
     CGPoint t=[g translationInView:self.stage];
-    if (g.state==UIGestureRecognizerStateChanged || g.state==UIGestureRecognizerStateEnded) {
-        if (self.swipeExitFired) return;
-        if (t.y > -8) return;
-        self.swipeExitFired=YES;
-        [self exitImmediately];
-    }
+    if (g.state!=UIGestureRecognizerStateChanged && g.state!=UIGestureRecognizerStateEnded) return;
+    if (self.swipeExitFired) return;
+    // 上滑一点点就退；横向为主的拖动不算，别把横向滑动误判成退出。
+    if (t.y > -6) return;
+    if (fabs(t.x) > fabs(t.y) * 1.6) return;
+    self.swipeExitFired=YES;
+    [self exitImmediately];
 }
 
 /* 上滑退出挂在窗口上：pane 里的宿主 App 视图会把触摸吃掉，
@@ -1880,12 +1920,15 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
     BOOL swipeExit=CFPreferencesGetAppBooleanValue(CFSTR("BottomSwipeExit"),CFSTR("com.jiboteng.split"),NULL);
     BOOL showExitBar = swipeExit && !self.floating && (self.second!=nil || self.soloPane);
     self.exitHot.hidden = !showExitBar;
+    self.window.jbsExitWanted = showExitBar;
     if (showExitBar) {
         // 热区抬到系统 Home 手势之上，避免手势被系统抢走。
         CGFloat hotW=fmin(320,usable.w);
         // 只占最底下一小条，系统 Home 手势仍然优先，避免"上滑没反应又退不出去"。
-        self.exitHot.frame=CGRectMake(usable.x, bounds.h-130, usable.w, 130);
-        self.exitBar.frame=CGRectMake((hotW-120)/2, 130-26, 120, 5);
+        // 系统 Home 手势占着最底下 ~34pt，白条压在那里手指一放就被系统接管。
+        // 整条热区抬到离底 40–104pt，既不碰 Home 手势区，也在大拇指够得到的位置。
+        self.exitHot.frame=CGRectMake(usable.x, bounds.h-104, usable.w, 64);
+        self.exitBar.frame=CGRectMake((hotW-140)/2, 64-26, 140, 5);
         [self.stage bringSubviewToFront:self.exitHot];
     }
     if ([self.stage isKindOfClass:JBSStageView.class] && self.edgeHot) {

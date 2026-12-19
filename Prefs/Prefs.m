@@ -11,6 +11,108 @@
 // real Mach-O named by CFBundleExecutable, signed with ldid + entitlements
 // (the pattern 季伯归类's working panel uses). superclass stays undefined here
 // and resolves from the system Preferences framework at load time.
+// PSRadioGroupSpecifier 在这套 Preferences 里只画出标题、没有选项（实机反馈
+// "后面没有选项，不能选择"）。所以自己画一段分段控件：值直接写进插件偏好域，
+// 写完再发一次通知，SpringBoard 侧立刻能读到。
+@interface PSSpecifier : NSObject
+- (id)propertyForKey:(NSString *)key;
+@end
+
+@interface PSTableCell : UITableViewCell
+@property(nonatomic, retain) id specifier;
+- (id)initWithStyle:(UITableViewCellStyle)style
+    reuseIdentifier:(NSString *)reuseIdentifier
+          specifier:(id)specifier;
+- (void)refreshCellContentsWithSpecifier:(id)specifier;
+@end
+
+static NSString *JBSSegmentDomain(id specifier) {
+    NSString *domain=[specifier propertyForKey:@"defaults"];
+    return domain.length ? domain : @"com.jiboteng.split";
+}
+
+@interface JBSSegmentCell : PSTableCell
+@end
+
+@implementation JBSSegmentCell {
+    UISegmentedControl *_seg;
+    NSArray<NSNumber *> *_values;
+}
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style
+              reuseIdentifier:(NSString *)reuseIdentifier
+                    specifier:(id)specifier {
+    if ((self=[super initWithStyle:style reuseIdentifier:reuseIdentifier specifier:specifier])) {
+        self.selectionStyle=UITableViewCellSelectionStyleNone;
+        self.textLabel.hidden=YES;
+        self.detailTextLabel.hidden=YES;
+        _seg=[[UISegmentedControl alloc] initWithItems:@[]];
+        _seg.apportionsSegmentWidthsByContent=NO;
+        _seg.selectedSegmentIndex=UISegmentedControlNoSegment;
+        if (@available(iOS 13.0, *)) {
+            _seg.selectedSegmentTintColor=UIColor.systemBlueColor;
+        }
+        [_seg addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
+        [self.contentView addSubview:_seg];
+        [self refreshCellContentsWithSpecifier:specifier];
+    }
+    return self;
+}
+
+- (void)refreshCellContentsWithSpecifier:(id)specifier {
+    [super refreshCellContentsWithSpecifier:specifier];
+    NSArray *titles=[specifier propertyForKey:@"segmentTitles"];
+    NSArray *values=[specifier propertyForKey:@"segmentValues"];
+    _values=nil;
+    if ([values isKindOfClass:NSArray.class] && values.count) {
+        NSMutableArray<NSNumber *> *nums=[NSMutableArray array];
+        for (id v in values) [nums addObject:@([v integerValue])];
+        _values=nums;
+    }
+    if ([titles isKindOfClass:NSArray.class] && titles.count) {
+        [_seg removeAllSegments];
+        for (NSInteger i=(NSInteger)titles.count-1; i>=0; i--) {
+            NSString *t=titles[(NSUInteger)i];
+            [_seg insertSegmentWithTitle:([t isKindOfClass:NSString.class] ? t : @"")
+                                 atIndex:0 animated:NO];
+        }
+    }
+    NSString *key=[specifier propertyForKey:@"key"];
+    NSInteger current=[specifier propertyForKey:@"default"] ? [[specifier propertyForKey:@"default"] integerValue] : 0;
+    if (key.length) {
+        id saved=(__bridge_transfer id)CFPreferencesCopyAppValue((__bridge CFStringRef)key,
+                                                                 (__bridge CFStringRef)JBSSegmentDomain(specifier));
+        if (saved) current=[saved integerValue];
+    }
+    NSInteger idx=_values ? (NSInteger)[_values indexOfObject:@(current)] : current;
+    if (idx>=0 && idx<_seg.numberOfSegments) _seg.selectedSegmentIndex=idx;
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w=self.contentView.bounds.size.width, h=self.contentView.bounds.size.height;
+    if (w<60 || h<24) return;
+    _seg.frame=CGRectMake(16, floor((h-32)/2), w-32, 32);
+}
+
+- (void)segmentChanged:(UISegmentedControl *)seg {
+    id specifier=self.specifier;
+    NSString *key=[specifier propertyForKey:@"key"];
+    if (!key.length || !_values) return;
+    NSInteger idx=seg.selectedSegmentIndex;
+    if (idx<0 || idx>=(NSInteger)_values.count) return;
+    NSInteger value=[_values[(NSUInteger)idx] integerValue];
+    NSString *domain=JBSSegmentDomain(specifier);
+    CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)@(value),
+                             (__bridge CFStringRef)domain);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)domain);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("com.jiboteng.split/preferences"),NULL,NULL,true);
+}
+
+@end
+
 @interface JBSplitPrefsController : PSListController
 @end
 static NSBundle *panel;
