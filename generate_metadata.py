@@ -3,9 +3,9 @@ import base64, hashlib, plistlib, shutil
 p=Path(__file__).resolve().parent
 
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
-DEBIAN_VERSION='0.7.6'
-FILE_VERSION='0.7.6'
-BUNDLE_VERSION='41'
+DEBIAN_VERSION='0.7.7'
+FILE_VERSION='0.7.7'
+BUNDLE_VERSION='42'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
@@ -64,12 +64,16 @@ add_plist(BUNDLE_DIR+'/Root.plist',{'title':'季伯分屏','items':[
     dict(base,cell='PSSwitchCell',label='短柄放在右边缘（可长按切换）',key='SwipeEdgeRight',default=True),
 
     {'cell':'PSGroupCell','label':'打开面板时默认选中','footerText':'每次呼出面板时预先选中的模式；在面板里临时点别的卡片只对这一次生效。'},
-    dict(base,cell='JBSSegmentCell',key='DefaultMode',default=0,
-         segmentValues=[0,1,2],segmentTitles=['上下分屏','悬浮小窗','全屏打开']),
+    dict(base,cell='PSSwitchCell',label='上下分屏',key='DefaultMode',segmentValue=0,default=True),
+    dict(base,cell='PSSwitchCell',label='悬浮小窗',key='DefaultMode',segmentValue=1,default=False),
+    dict(base,cell='PSSwitchCell',label='全屏打开',key='DefaultMode',segmentValue=2,default=False),
 
     {'cell':'PSGroupCell','label':'面板每行显示几个应用','footerText':'1 个就是原来的横排列表；网格模式图标在上、名字在下，右上角小星可收藏，列数越多字越小。'},
-    dict(base,cell='JBSSegmentCell',key='GridColumns',default=1,
-         segmentValues=[1,2,3,4,5],segmentTitles=['1 个','2 个','3 个','4 个','5 个']),
+    dict(base,cell='PSSwitchCell',label='每行 1 个（原来的列表）',key='GridColumns',segmentValue=1,default=True),
+    dict(base,cell='PSSwitchCell',label='每行 2 个',key='GridColumns',segmentValue=2,default=False),
+    dict(base,cell='PSSwitchCell',label='每行 3 个',key='GridColumns',segmentValue=3,default=False),
+    dict(base,cell='PSSwitchCell',label='每行 4 个',key='GridColumns',segmentValue=4,default=False),
+    dict(base,cell='PSSwitchCell',label='每行 5 个',key='GridColumns',segmentValue=5,default=False),
 
     {'cell':'PSGroupCell','label':'短柄长度','footerText':'60–220，默认 140。太短不好抓，太长会挡内容。'},
     dict(base,cell='PSSliderCell',label='长度',key='ShortHandleLength',default=140,min=60,max=220),
@@ -122,6 +126,6 @@ def generate():
         f.write_bytes(plistlib.dumps(data,fmt=plistlib.FMT_XML,sort_keys=False))
     (p/'control').write_text(CONTROL)
     (p/'dist').mkdir(exist_ok=True)
-    print('Generated 0.7.6 metadata and icons; no packages installed.')
+    print('Generated 0.7.7 metadata and icons; no packages installed.')
 
 if __name__=='__main__': generate()

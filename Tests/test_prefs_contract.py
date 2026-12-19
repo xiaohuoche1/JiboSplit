@@ -36,16 +36,25 @@ ok(info['CFBundleExecutable']=='JBSplitPrefs','bundle declares its executable')
 ok(info['NSPrincipalClass']==e['detail']==m.PREFS_CLASS=='JBSplitPrefsController','class names consistent')
 ok(page['title']==e['label']=='季伯分屏','name consistent')
 ok('Name: 季伯分屏\n' in m.CONTROL,'package name exact')
-ok(m.DEBIAN_VERSION=='0.7.6' and m.FILE_VERSION=='0.7.6' and info['CFBundleVersion']=='41','release version')
+ok(m.DEBIAN_VERSION=='0.7.7' and m.FILE_VERSION=='0.7.7' and info['CFBundleVersion']=='42','release version')
 ok(e['icon']=='JBSplitIcon-v4.png','cache-busting unique icon name')
 ok('entrydir/name' in (p/'generate_metadata.py').read_text(),'icons in source dir and bundle')
 for asset,suffix,size,digest in m.ICONS:
     data=base64.b64decode((p/'Assets'/asset).read_bytes())
     ok(hashlib.sha256(data).hexdigest()==digest,asset+' untouched')
     ok(int.from_bytes(data[16:20],'big')==int.from_bytes(data[20:24],'big')==size,asset+' exact px')
-switches=[r for r in page['items'] if r.get('cell')=='PSSwitchCell']
+switches=[r for r in page['items'] if r.get('cell')=='PSSwitchCell' and 'segmentValue' not in r]
 switches={r['key']:r['default'] for r in switches}
 ok(switches=={'Enabled':False,'FullScreenRender':True,'CornerSwipe':True,'SwipeEdgeRight':True,'BottomSwipeExit':True,'DividerHidePill':False},'switch set/defaults')
+# 单选（默认模式/每行列数）用多行开关 + segmentValue 映射同一个 key
+radio=[r for r in page['items'] if r.get('cell')=='PSSwitchCell' and 'segmentValue' in r]
+ok(sorted((r['key'],r['segmentValue']) for r in radio)==
+   [('DefaultMode',0),('DefaultMode',1),('DefaultMode',2)]+
+   [('GridColumns',1),('GridColumns',2),('GridColumns',3),('GridColumns',4),('GridColumns',5)],
+   'radio rows map DefaultMode/GridColumns')
+ok(all(r.get('defaults')=='com.jiboteng.split' for r in radio),'radio rows share tweak domain')
+ok('readPreferenceValue:' in (p/'Prefs/Prefs.m').read_text() and
+   'setPreferenceValue:' in (p/'Prefs/Prefs.m').read_text(),'radio exclusivity implemented in controller')
 ok({r['action'] for r in page['items'] if r.get('cell')=='PSButtonCell'}=={'showSponsor','joinQQGroup','showGuide','showLog','clearCompat'},'support actions retained')
 ok('clearCompat' in src and 'NativeOnlyApps' in src,'compatibility records can be reset from settings')
 ok(not any(r.get('id')=='statusGroup' for r in page['items']),'runtime status group removed')

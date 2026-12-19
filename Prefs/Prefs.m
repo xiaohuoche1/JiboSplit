@@ -252,6 +252,53 @@ static void joinQQ(id object,SEL cmd) {
     }
     return existing;
 }
+// 这套 Preferences 连自定义 cell 类都不解析（实机只剩一行空白），所以单选改用
+// 多行 PSSwitchCell：每行带一个 segmentValue，读写都拦下来映射到同一个 key。
+- (NSInteger)segmentValueOf:(id)specifier {
+    id sv=[specifier propertyForKey:@"segmentValue"];
+    if (![sv respondsToSelector:@selector(integerValue)]) return NSIntegerMin;
+    return [sv integerValue];
+}
+
+- (NSString *)domainOf:(id)specifier {
+    NSString *domain=[specifier propertyForKey:@"defaults"];
+    return domain.length ? domain : @"com.jiboteng.split";
+}
+
+- (id)readPreferenceValue:(id)specifier {
+    NSInteger seg=[self segmentValueOf:specifier];
+    if (seg==NSIntegerMin) return [super readPreferenceValue:specifier];
+    NSString *key=[specifier propertyForKey:@"key"];
+    NSInteger current=seg;
+    id def=[specifier propertyForKey:@"default"];
+    if ([def respondsToSelector:@selector(integerValue)]) current=[def integerValue];
+    if (key.length) {
+        id saved=(__bridge_transfer id)CFPreferencesCopyAppValue((__bridge CFStringRef)key,
+                                                                 (__bridge CFStringRef)[self domainOf:specifier]);
+        if (saved) current=[saved integerValue];
+    }
+    return @(current==seg);
+}
+
+- (void)setPreferenceValue:(id)value specifier:(id)specifier {
+    NSInteger seg=[self segmentValueOf:specifier];
+    if (seg==NSIntegerMin) { [super setPreferenceValue:value specifier:specifier]; return; }
+    if (![value boolValue]) {
+        // 单选里"关掉当前项"没有意义，拨回去。
+        [self reloadSpecifier:specifier];
+        return;
+    }
+    NSString *key=[specifier propertyForKey:@"key"];
+    if (!key.length) return;
+    NSString *domain=[self domainOf:specifier];
+    CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)@(seg),
+                             (__bridge CFStringRef)domain);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)domain);
+    [self reloadSpecifiers];   // 同组其余几行跟着改
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("com.jiboteng.split/preferences"),NULL,NULL,true);
+}
+
 - (void)applyStatus {
     id group=[self specifierForID:@"statusGroup"];
     if (!group) return;

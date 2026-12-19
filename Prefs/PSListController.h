@@ -13,5 +13,9 @@
 // 状态区用：按 Root.plist 里的 id 取分组，再刷新它的 footerText。
 - (id)specifierForID:(NSString *)identifier;
 - (void)reloadSpecifier:(id)specifier;
+- (void)reloadSpecifiers;
+// 开关/滑块读写都走这两个：自定义"单选"就是靠它们把同一份偏好映射成多行开关。
+- (id)readPreferenceValue:(id)specifier;
+- (void)setPreferenceValue:(id)value specifier:(id)specifier;
 @end
 #endif

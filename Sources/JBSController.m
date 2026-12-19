@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.7.6";
+static NSString *const JBSBuildTag = @"0.7.7";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -212,6 +212,7 @@ void JBSTrace(NSString *step) {
 @property(nonatomic) BOOL recoveryFailed;
 @property(nonatomic) BOOL crashGuard;   // 上一次会话把桌面带崩过，未确认前不再自动重试
 @property(nonatomic) NSTimer *placeTimer;
+@property(nonatomic) CGFloat appliedHandleLen;   // 上次真正排进界面的短柄长度
 @property(nonatomic) BOOL launcherInHost;
 @property(nonatomic) BOOL keyboardRelay;
 @property(nonatomic) UIView *exitHot;    // 底部上滑退出的热区
@@ -456,7 +457,16 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
 /* 唯一目标是"按钮真的显示在桌面上"：优先挂到桌面正在显示的那个窗口（真实可见、
  * 一定参与合成），拿不到才退回自己的悬浮层。位置每 1.5 秒校准一次，
  * 这样在设置里刚拨开开关、随后退回桌面时按钮也会出现，不需要再注销。 */
+// 通知有可能没送到（Preferences 写盘时机/roothide 容器），所以定时器里再比一次。
+- (void)syncHandlePrefDrift {
+    if (!self.edgeHot) return;
+    CGFloat len=[self shortHandleLength];
+    if (fabs(len-self.appliedHandleLen)<0.5) return;
+    [self layoutEdgeHandle];
+}
+
 - (void)placeLauncher {
+    [self syncHandlePrefDrift];
     if (!self.window || !self.launcher) return;
     self.edgeHot.hidden = (self.stage != nil);
     // 桌面上不放任何按钮，呼出只走边缘短柄。
@@ -1298,6 +1308,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     if (cy<60 || cy>screen.height-60) cy=[self swipeHandleY];
     cy=JBSClamp(cy, 90, screen.height-150);
     hot.frame=CGRectMake(right ? screen.width-hotW : 0, cy-hotH/2, hotW, hotH);
+    self.appliedHandleLen=len;
     UIView *handle=self.edgeHandle;
     if (!handle) return;
     CGFloat pw=8*scale;
