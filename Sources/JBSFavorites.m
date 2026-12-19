@@ -218,8 +218,13 @@ NSArray<NSString *> *JBSNativeOnlyApps(void) {
  * 这不是黑名单：只影响"还没记录过"的第一次默认值，用户点「清空兼容性记录」
  * 会写 NativeSeedsMuted 把种子全部停掉，重新尝试放回窗口。 */
 static BOOL JBSIsSeededNativeOnly(NSString *bundleID) {
-    if ([bundleID isEqualToString:@"com.meituan.banma.crowdsource"]) return YES;
-    return NO;
+    // 实测在私有 scene 里必然把 SpringBoard 带崩或永远不出画面的应用，第一次就直连卡片。
+    // 抖音系是反注入 + 强校验 UIScene，托管一次桌面重启一次，不放窗口。
+    NSArray<NSString *> *seeds = @[@"com.meituan.banma.crowdsource",
+                                   @"com.ss.iphone.ugc.Aweme",   // 抖音
+                                   @"com.ss.iphone.ugc.lite",    // 抖音极速版
+                                   @"com.tencent.xin"];          // 微信
+    return [seeds containsObject:bundleID];
 }
 
 BOOL JBSIsNativeOnly(NSString *bundleID) {
