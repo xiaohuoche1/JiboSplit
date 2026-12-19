@@ -21,17 +21,21 @@ jobs:
       - uses: actions/checkout@v4
       - name: Apply 0.4.8 source changes
         run: |
-          set -euo pipefail
-          for d in .fix2 .fix3; do
-            if [ -d "$d" ]; then
-              for p in "$d"/*.patch; do
-                [ -e "$p" ] || continue
-                echo "--- applying $p"
-                patch -p1 --fuzz=0 --no-backup-if-mismatch < "$p"
-              done
-              rm -rf "$d"
-            fi
-          done
+          set -uo pipefail
+          mkdir -p dist
+          if [ -d .fix3 ]; then
+            for p in .fix3/*.patch; do
+              [ -e "$p" ] || continue
+              echo "--- applying $p"
+              patch -p1 --fuzz=0 --no-backup-if-mismatch < "$p" | tee -a dist/patch-apply.log
+              if [ ${PIPESTATUS[0]} -ne 0 ]; then
+                echo "::error::failed to apply $p"
+                ls -l "$p"; head -5 "$p" >> dist/patch-apply.log
+                exit 1
+              fi
+            done
+            rm -rf .fix3
+          fi
           grep -q "0.4.8" generate_metadata.py
       - name: Portable regressions and metadata
         run: |
@@ -72,9 +76,7 @@ jobs:
           rc=$?
           tail -120 dist/rootless-build.log > dist/rootless-build-tail.txt || true
           if [ $rc -ne 0 ]; then
-            grep -E "error:|fatal error|Error [0-9]|make(\[[0-9]+\])?: \*\*\*" dist/rootless-build.log \
-              > dist/rootless-errors.txt 2>/dev/null || true
-            echo "rootless make failed rc=$rc"
+            grep -E "error:|fatal error|Error [0-9]" dist/rootless-build.log > dist/rootless-errors.txt 2>/dev/null || true
             exit $rc
           fi
           python3 Tests/repack_deb.py rootless 2>&1 | tee dist/rootless-sealing.log
@@ -87,9 +89,7 @@ jobs:
           rc=$?
           tail -120 dist/roothide-build.log > dist/roothide-build-tail.txt || true
           if [ $rc -ne 0 ]; then
-            grep -E "error:|fatal error|Error [0-9]|make(\[[0-9]+\])?: \*\*\*" dist/roothide-build.log \
-              > dist/roothide-errors.txt 2>/dev/null || true
-            echo "roothide make failed rc=$rc"
+            grep -E "error:|fatal error|Error [0-9]" dist/roothide-build.log > dist/roothide-errors.txt 2>/dev/null || true
             exit $rc
           fi
           python3 Tests/repack_deb.py roothide 2>&1 | tee dist/roothide-sealing.log
@@ -100,7 +100,7 @@ jobs:
           set -uo pipefail
           cp README.md dist/ 2>/dev/null || true
           git rev-parse HEAD > dist/SOURCE_COMMIT 2>/dev/null || true
-          printf '%s\n' 'CI package checks passed. EXPERIMENTAL. No installation, scene hosting, touch, keyboard or recovery tested on a device. iOS 15.0-17.3.1 is a target, NOT validated compatibility.' > dist/STATUS.txt
+          printf '%s\n' 'CI package checks passed. EXPERIMENTAL. No device validation.' > dist/STATUS.txt
           (cd dist && shasum -a 256 JiboSplit_*.deb 2>/dev/null > SHA256SUMS) || true
       - uses: actions/upload-artifact@v4
         if: always()
