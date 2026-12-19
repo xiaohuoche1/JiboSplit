@@ -78,8 +78,6 @@ typedef NS_ENUM(NSInteger, JBSHostFailure) {
 @property(nonatomic) BOOL borrowed;
 // 卡片被点一下时回调：由控制器打开该应用的全屏并让位。
 @property(nonatomic, copy, nullable) void (^onResumeTap)(void);
-// 画面迟迟接不上时，面板里那颗「改用系统窗格」按钮的回调。
-@property(nonatomic, copy, nullable) void (^onSwitchToNative)(void);
 @property(nonatomic, readonly) NSInteger pid;   // 我们拉起/接管的进程号，用于一键结束
 // scene 是否已经真的出画面（contentState==2）。
 - (BOOL)sceneIsReady;
@@ -89,8 +87,6 @@ typedef NS_ENUM(NSInteger, JBSHostFailure) {
 - (NSInteger)contentLayerCount;
 // 空面板就重挂一次呈现器。
 - (void)reattachIfEmpty;
-// 画面真接上之后，把"等画面"的待机底和按钮撤掉。
-- (void)clearStandbyIfReady;
 // 按 scene 实际尺寸把画面铺满/等比缩放到面板里。
 - (void)fitPresentationView;
 // YES only after all owned native changes have been restored; NO is retryable.
