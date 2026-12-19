@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.5.0";
+static NSString *const JBSBuildTag = @"0.5.1";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -1701,6 +1701,8 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
             b.titleLabel.font=[UIFont systemFontOfSize:(bs<44?9.5:11) weight:UIFontWeightMedium];
             b.hidden=self.collapsed;
             [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+            // 横幅是不透明的黑条，四颗必须逐个提到横幅之上，漏一颗就会被整条盖掉。
+            [self.stage bringSubviewToFront:b];
         }
         [self.closeButton setTitle:@"关闭" forState:UIControlStateNormal];
         [self.closeButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
@@ -1713,9 +1715,7 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
         [self.fullButton setTitle:@"全屏" forState:UIControlStateNormal];
         [self.fullButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         self.fullButton.hidden=self.collapsed;
-        [self.stage bringSubviewToFront:self.fullButton];
-        [self.stage bringSubviewToFront:self.closeButton];
-        [self.stage bringSubviewToFront:self.swapButton];
+        [self.stage bringSubviewToFront:self.killButton];
         self.bar.enabled=NO;
     } else if (self.floating) {
         self.paneA.frame=cg(JBSUsableRect(bounds,flush));
