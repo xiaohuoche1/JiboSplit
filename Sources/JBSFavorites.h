@@ -22,6 +22,10 @@ void JBSToggleStar(NSString *bundleID);
 /* 崩过一次的应用：自动记下来，下次默认先问一句。
  * 记录带时间，超过 24 小时自动失效——以前是永久拉黑，一次误判就再也开不出来。 */
 NSArray<NSString *> *JBSRiskyApps(void);
+// 同一个应用把桌面带崩过几次（用于升级为原生窗格）。
+NSInteger JBSCrashCountForBundle(NSString *bundleID);
+void JBSBumpCrashCountForBundle(NSString *bundleID);
+void JBSClearCrashCountForBundle(NSString *bundleID);
 void JBSMarkRiskyApp(NSString *bundleID);
 void JBSClearRiskyApp(NSString *bundleID);
 

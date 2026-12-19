@@ -84,6 +84,8 @@ BOOL JBSProcessBelongsToBundle(pid_t pid, NSString *bundleID);
 // 卡片被点一下时回调：由控制器打开该应用的全屏并让位。
 @property(nonatomic, copy, nullable) void (^onResumeTap)(void);
 @property(nonatomic, readonly) NSInteger pid;   // 我们拉起/接管的进程号，用于一键结束
+// 目标应用进程是否还活着（被杀/自杀/崩溃后为 NO）。
+- (BOOL)processAlive;
 // scene 是否已经真的出画面（contentState==2）。
 - (BOOL)sceneIsReady;
 // 还没出画面时再推一次 frame+foreground。

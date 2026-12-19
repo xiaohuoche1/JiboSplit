@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.6.4";
+static NSString *const JBSBuildTag = @"0.6.5";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -515,12 +515,24 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     NSString *pending=JBSPendingStart();
     if (!pending.length) return;
     NSArray<NSString *> *parts=[pending componentsSeparatedByString:@"|"];
+    NSMutableArray<NSString *> *escalated=[NSMutableArray array];
     for (NSUInteger i = 0; i < MIN((NSUInteger)2, parts.count); i++) {
         NSString *bundle=parts[i];
-        if ([bundle isKindOfClass:NSString.class] && bundle.length) JBSMarkRiskyApp(bundle);
+        if (![bundle isKindOfClass:NSString.class] || !bundle.length) continue;
+        JBSMarkRiskyApp(bundle);
+        JBSBumpCrashCountForBundle(bundle);
+        // 同一个应用把桌面带崩两次，说明它在这条托管路上必然出事：
+        // 直接改成原生窗格（卡片 + 一键全屏），不再给它第三次机会。
+        if (JBSCrashCountForBundle(bundle) >= 2) {
+            JBSMarkNativeOnly(bundle);
+            [escalated addObject:JBSAppDisplayName(bundle)];
+        }
     }
     JBSSetPendingStart(nil);
-    JBSStatus(@"动作",@"上次启动把桌面带崩了，已记下这两个应用");
+    if (escalated.count)
+        JBSStatus(@"动作",[NSString stringWithFormat:@"%@ 多次带崩桌面，已改为卡片模式，不再尝试放进窗口", [escalated componentsJoinedByString:@"、"]]);
+    else
+        JBSStatus(@"动作",@"上次启动把桌面带崩了，已记下这两个应用");
 }
 
 - (void)showMenu {
@@ -1919,7 +1931,7 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
                    dispatch_get_main_queue(), ^{
         JBSHostedApp *h = weakHosted; typeof(self) self = weakSelf;
         if (!self || !h || !((h == self.first) || (h == self.second))) return;
-        if ([h sceneIsReady] && [h contentLayerCount] > 0) return;
+        if ([h sceneIsReady] && [h contentLayerCount] > 0) { JBSClearCrashCountForBundle(h.bundleID); return; }
         // 第一轮自动救：很多"scene 就绪但空"的情况重挂一次呈现器就活了。
         [h reassertForeground];
         [h reattachIfEmpty];
@@ -1930,6 +1942,19 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
             if ([h2 sceneIsReady] && [h2 contentLayerCount] > 0) return;
             NSString *name = JBSAppDisplayName(h2.bundleID);
             NSString *bundle = h2.bundleID;
+            // 进程自己已经没了：这条路上再折腾只会再崩一次桌面，直接降级。
+            if (![h2 processAlive]) {
+                JBSMarkNativeOnly(bundle);
+                JBSClearRiskyApp(bundle);
+                JBSStatus(@"动作",[NSString stringWithFormat:@"%@ 在窗口里起不来（进程已退出），已改为卡片模式", name]);
+                [s2 stopSession];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.25*NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    typeof(self) s3 = weakSelf; if (!s3) return;
+                    [s3 startFirst:bundle second:nil floating:YES];
+                });
+                return;
+            }
             [JBSNotice showIn:s2.window.rootViewController.view
                         title:@"这个 App 的画面没接上"
                       message:[NSString stringWithFormat:@"%@ 已经在窗口里跑起来了，但它自己的界面没有接上我们这个窗口（强校验应用常见）。\n\n选「改用原生窗格」之后，这个应用会由系统正规全屏启动、再缩进窗口，下次直接这样打开，不再反复卡在这里。", name]

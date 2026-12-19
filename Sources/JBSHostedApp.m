@@ -504,16 +504,25 @@ BOOL JBSProcessBelongsToBundle(pid_t pid, NSString *bundleID) {
             if ([app respondsToSelector:launch])
                 ((void (*)(id, SEL, id, BOOL))objc_msgSend)(app, launch, self.bundleID, NO);
         }
-        handle = [self waitForHandle:predicate timeout:6.0];
-        // 进程刚起来时还要初始化一下才能接 scene 请求，只留很短的缓冲。
-        if (handle) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.12]];
+        // 最多等 0.45 秒，拿不到也放行：scene 的 clientIdentity 用 identity 就够，
+        // 应用进程起来后 FrontBoard 会自己把 workspace 接上来。
+        // 以前这里死等 6 秒，冷启动慢的应用（高德地图这类）会把 SpringBoard 主线程
+        // 长时间占住，叠加启动事务直接吃看门狗超时 —— 表现就是"一开就注销"。
+        handle = [self waitForHandle:predicate timeout:0.45];
     }
-    if (!handle)
-        return [NSString stringWithFormat:@"拉起应用进程 失败：系统没有为该应用建立进程（%@）。请先手动打开一次再试。", self.bundleID];
-    self.processHandle = handle;
     self.processIdentity = identity;
-    self.pid = ((int (*)(id, SEL))objc_msgSend)(handle, NSSelectorFromString(@"pid"));
+    if (handle) {
+        self.processHandle = handle;
+        self.pid = ((int (*)(id, SEL))objc_msgSend)(handle, NSSelectorFromString(@"pid"));
+    }
     return nil;
+}
+
+// 进程还活着吗。pid 拿不到时返回 YES（不知道就别乱判死）。
+- (BOOL)processAlive {
+    if (self.borrowed) return YES;
+    if (self.pid <= 0) return YES;
+    return kill((pid_t)self.pid, 0) == 0;
 }
 
 // 面板一选完应用就调用：两个应用的进程会并行启动，建 scene 时直接命中。
@@ -543,8 +552,15 @@ BOOL JBSProcessBelongsToBundle(pid_t pid, NSString *bundleID) {
 
         step = @"登记进程";
         id manager = JBSObj((id)NSClassFromString(@"FBProcessManager"), @"sharedInstance");
-        NSData *token = JBSStructReturn(handle, @"auditToken");
-        if (manager && token) JBSCallWithStruct(manager, @"registerProcessForAuditToken:", token);
+        // 只在系统还不认识这个进程时登记。对已登记的进程重复 register，
+        // FrontBoard 会认为状态非法，历史上是拿桌面一起赔的。
+        BOOL alreadyKnown = NO;
+        if (manager && self.pid > 0 && [manager respondsToSelector:NSSelectorFromString(@"processForPID:")]) {
+            id known = ((id (*)(id, SEL, int))objc_msgSend)(manager, NSSelectorFromString(@"processForPID:"), (int)self.pid);
+            alreadyKnown = (known != nil);
+        }
+        NSData *token = handle ? JBSStructReturn(handle, @"auditToken") : nil;
+        if (manager && token && !alreadyKnown) JBSCallWithStruct(manager, @"registerProcessForAuditToken:", token);
 
         step = @"构造 scene 定义";
         // scene 标识必须每次唯一：旧版固定写成 "sceneID:<bundle>-jibo"，销毁后重建
@@ -579,16 +595,15 @@ BOOL JBSProcessBelongsToBundle(pid_t pid, NSString *bundleID) {
         CGRect pane = self.paneFrame.size.width > 1 ? self.paneFrame : CGRectMake(0, 0, UIScreen.mainScreen.bounds.size.width,
                                                                                  UIScreen.mainScreen.bounds.size.height * 0.5);
         @try {
+            // 只推必需键。level / canShowAlerts / persistenceIdentifier 这些
+            // 都是 FrontBoard 的私有开关，值不合法时断言直接落在 SpringBoard 里。
             [settings setValue:@(YES) forKey:@"foreground"];
-            [settings setValue:@(YES) forKey:@"canShowAlerts"];
-            [settings setValue:@(self.sceneLevel > 0 ? self.sceneLevel : 1) forKey:@"level"];
             [settings setValue:@(0) forKey:@"statusBarDisabled"];
             [settings setValue:@(UIInterfaceOrientationPortrait) forKey:@"interfaceOrientation"];
             CGRect render = [self renderFrameForPane:pane];
             [settings setValue:[NSValue valueWithCGRect:render] forKey:@"frame"];
             [settings setValue:[NSValue valueWithUIEdgeInsets:UIEdgeInsetsZero] forKey:@"safeAreaInsetsPortrait"];
             [settings setValue:[NSValue valueWithUIEdgeInsets:UIEdgeInsetsZero] forKey:@"peripheryInsets"];
-            [settings setValue:NSUUID.UUID.UUIDString forKey:@"persistenceIdentifier"];
             id display = [UIScreen.mainScreen respondsToSelector:NSSelectorFromString(@"displayConfiguration")]
                 ? JBSObj(UIScreen.mainScreen, @"displayConfiguration") : nil;
             if (display) [settings setValue:display forKey:@"displayConfiguration"];

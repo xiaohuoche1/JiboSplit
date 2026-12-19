@@ -150,6 +150,41 @@ NSArray<NSString *> *JBSRiskyApps(void) {
     }
     return result;
 }
+static NSString *const JBSFavCrashKey=@"CrashCounts";
+
+static NSMutableDictionary<NSString *, NSNumber *> *JBSCrashMap(void) {
+    NSMutableDictionary *map=[NSMutableDictionary dictionary];
+    id raw=(__bridge_transfer id)CFPreferencesCopyAppValue((__bridge CFStringRef)JBSFavCrashKey,
+                                                          CFSTR("com.jiboteng.split"));
+    if ([raw isKindOfClass:NSDictionary.class]) {
+        for (id key in raw)
+            if ([key isKindOfClass:NSString.class] && [raw[key] isKindOfClass:NSNumber.class])
+                map[key]=raw[key];
+    }
+    return map;
+}
+NSInteger JBSCrashCountForBundle(NSString *bundleID) {
+    if (!bundleID.length) return 0;
+    return [JBSCrashMap()[bundleID] integerValue];
+}
+void JBSBumpCrashCountForBundle(NSString *bundleID) {
+    if (!bundleID.length) return;
+    NSMutableDictionary *map=JBSCrashMap();
+    map[bundleID]=@([map[bundleID] integerValue]+1);
+    // 只记最近 12 个，别让它无限长。
+    while (map.count>12) [map removeObjectForKey:map.allKeys.firstObject];
+    CFPreferencesSetAppValue((__bridge CFStringRef)JBSFavCrashKey,
+                             (__bridge CFPropertyListRef)map, CFSTR("com.jiboteng.split"));
+}
+void JBSClearCrashCountForBundle(NSString *bundleID) {
+    if (!bundleID.length) return;
+    NSMutableDictionary *map=JBSCrashMap();
+    if (!map[bundleID]) return;
+    [map removeObjectForKey:bundleID];
+    CFPreferencesSetAppValue((__bridge CFStringRef)JBSFavCrashKey,
+                             (__bridge CFPropertyListRef)map, CFSTR("com.jiboteng.split"));
+}
+
 void JBSMarkRiskyApp(NSString *bundleID) {
     if (!bundleID.length) return;
     NSMutableArray *list=[NSMutableArray array];
@@ -211,6 +246,7 @@ void JBSClearNativeOnly(NSString *bundleID) {
     JBSSetPrefArray(JBSFavNativeKey, list);
 }
 void JBSClearAllCompatibilityRecords(void) {
+    CFPreferencesSetAppValue((__bridge CFStringRef)JBSFavCrashKey, (__bridge CFPropertyListRef)@{}, CFSTR("com.jiboteng.split"));
     JBSSetPrefArray(JBSFavNativeKey, @[]);
     JBSSetPrefArray(JBSFavRiskyKey, @[]);
     // 用户按"清空"就是要全部重新试：连种子一起停掉。
