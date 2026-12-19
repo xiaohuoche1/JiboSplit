@@ -19,7 +19,7 @@ jobs:
       HOMEBREW_NO_ANALYTICS: 1
     steps:
       - uses: actions/checkout@v4
-      - name: Apply 0.4.8 source changes
+      - name: Apply 0.4.7 source changes
         run: |
           set -uo pipefail
           mkdir -p dist
@@ -30,13 +30,13 @@ jobs:
               patch -p1 --fuzz=0 --no-backup-if-mismatch < "$p" | tee -a dist/patch-apply.log
               if [ ${PIPESTATUS[0]} -ne 0 ]; then
                 echo "::error::failed to apply $p"
-                ls -l "$p"; head -5 "$p" >> dist/patch-apply.log
+                head -8 "$p" >> dist/patch-apply.log
                 exit 1
               fi
             done
             rm -rf .fix3
           fi
-          grep -q "0.4.8" generate_metadata.py
+          grep -q "0.4.7" generate_metadata.py
       - name: Portable regressions and metadata
         run: |
           set -euo pipefail
@@ -80,7 +80,7 @@ jobs:
             exit $rc
           fi
           python3 Tests/repack_deb.py rootless 2>&1 | tee dist/rootless-sealing.log
-          python3 Tests/verify_deb.py dist/JiboSplit_0.4.8_rootless.deb rootless 2>&1 | tee dist/rootless-verification.log
+          python3 Tests/verify_deb.py dist/JiboSplit_0.4.7_rootless.deb rootless 2>&1 | tee dist/rootless-verification.log
       - name: Requested roothide build
         run: |
           set -uo pipefail
@@ -93,7 +93,7 @@ jobs:
             exit $rc
           fi
           python3 Tests/repack_deb.py roothide 2>&1 | tee dist/roothide-sealing.log
-          python3 Tests/verify_deb.py dist/JiboSplit_0.4.8_roothide.deb roothide 2>&1 | tee dist/roothide-verification.log
+          python3 Tests/verify_deb.py dist/JiboSplit_0.4.7_roothide.deb roothide 2>&1 | tee dist/roothide-verification.log
       - name: Source and honest status
         if: always()
         run: |
