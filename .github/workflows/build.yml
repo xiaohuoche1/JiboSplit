@@ -19,17 +19,20 @@ jobs:
       HOMEBREW_NO_ANALYTICS: 1
     steps:
       - uses: actions/checkout@v4
-      - name: Apply 0.4.7 source changes
+      - name: Apply 0.4.8 source changes
         run: |
           set -euo pipefail
-          if [ -d .fix2 ]; then
-            for p in .fix2/*.patch; do
-              echo "--- applying $p"
-              patch -p1 --fuzz=0 --no-backup-if-mismatch < "$p"
-            done
-            rm -rf .fix2
-          fi
-          grep -q "0.4.7" generate_metadata.py
+          for d in .fix2 .fix3; do
+            if [ -d "$d" ]; then
+              for p in "$d"/*.patch; do
+                [ -e "$p" ] || continue
+                echo "--- applying $p"
+                patch -p1 --fuzz=0 --no-backup-if-mismatch < "$p"
+              done
+              rm -rf "$d"
+            fi
+          done
+          grep -q "0.4.8" generate_metadata.py
       - name: Portable regressions and metadata
         run: |
           set -euo pipefail
@@ -61,7 +64,6 @@ jobs:
           ln -sfn "$SDK_PATH" "$THEOS/sdks/iPhoneOS${SDK_VER}.sdk"
           echo "THEOS=$THEOS" >> "$GITHUB_ENV"
           { sw_vers; xcodebuild -version; xcrun clang --version; echo "SDK $SDK_VER"; git -C "$THEOS" rev-parse HEAD; } | tee dist/toolchain.txt
-      # 编译失败也要把错误摘要抄进 dist/，方便凭 artifact 内容定位。
       - name: Requested rootless build
         run: |
           set -uo pipefail
@@ -76,7 +78,7 @@ jobs:
             exit $rc
           fi
           python3 Tests/repack_deb.py rootless 2>&1 | tee dist/rootless-sealing.log
-          python3 Tests/verify_deb.py dist/JiboSplit_0.4.7_rootless.deb rootless 2>&1 | tee dist/rootless-verification.log
+          python3 Tests/verify_deb.py dist/JiboSplit_0.4.8_rootless.deb rootless 2>&1 | tee dist/rootless-verification.log
       - name: Requested roothide build
         run: |
           set -uo pipefail
@@ -91,7 +93,7 @@ jobs:
             exit $rc
           fi
           python3 Tests/repack_deb.py roothide 2>&1 | tee dist/roothide-sealing.log
-          python3 Tests/verify_deb.py dist/JiboSplit_0.4.7_roothide.deb roothide 2>&1 | tee dist/roothide-verification.log
+          python3 Tests/verify_deb.py dist/JiboSplit_0.4.8_roothide.deb roothide 2>&1 | tee dist/roothide-verification.log
       - name: Source and honest status
         if: always()
         run: |
