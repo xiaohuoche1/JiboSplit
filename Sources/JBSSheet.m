@@ -176,21 +176,21 @@
         _rim = [CAGradientLayer layer];
         _rim.startPoint = CGPointMake(0, 0);
         _rim.endPoint = CGPointMake(1, 1);
-        _rim.colors = @[(id)[UIColor colorWithWhite:1 alpha:0.95].CGColor,
-                        (id)[UIColor colorWithWhite:1 alpha:0.16].CGColor,
-                        (id)[UIColor colorWithWhite:1 alpha:0.72].CGColor];
+        _rim.colors = @[(id)[UIColor colorWithWhite:1 alpha:1.0].CGColor,
+                        (id)[UIColor colorWithWhite:1 alpha:0.10].CGColor,
+                        (id)[UIColor colorWithWhite:1 alpha:0.62].CGColor];
         _rimMask = [CAShapeLayer layer];
         _rimMask.fillColor = UIColor.clearColor.CGColor;
         _rimMask.strokeColor = UIColor.whiteColor.CGColor;
-        _rimMask.lineWidth = 1.6;
+        _rimMask.lineWidth = 2.0;
         _rim.mask = _rimMask;
         [self.layer addSublayer:_rim];
 
         _sheen = [CAGradientLayer layer];
-        _sheen.colors = @[(id)[UIColor colorWithWhite:1 alpha:0.55].CGColor,
-                          (id)[UIColor colorWithWhite:1 alpha:0.10].CGColor,
+        _sheen.colors = @[(id)[UIColor colorWithWhite:1 alpha:0.62].CGColor,
+                          (id)[UIColor colorWithWhite:1 alpha:0.12].CGColor,
                           (id)[UIColor colorWithWhite:1 alpha:0].CGColor];
-        _sheen.locations = @[@0, @0.45, @1];
+        _sheen.locations = @[@0, @0.42, @1];
         _sheen.hidden = YES;
         [self.layer addSublayer:_sheen];
     }
@@ -228,11 +228,83 @@
     UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(bounds, 0.8, 0.8)
                                                    cornerRadius:MAX(0, r - 0.8)];
     _rimMask.path = path.CGPath;
-    _sheen.frame = CGRectMake(0, 0, bounds.size.width, MIN(bounds.size.height, 130));
+    _sheen.frame = CGRectMake(0, 0, bounds.size.width, MIN(bounds.size.height, 160));
     _sheen.cornerRadius = r;
     _sheen.cornerCurve = kCACornerCurveContinuous;
     [CATransaction commit];
 }
+@end
+
+
+/* ==================== 应用行 ====================
+ * 原来用系统 cell 的 textLabel / imageView / accessoryView，行背板宽度按
+ * cellForRow 那一刻的 bounds 算，拿到的常常是估算宽度 —— 于是玻璃片右侧
+ * 留出一大块空白，星标孤零零挂在外面。现在整行自己排：玻璃片铺满，
+ * 图标 / 名字 / 星标在 layoutSubviews 里按真实宽度重新居中对齐。
+ */
+@interface JBSAppRowCell : UITableViewCell
+@property(nonatomic, readonly) JBSGlassPane *rowCard;
+@property(nonatomic, readonly) UIImageView *appIcon;
+@property(nonatomic, readonly) UILabel *nameLabel;
+@property(nonatomic, readonly) UIButton *starButton;
+@end
+
+@implementation JBSAppRowCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
+        self.backgroundColor = UIColor.clearColor;
+        self.contentView.backgroundColor = UIColor.clearColor;
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        self.textLabel.hidden = YES;
+        self.imageView.hidden = YES;
+
+        _rowCard = [JBSGlassPane new];
+        _rowCard.glassRadius = 16;
+        _rowCard.userInteractionEnabled = NO;
+        _rowCard.layer.cornerRadius = 16;
+        _rowCard.layer.cornerCurve = kCACornerCurveContinuous;
+        _rowCard.layer.shadowColor = UIColor.blackColor.CGColor;
+        _rowCard.layer.shadowOpacity = 0.06;
+        _rowCard.layer.shadowRadius = 7;
+        _rowCard.layer.shadowOffset = CGSizeMake(0, 3);
+        [self.contentView addSubview:_rowCard];
+
+        _appIcon = [UIImageView new];
+        _appIcon.contentMode = UIViewContentModeScaleAspectFit;
+        _appIcon.layer.cornerRadius = 8;
+        _appIcon.layer.cornerCurve = kCACornerCurveContinuous;
+        _appIcon.clipsToBounds = YES;
+        [self.contentView addSubview:_appIcon];
+
+        _nameLabel = [UILabel new];
+        _nameLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightRegular];
+        _nameLabel.textColor = UIColor.labelColor;
+        [self.contentView addSubview:_nameLabel];
+
+        _starButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _starButton.layer.cornerRadius = 17;
+        _starButton.layer.cornerCurve = kCACornerCurveContinuous;
+        [self.contentView addSubview:_starButton];
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = self.contentView.bounds.size.width;
+    CGFloat h = self.contentView.bounds.size.height;
+    if (w < 40 || h < 20) return;
+    _rowCard.frame = CGRectMake(2, 2, w - 4, h - 4);
+    CGFloat iconSide = 30;
+    _appIcon.frame = CGRectMake(16, floor((h - iconSide) / 2), iconSide, iconSide);
+    CGFloat starSide = 34;
+    _starButton.frame = CGRectMake(w - 12 - starSide, floor((h - starSide) / 2), starSide, starSide);
+    CGFloat textX = CGRectGetMaxX(_appIcon.frame) + 12;
+    CGFloat textW = MAX(1, CGRectGetMinX(_starButton.frame) - 10 - textX);
+    _nameLabel.frame = CGRectMake(textX, 0, textW, h);
+}
+
 @end
 
 @interface JBSSplitSheet () <UITableViewDataSource, UITableViewDelegate>
@@ -348,15 +420,15 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     JBSGlassPane *cardPane = [JBSGlassPane new];
     cardPane.glassRadius = 28;
     cardPane.topSheen = YES;
-    [cardPane setGlassColors:@[[UIColor colorWithWhite:0.995 alpha:1],
-                               [UIColor colorWithWhite:0.955 alpha:1],
-                               [UIColor colorWithWhite:0.93 alpha:1]]];
+    [cardPane setGlassColors:@[[UIColor colorWithRed:0.995 green:1.0 blue:1.0 alpha:1],
+                               [UIColor colorWithRed:0.945 green:0.955 blue:0.985 alpha:1],
+                               [UIColor colorWithRed:0.90 green:0.915 blue:0.955 alpha:1]]];
     cardPane.layer.cornerRadius = 28;
     cardPane.layer.cornerCurve = kCACornerCurveContinuous;
     cardPane.layer.shadowColor = UIColor.blackColor.CGColor;
-    cardPane.layer.shadowOpacity = 0.20;
-    cardPane.layer.shadowRadius = 30;
-    cardPane.layer.shadowOffset = CGSizeMake(0, 14);
+    cardPane.layer.shadowOpacity = 0.24;
+    cardPane.layer.shadowRadius = 34;
+    cardPane.layer.shadowOffset = CGSizeMake(0, 18);
     self.card = cardPane;
     [self addSubview:self.card];
 
@@ -416,8 +488,8 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 
     JBSGlassPane *tabPane = [JBSGlassPane new];
     tabPane.glassRadius = 17;
-    [tabPane setGlassColors:@[[UIColor colorWithWhite:0.94 alpha:1],
-                              [UIColor colorWithWhite:0.90 alpha:1]]];
+    [tabPane setGlassColors:@[[UIColor colorWithRed:0.955 green:0.965 blue:0.99 alpha:1],
+                              [UIColor colorWithRed:0.885 green:0.90 blue:0.935 alpha:1]]];
     tabPane.layer.cornerRadius = 17;
     tabPane.layer.cornerCurve = kCACornerCurveContinuous;
     self.tabPill = tabPane;
@@ -592,8 +664,9 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     JBSGlassPane *tile = [JBSGlassPane new];
     tile.glassRadius = 22;
     tile.topSheen = YES;
-    [tile setGlassColors:@[[UIColor colorWithWhite:0.995 alpha:1],
-                           [UIColor colorWithWhite:0.93 alpha:1]]];
+    [tile setGlassColors:@[[UIColor colorWithRed:1.0 green:1.0 blue:1.0 alpha:1],
+                           [UIColor colorWithRed:0.93 green:0.94 blue:0.97 alpha:1],
+                           [UIColor colorWithRed:0.885 green:0.90 blue:0.94 alpha:1]]];
     tile.layer.cornerRadius = 22;
     tile.layer.cornerCurve = kCACornerCurveContinuous;
     tile.layer.borderWidth = 1;
@@ -786,33 +859,14 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     static NSString *reuse = @"jbs-sheet-app";
-    UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:reuse];
+    JBSAppRowCell *cell = (JBSAppRowCell *)[tv dequeueReusableCellWithIdentifier:reuse];
     if (!cell) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuse];
-        cell.backgroundColor = UIColor.clearColor;
-        cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightRegular];
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        // 每行一片玻璃：圆角、细高光边，行间靠留白分开。
-        JBSGlassPane *rowCard = [JBSGlassPane new];
-        rowCard.tag = 900;
-        rowCard.userInteractionEnabled = NO;
-        rowCard.glassRadius = 14;
-        [rowCard setGlassColors:@[[UIColor colorWithWhite:0.995 alpha:1],
-                                  [UIColor colorWithWhite:0.945 alpha:1]]];
-        rowCard.layer.cornerRadius = 14;
-        rowCard.layer.cornerCurve = kCACornerCurveContinuous;
-        [cell.contentView insertSubview:rowCard atIndex:0];
-        UIButton *star = [UIButton buttonWithType:UIButtonTypeSystem];
-        star.tag = 500;
-        star.frame = CGRectMake(0, 0, 34, 34);
-        star.backgroundColor = [UIColor colorWithRed:1.0 green:0.80 blue:0.24 alpha:0.16];
-        star.layer.cornerRadius = 17;
-        [star addTarget:self action:@selector(starTapped:) forControlEvents:UIControlEventTouchUpInside];
+        cell = [[JBSAppRowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuse];
+        [cell.starButton addTarget:self action:@selector(starTapped:) forControlEvents:UIControlEventTouchUpInside];
         UILongPressGestureRecognizer *hold =
             [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(starLongPressed:)];
         hold.minimumPressDuration = 0.45;
-        [star addGestureRecognizer:hold];
-        cell.accessoryView = star;
+        [cell.starButton addGestureRecognizer:hold];
     }
     NSDictionary *app = self.rows[(NSUInteger)ip.row];
     NSString *bid = app[@"id"];
@@ -820,31 +874,20 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     BOOL risky = [self.riskySet containsObject:bid];
     NSString *name = app[@"name"];
     if (risky) name = [name stringByAppendingString:@" ⚠"];
-    cell.textLabel.text = name;
-    cell.textLabel.textColor = chosen ? UIColor.systemBlueColor : UIColor.labelColor;
-    cell.textLabel.font = [UIFont systemFontOfSize:15 weight:(chosen ? UIFontWeightSemibold : UIFontWeightRegular)];
-    UIView *rowCard = [cell.contentView viewWithTag:900];
-    rowCard.frame = CGRectMake(4, 3, cell.bounds.size.width - 8, cell.bounds.size.height - 6);
-    if ([rowCard isKindOfClass:JBSGlassPane.class]) {
-        [(JBSGlassPane *)rowCard setGlassColors:chosen
-            ? @[[UIColor.systemBlueColor colorWithAlphaComponent:0.22],
-                [UIColor.systemBlueColor colorWithAlphaComponent:0.12]]
-            : @[[UIColor colorWithWhite:0.995 alpha:1],
-                [UIColor colorWithWhite:0.945 alpha:1]]];
-    }
-    rowCard.layer.borderColor = chosen ? [UIColor.systemBlueColor colorWithAlphaComponent:0.55].CGColor
-                                       : UIColor.clearColor.CGColor;
-    // 选中行左边缘一条蓝条，一眼看出选没选上。
-    UIView *bar = [cell.contentView viewWithTag:701];
-    if (!bar) {
-        bar = [[UIView alloc] initWithFrame:CGRectMake(0, 8, 3, 32)];
-        bar.tag = 701;
-        bar.backgroundColor = UIColor.systemBlueColor;
-        bar.layer.cornerRadius = 1.5;
-        bar.userInteractionEnabled = NO;
-        [cell.contentView addSubview:bar];
-    }
-    bar.hidden = YES;   // 玻璃行里不需要左边缘蓝条了，选中靠整行泛蓝
+
+    cell.nameLabel.text = name;
+    cell.nameLabel.textColor = chosen ? UIColor.systemBlueColor : UIColor.labelColor;
+    cell.nameLabel.font = [UIFont systemFontOfSize:15 weight:(chosen ? UIFontWeightSemibold : UIFontWeightRegular)];
+
+    [cell.rowCard setGlassColors:chosen
+        ? @[[UIColor.systemBlueColor colorWithAlphaComponent:0.24],
+            [UIColor.systemBlueColor colorWithAlphaComponent:0.13]]
+        : @[[UIColor colorWithWhite:0.995 alpha:1],
+            [UIColor colorWithWhite:0.935 alpha:1],
+            [UIColor colorWithWhite:0.90 alpha:1]]];
+    cell.rowCard.layer.borderColor = chosen ? [UIColor.systemBlueColor colorWithAlphaComponent:0.5].CGColor
+                                            : UIColor.clearColor.CGColor;
+    cell.rowCard.layer.borderWidth = 1;
 
     UIImage *icon = self.iconCache[bid];
     if (!icon) {
@@ -858,18 +901,17 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
         UIGraphicsEndImageContext();
         if (scaled) icon = scaled;
     }
-    cell.imageView.image = icon;
-    cell.imageView.layer.cornerRadius = 8;
-    cell.imageView.layer.cornerCurve = kCACornerCurveContinuous;
-    cell.imageView.clipsToBounds = YES;
+    cell.appIcon.image = icon;
 
     BOOL starred = JBSIsStarred(bid);
-    UIButton *star = (UIButton *)cell.accessoryView;
-    [star setImage:[UIImage systemImageNamed:(starred ? @"star.fill" : @"star")] forState:UIControlStateNormal];
-    star.tintColor = starred ? UIColor.systemOrangeColor : UIColor.tertiaryLabelColor;
-    star.backgroundColor = starred ? [UIColor colorWithRed:1.0 green:0.74 blue:0.18 alpha:0.28]
-                                   : [UIColor colorWithWhite:1 alpha:0.35];
-    star.accessibilityIdentifier = bid;   // 点击时靠这个拿 bundle id
+    [cell.starButton setImage:[UIImage systemImageNamed:(starred ? @"star.fill" : @"star")]
+                     forState:UIControlStateNormal];
+    cell.starButton.tintColor = starred ? [UIColor colorWithRed:0.94 green:0.62 blue:0.06 alpha:1]
+                                        : UIColor.tertiaryLabelColor;
+    cell.starButton.backgroundColor = starred ? [UIColor colorWithRed:1.0 green:0.80 blue:0.24 alpha:0.30]
+                                              : [UIColor colorWithWhite:0.5 alpha:0.08];
+    cell.starButton.accessibilityIdentifier = bid;   // 点击时靠这个拿 bundle id
+    [cell setNeedsLayout];
     return cell;
 }
 
@@ -1002,8 +1044,9 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
             [(JBSGlassPane *)tile setGlassColors:selected
                 ? @[[UIColor.systemBlueColor colorWithAlphaComponent:0.22],
                     [UIColor.systemBlueColor colorWithAlphaComponent:0.12]]
-                : @[[UIColor colorWithWhite:0.995 alpha:1],
-                    [UIColor colorWithWhite:0.93 alpha:1]]];
+                : @[[UIColor colorWithRed:1.0 green:1.0 blue:1.0 alpha:1],
+                    [UIColor colorWithRed:0.93 green:0.94 blue:0.97 alpha:1],
+                    [UIColor colorWithRed:0.885 green:0.90 blue:0.94 alpha:1]]];
         }
         tile.layer.borderColor = selected ? accent.CGColor : [UIColor colorWithWhite:0 alpha:0.05].CGColor;
         tile.layer.borderWidth = selected ? 1.8 : 1;
