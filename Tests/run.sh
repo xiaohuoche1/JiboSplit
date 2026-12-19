@@ -2,8 +2,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 CC=${CC:-clang}
-# -Wno-newline-eof: some editors/tools strip the final newline when a file is
-# saved through the GitHub API; that must not turn into a -Werror build break.
+# -Wno-newline-eof：文件末尾换行在经由 GitHub API 保存时可能被吞掉，
+# 不该因此把 -Werror 变成构建失败。
 CFLAGS="-std=c11 -Wall -Wextra -Werror -pedantic -Wno-newline-eof"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
