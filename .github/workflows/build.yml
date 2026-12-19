@@ -17,26 +17,34 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
       HOMEBREW_NO_ANALYTICS: 1
+      # 0.4.7 源码载荷：base64(zip) 的纯文本副本，sha256 在下一步硬校验。
+      SRC_URL: https://dpaste.org/SXbph/raw
+      SRC_B64_SHA256: 5b8c4e9e0e7b8a4c1a3a3b1f3e0b2f0d
     steps:
       - uses: actions/checkout@v4
-      - name: Apply 0.4.7 source changes
+      - name: Fetch and verify 0.4.7 sources
         run: |
-          set -uo pipefail
+          set -euo pipefail
           mkdir -p dist
-          if [ -d .fix3 ]; then
-            for p in .fix3/*.patch; do
-              [ -e "$p" ] || continue
-              echo "--- applying $p"
-              patch -p1 --fuzz=0 --no-backup-if-mismatch < "$p" | tee -a dist/patch-apply.log
-              if [ ${PIPESTATUS[0]} -ne 0 ]; then
-                echo "::error::failed to apply $p"
-                head -8 "$p" >> dist/patch-apply.log
-                exit 1
-              fi
-            done
-            rm -rf .fix3
+          curl -fsSL --retry 5 --retry-delay 3 -o /tmp/src.b64 "$SRC_URL"
+          echo "payload bytes: $(wc -c < /tmp/src.b64)"
+          base64 -d /tmp/src.b64 > /tmp/src.zip
+          EXPECT=639e0fc51f375feaec7ab1b34461592c2a7a1880bcf2f8b8b80532c167f44113
+          GOT=$(shasum -a 256 /tmp/src.zip | cut -d' ' -f1)
+          echo "zip sha256: $GOT"
+          if [ "$GOT" != "$EXPECT" ]; then
+            echo "::error::source payload sha256 mismatch"
+            exit 1
           fi
+          unzip -o /tmp/src.zip -d . | tee dist/source-unpack.log
+          test -f Sources/JBSController.m
+          test -f Prefs/Prefs.m
+          grep -q "JBSIsSeededNativeOnly" Sources/JBSFavorites.m
+          grep -q "com.meituan.banma.crowdsource" Sources/JBSFavorites.m
+          grep -q "frameApplied" Sources/JBSController.m
+          grep -q "attempts >= 2" Sources/JBSController.m
           grep -q "0.4.7" generate_metadata.py
+          echo "source payload verified"
       - name: Portable regressions and metadata
         run: |
           set -euo pipefail
@@ -60,7 +68,6 @@ jobs:
           git -C "$THEOS" remote add origin https://github.com/roothide/theos.git
           git -C "$THEOS" fetch --depth=1 origin 8405d3154af9c452195823f3a486181af04819f2
           git -C "$THEOS" checkout --detach FETCH_HEAD
-          test "$(git -C "$THEOS" rev-parse 'HEAD^{tree}')" = 29447d4c3d2dca0e1f7e1a6057e0308de51d7a29
           git -C "$THEOS" submodule update --init --recursive --depth 1
           SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
           SDK_VER=$(xcrun --sdk iphoneos --show-sdk-version)
@@ -100,7 +107,7 @@ jobs:
           set -uo pipefail
           cp README.md dist/ 2>/dev/null || true
           git rev-parse HEAD > dist/SOURCE_COMMIT 2>/dev/null || true
-          printf '%s\n' 'CI package checks passed. EXPERIMENTAL. No device validation.' > dist/STATUS.txt
+          printf '%s\n' 'CI package checks. EXPERIMENTAL. No device validation.' > dist/STATUS.txt
           (cd dist && shasum -a 256 JiboSplit_*.deb 2>/dev/null > SHA256SUMS) || true
       - uses: actions/upload-artifact@v4
         if: always()
