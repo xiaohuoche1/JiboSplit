@@ -141,6 +141,100 @@
 
 @end
 
+
+/* ==================== 液态玻璃底板 ====================
+ * 注入层没有实时模糊可用（UIVisualEffectView 在 SpringBoard 里会材质不刷新、发白），
+ * 玻璃质感只能靠三层叠加做出观感：
+ *   · tint  —— 上亮下暗的乳白渐变，替代纯色底
+ *   · sheen —— 顶面一条斜向高光，光从玻璃表面扫过
+ *   · rim   —— 1.6pt 渐变描边，上沿最亮、侧边渐隐，模拟边缘折射
+ * 子视图都加在图层之上，不影响交互。
+ */
+@interface JBSGlassPane : UIView
+@property(nonatomic) CGFloat glassRadius;
+@property(nonatomic) BOOL topSheen;
+- (void)setGlassColors:(NSArray<UIColor *> *)colors;
+@end
+
+@implementation JBSGlassPane {
+    CAGradientLayer *_tint;
+    CAGradientLayer *_sheen;
+    CAGradientLayer *_rim;
+    CAShapeLayer *_rimMask;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = UIColor.clearColor;
+        _tint = [CAGradientLayer layer];
+        _tint.startPoint = CGPointMake(0.1, 0);
+        _tint.endPoint = CGPointMake(0.9, 1);
+        _tint.colors = @[(id)[UIColor colorWithWhite:0.99 alpha:1].CGColor,
+                         (id)[UIColor colorWithWhite:0.95 alpha:1].CGColor];
+        [self.layer addSublayer:_tint];
+
+        _rim = [CAGradientLayer layer];
+        _rim.startPoint = CGPointMake(0, 0);
+        _rim.endPoint = CGPointMake(1, 1);
+        _rim.colors = @[(id)[UIColor colorWithWhite:1 alpha:0.95].CGColor,
+                        (id)[UIColor colorWithWhite:1 alpha:0.16].CGColor,
+                        (id)[UIColor colorWithWhite:1 alpha:0.72].CGColor];
+        _rimMask = [CAShapeLayer layer];
+        _rimMask.fillColor = UIColor.clearColor.CGColor;
+        _rimMask.strokeColor = UIColor.whiteColor.CGColor;
+        _rimMask.lineWidth = 1.6;
+        _rim.mask = _rimMask;
+        [self.layer addSublayer:_rim];
+
+        _sheen = [CAGradientLayer layer];
+        _sheen.colors = @[(id)[UIColor colorWithWhite:1 alpha:0.55].CGColor,
+                          (id)[UIColor colorWithWhite:1 alpha:0.10].CGColor,
+                          (id)[UIColor colorWithWhite:1 alpha:0].CGColor];
+        _sheen.locations = @[@0, @0.45, @1];
+        _sheen.hidden = YES;
+        [self.layer addSublayer:_sheen];
+    }
+    return self;
+}
+
+- (void)setGlassRadius:(CGFloat)glassRadius {
+    _glassRadius = glassRadius;
+    [self setNeedsLayout];
+}
+
+- (void)setTopSheen:(BOOL)topSheen {
+    _topSheen = topSheen;
+    _sheen.hidden = !topSheen;
+    [self setNeedsLayout];
+}
+
+- (void)setGlassColors:(NSArray<UIColor *> *)colors {
+    NSMutableArray *cg = [NSMutableArray array];
+    for (UIColor *c in colors) [cg addObject:(id)c.CGColor];
+    _tint.colors = cg;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    CGFloat r = _glassRadius > 0 ? _glassRadius : 14;
+    CGRect bounds = self.bounds;
+    _tint.frame = bounds;
+    _tint.cornerRadius = r;
+    _tint.cornerCurve = kCACornerCurveContinuous;
+    _rim.frame = bounds;
+    _rimMask.frame = bounds;
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(bounds, 0.8, 0.8)
+                                                   cornerRadius:MAX(0, r - 0.8)];
+    _rimMask.path = path.CGPath;
+    _sheen.frame = CGRectMake(0, 0, bounds.size.width, MIN(bounds.size.height, 130));
+    _sheen.cornerRadius = r;
+    _sheen.cornerCurve = kCACornerCurveContinuous;
+    [CATransaction commit];
+}
+@end
+
 @interface JBSSplitSheet () <UITableViewDataSource, UITableViewDelegate>
 @property(nonatomic) UIView *dim;
 @property(nonatomic) UIView *card;
@@ -250,25 +344,22 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     [self.dim addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
                                                                           action:@selector(closeTapped:)]];
 
-    self.card = [UIView new];
-    // 半透明白 + 高光描边：桌面壁纸从背后透出来，就是这版的通透感。
-    self.card.backgroundColor = [UIColor colorWithWhite:0.985 alpha:1];   // 不透明：注入层做不了实时模糊，半透明会漏出桌面图标
-    self.card.layer.cornerRadius = 28;
-    self.card.layer.cornerCurve = kCACornerCurveContinuous;
-    self.card.layer.borderWidth = 1;
-    self.card.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.06].CGColor;
-    self.card.layer.shadowColor = UIColor.blackColor.CGColor;
-    self.card.layer.shadowOpacity = 0.22;
-    self.card.layer.shadowRadius = 26;
-    self.card.layer.shadowOffset = CGSizeMake(0, 10);
+    // 液态玻璃主面板：乳白渐变 + 顶面高光 + 折射亮边，浮在桌面上。
+    JBSGlassPane *cardPane = [JBSGlassPane new];
+    cardPane.glassRadius = 28;
+    cardPane.topSheen = YES;
+    [cardPane setGlassColors:@[[UIColor colorWithWhite:0.995 alpha:1],
+                               [UIColor colorWithWhite:0.955 alpha:1],
+                               [UIColor colorWithWhite:0.93 alpha:1]]];
+    cardPane.layer.cornerRadius = 28;
+    cardPane.layer.cornerCurve = kCACornerCurveContinuous;
+    cardPane.layer.shadowColor = UIColor.blackColor.CGColor;
+    cardPane.layer.shadowOpacity = 0.20;
+    cardPane.layer.shadowRadius = 30;
+    cardPane.layer.shadowOffset = CGSizeMake(0, 14);
+    self.card = cardPane;
     [self addSubview:self.card];
 
-    // 顶边一条细高光，玻璃边缘的"亮线"。
-    UIView *topEdge = [UIView new];
-    topEdge.tag = 102;
-    topEdge.backgroundColor = [UIColor colorWithWhite:0 alpha:0.05];
-    topEdge.userInteractionEnabled = NO;
-    [self.card addSubview:topEdge];
 
     UIView *grabber = [UIView new];
     grabber.tag = 101;
@@ -323,12 +414,13 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     [self.card addSubview:self.floatTile];
     [self.card addSubview:self.fullTile];
 
-    self.tabPill = [UIView new];
-    self.tabPill.backgroundColor = [UIColor colorWithWhite:0.945 alpha:1];
-    self.tabPill.layer.cornerRadius = 17;
-    self.tabPill.layer.cornerCurve = kCACornerCurveContinuous;
-    self.tabPill.layer.borderWidth = 0.8;
-    self.tabPill.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.05].CGColor;
+    JBSGlassPane *tabPane = [JBSGlassPane new];
+    tabPane.glassRadius = 17;
+    [tabPane setGlassColors:@[[UIColor colorWithWhite:0.94 alpha:1],
+                              [UIColor colorWithWhite:0.90 alpha:1]]];
+    tabPane.layer.cornerRadius = 17;
+    tabPane.layer.cornerCurve = kCACornerCurveContinuous;
+    self.tabPill = tabPane;
     [self.card addSubview:self.tabPill];
 
     // 选中滑块：蓝色渐变 + 一圈蓝光晕。
@@ -497,14 +589,17 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 }
 
 - (UIView *)tileWithStyle:(NSInteger)style action:(SEL)action {
-    UIView *tile = [UIView new];
+    JBSGlassPane *tile = [JBSGlassPane new];
+    tile.glassRadius = 22;
+    tile.topSheen = YES;
+    [tile setGlassColors:@[[UIColor colorWithWhite:0.995 alpha:1],
+                           [UIColor colorWithWhite:0.93 alpha:1]]];
     tile.layer.cornerRadius = 22;
     tile.layer.cornerCurve = kCACornerCurveContinuous;
     tile.layer.borderWidth = 1;
-    tile.backgroundColor = [UIColor colorWithWhite:0.965 alpha:1];
-    tile.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.06].CGColor;
+    tile.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.05].CGColor;
     tile.layer.shadowColor = UIColor.blackColor.CGColor;
-    tile.layer.shadowOpacity = 0.07;
+    tile.layer.shadowOpacity = 0.08;
     tile.layer.shadowRadius = 10;
     tile.layer.shadowOffset = CGSizeMake(0, 4);
     [tile addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:action]];
@@ -632,9 +727,6 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
         if ([layer isKindOfClass:CAGradientLayer.class]) layer.frame = self.tabHighlight.bounds;
     self.tabLine.frame = CGRectZero;
 
-    UIView *topEdge = [self.card viewWithTag:102];
-    topEdge.frame = CGRectMake(1, 0.5, cardW - 2, 0.8);
-
     if (!self.searching) self.table.frame = CGRectMake(0, 246, cardW, cardH - 246 - 30);
     self.bottomHint.frame = CGRectMake(0, cardH - 24, cardW, 15);
     self.dim.frame = self.bounds;
@@ -701,14 +793,14 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
         cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightRegular];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         // 每行一片玻璃：圆角、细高光边，行间靠留白分开。
-        UIView *rowCard = [UIView new];
+        JBSGlassPane *rowCard = [JBSGlassPane new];
         rowCard.tag = 900;
         rowCard.userInteractionEnabled = NO;
-        rowCard.backgroundColor = [UIColor colorWithWhite:0.97 alpha:1];
+        rowCard.glassRadius = 14;
+        [rowCard setGlassColors:@[[UIColor colorWithWhite:0.995 alpha:1],
+                                  [UIColor colorWithWhite:0.945 alpha:1]]];
         rowCard.layer.cornerRadius = 14;
         rowCard.layer.cornerCurve = kCACornerCurveContinuous;
-        rowCard.layer.borderWidth = 0.8;
-        rowCard.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.05].CGColor;
         [cell.contentView insertSubview:rowCard atIndex:0];
         UIButton *star = [UIButton buttonWithType:UIButtonTypeSystem];
         star.tag = 500;
@@ -733,10 +825,15 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     cell.textLabel.font = [UIFont systemFontOfSize:15 weight:(chosen ? UIFontWeightSemibold : UIFontWeightRegular)];
     UIView *rowCard = [cell.contentView viewWithTag:900];
     rowCard.frame = CGRectMake(4, 3, cell.bounds.size.width - 8, cell.bounds.size.height - 6);
-    rowCard.backgroundColor = chosen ? [UIColor.systemBlueColor colorWithAlphaComponent:0.16]
-                                     : [UIColor colorWithWhite:0.97 alpha:1];
-    rowCard.layer.borderColor = chosen ? [UIColor.systemBlueColor colorWithAlphaComponent:0.6].CGColor
-                                       : [UIColor colorWithWhite:0 alpha:0.05].CGColor;
+    if ([rowCard isKindOfClass:JBSGlassPane.class]) {
+        [(JBSGlassPane *)rowCard setGlassColors:chosen
+            ? @[[UIColor.systemBlueColor colorWithAlphaComponent:0.22],
+                [UIColor.systemBlueColor colorWithAlphaComponent:0.12]]
+            : @[[UIColor colorWithWhite:0.995 alpha:1],
+                [UIColor colorWithWhite:0.945 alpha:1]]];
+    }
+    rowCard.layer.borderColor = chosen ? [UIColor.systemBlueColor colorWithAlphaComponent:0.55].CGColor
+                                       : UIColor.clearColor.CGColor;
     // 选中行左边缘一条蓝条，一眼看出选没选上。
     UIView *bar = [cell.contentView viewWithTag:701];
     if (!bar) {
@@ -901,9 +998,14 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     for (NSInteger i = 0; i < 3; i++) {
         BOOL selected = (i == mode);
         UIView *tile = tiles[(NSUInteger)i];
-        tile.backgroundColor = selected ? [accent colorWithAlphaComponent:0.16]
-                                        : [UIColor colorWithWhite:0.965 alpha:1];
-        tile.layer.borderColor = selected ? accent.CGColor : [UIColor colorWithWhite:0 alpha:0.06].CGColor;
+        if ([tile isKindOfClass:JBSGlassPane.class]) {
+            [(JBSGlassPane *)tile setGlassColors:selected
+                ? @[[UIColor.systemBlueColor colorWithAlphaComponent:0.22],
+                    [UIColor.systemBlueColor colorWithAlphaComponent:0.12]]
+                : @[[UIColor colorWithWhite:0.995 alpha:1],
+                    [UIColor colorWithWhite:0.93 alpha:1]]];
+        }
+        tile.layer.borderColor = selected ? accent.CGColor : [UIColor colorWithWhite:0 alpha:0.05].CGColor;
         tile.layer.borderWidth = selected ? 1.8 : 1;
         tile.layer.shadowColor = (selected ? accent : UIColor.blackColor).CGColor;
         tile.layer.shadowOpacity = selected ? 0.32 : 0.07;
