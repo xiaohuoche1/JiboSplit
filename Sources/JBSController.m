@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.7.0";
+static NSString *const JBSBuildTag = @"0.7.1";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -2451,17 +2451,22 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
 }
 
 - (CGRect)fitFloating:(CGRect)proposed {
-    CGRect r = cg(JBSFloatingRect(jr(self.stage.bounds), [self safe], jr(proposed)));
-    CGFloat ratio = [self floatingRatio];
-    CGFloat h = r.size.height;
-    CGFloat limit = MIN(r.size.width, h / ratio);
-    // 下限放到 150：再小顶栏四颗就压到一起了。
-    if (limit > 150) { r.size.width = limit; r.size.height = limit * ratio; }
+    /* 只用宽度做唯一自变量，高度永远 = 宽度 × 屏幕比例。
+     * 以前一次钳制要过两道：JBSFloatingRect（内部最小 180）再按高度回算宽度，
+     * 于是 150 会被顶回 180、高度又按 150 算，两次布局交替拿到 150 和 180 ——
+     * 表现就是缩到最小以后来回跳大小。现在这里不再走那道 180 的下限。 */
     CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
-    if (r.size.height > area.size.height) { r.size.height = area.size.height; r.size.width = r.size.height / ratio; }
-    r.origin.x = JBSClamp(r.origin.x, area.origin.x, CGRectGetMaxX(area) - r.size.width);
-    r.origin.y = JBSClamp(r.origin.y, area.origin.y, CGRectGetMaxY(area) - r.size.height);
-    return r;
+    CGFloat ratio = MAX(0.5, [self floatingRatio]);
+    CGFloat maxW = MIN(area.size.width - 8, (area.size.height - 8) / ratio);
+    CGFloat minW = MIN(150, maxW);   // 下限 150：再小顶栏四颗就压到一起了
+    CGFloat w = isfinite(proposed.size.width) ? proposed.size.width : minW;
+    w = JBSClamp(w, minW, maxW);
+    CGFloat h = w * ratio;
+    CGFloat x = isfinite(proposed.origin.x) ? proposed.origin.x : area.origin.x;
+    CGFloat y = isfinite(proposed.origin.y) ? proposed.origin.y : area.origin.y;
+    x = JBSClamp(x, area.origin.x, CGRectGetMaxX(area) - w);
+    y = JBSClamp(y, area.origin.y, CGRectGetMaxY(area) - h);
+    return CGRectMake(x, y, w, h);
 }
 
 - (void)resizeWindow:(UIPanGestureRecognizer *)g {
@@ -2475,7 +2480,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
     CGRect area = cg(JBSUsableRect(jr(self.stage.bounds), [self safe]));
     CGFloat cap = MIN(area.size.width - 8, (area.size.height - 8) / ratio);
     // 最小 150pt 宽（原来 220）：还能缩两档，App 内容会挤，但窗口本身不会塌。
-    CGFloat w = JBSClamp(r.size.width + (fromLeft ? -d.x : d.x), 150, cap);
+    CGFloat w = JBSClamp(r.size.width + (fromLeft ? -d.x : d.x), MIN(150, cap), cap);
     CGFloat newX = fromLeft ? CGRectGetMaxX(r) - w : r.origin.x;
     newX = JBSClamp(newX, area.origin.x, CGRectGetMaxX(area) - w);
     self.floatingFrame = CGRectMake(newX, r.origin.y, w, w * ratio);
