@@ -26,6 +26,7 @@ NSArray<NSString *> *JBSRiskyApps(void);
 NSInteger JBSCrashCountForBundle(NSString *bundleID);
 void JBSBumpCrashCountForBundle(NSString *bundleID);
 void JBSClearCrashCountForBundle(NSString *bundleID);
+void JBSResetCompatRecordsOnce(void);
 void JBSMarkRiskyApp(NSString *bundleID);
 void JBSClearRiskyApp(NSString *bundleID);
 

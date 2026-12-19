@@ -218,13 +218,10 @@ NSArray<NSString *> *JBSNativeOnlyApps(void) {
  * 这不是黑名单：只影响"还没记录过"的第一次默认值，用户点「清空兼容性记录」
  * 会写 NativeSeedsMuted 把种子全部停掉，重新尝试放回窗口。 */
 static BOOL JBSIsSeededNativeOnly(NSString *bundleID) {
-    // 实测在私有 scene 里必然把 SpringBoard 带崩或永远不出画面的应用，第一次就直连卡片。
-    // 抖音系是反注入 + 强校验 UIScene，托管一次桌面重启一次，不放窗口。
-    NSArray<NSString *> *seeds = @[@"com.meituan.banma.crowdsource",
-                                   @"com.ss.iphone.ugc.Aweme",   // 抖音
-                                   @"com.ss.iphone.ugc.lite",    // 抖音极速版
-                                   @"com.tencent.xin"];          // 微信
-    return [seeds containsObject:bundleID];
+    // 只预置实测永远画不出界面（不是崩桌面）的应用。
+    // 抖音、微信这类是"会崩桌面"而不是"画不出来"，要不要放窗口交给用户自己决定，
+    // 崩过一次之后由崩溃学习机制自动降级。
+    return [bundleID isEqualToString:@"com.meituan.banma.crowdsource"];
 }
 
 BOOL JBSIsNativeOnly(NSString *bundleID) {
@@ -250,6 +247,21 @@ void JBSClearNativeOnly(NSString *bundleID) {
     [list removeObject:bundleID];
     JBSSetPrefArray(JBSFavNativeKey, list);
 }
+/* 0.7.0：上一版把抖音/微信预置成卡片模式，还把它们记进了兼容性记录。
+ * 用户明确要求要能小窗，这里做一次性清理，清完写标记不再重复。 */
+void JBSResetCompatRecordsOnce(void) {
+    Boolean exists = false;
+    CFPreferencesGetAppBooleanValue(CFSTR("CompatResetV3"), CFSTR(JBSFavDomain), &exists);
+    if (exists) return;
+    JBSSetPrefArray(JBSFavNativeKey, @[]);
+    JBSSetPrefArray(JBSFavRiskyKey, @[]);
+    CFPreferencesSetAppValue(CFSTR(JBSFavCrashKey), (__bridge CFPropertyListRef)@{},
+                             CFSTR(JBSFavDomain));
+    CFPreferencesSetAppValue(CFSTR("CompatResetV3"), (__bridge CFPropertyListRef)@YES,
+                             CFSTR(JBSFavDomain));
+    CFPreferencesAppSynchronize(CFSTR(JBSFavDomain));
+}
+
 void JBSClearAllCompatibilityRecords(void) {
     CFPreferencesSetAppValue((__bridge CFStringRef)JBSFavCrashKey, (__bridge CFPropertyListRef)@{}, CFSTR("com.jiboteng.split"));
     JBSSetPrefArray(JBSFavNativeKey, @[]);

@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.6.9";
+static NSString *const JBSBuildTag = @"0.7.0";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -229,6 +229,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     if ((self=[super init])) {
         JBSSessionInit(&_session); _ratio=.5;
         JBSPurgeFloatingPairs();
+        JBSResetCompatRecordsOnce();
         /* 上一次会话没有正常收尾 = 桌面被重启过（我们把它带崩了）。
          * 记下这个事实，下次启动前先问一句，避免反复注销。 */
         BOOL unfinished=CFPreferencesGetAppBooleanValue(CFSTR("SessionActive"),CFSTR("com.jiboteng.split"),NULL);
@@ -521,9 +522,8 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         if (![bundle isKindOfClass:NSString.class] || !bundle.length) continue;
         JBSMarkRiskyApp(bundle);
         JBSBumpCrashCountForBundle(bundle);
-        // 把桌面带崩一次就已经够了：注销的代价远大于"少一个能放窗口的应用"。
-        // 记成原生窗格（卡片 + 一键全屏），要重新试可以在设置里清兼容性记录。
-        if (JBSCrashCountForBundle(bundle) >= 1) {
+        // 同一应用把桌面带崩两次才降级：崩一次可能只是偶发，留一次重试机会。
+        if (JBSCrashCountForBundle(bundle) >= 2) {
             JBSMarkNativeOnly(bundle);
             [escalated addObject:JBSAppDisplayName(bundle)];
         }
