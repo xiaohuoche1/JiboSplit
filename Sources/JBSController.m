@@ -16,7 +16,7 @@ static JBSRect jr(CGRect r) { return (JBSRect){r.origin.x,r.origin.y,r.size.widt
 // 设备上看不到按钮时，唯一能拿到的证据就是"SpringBoard 到底跑到哪一步"。
 // 这里把每一步写回偏好域 com.jiboteng.split 的 LastStatus 键（不写文件，避开沙盒），
 // 设置页读同一个域显示出来 —— 用户截图即可定位，不需要连电脑抓日志。
-static NSString *const JBSBuildTag = @"0.4.6";
+static NSString *const JBSBuildTag = @"0.4.7";
 static NSString *const JBSDomainName = @"com.jiboteng.split";
 static NSMutableDictionary *gJBStatus;
 
@@ -194,7 +194,8 @@ void JBSTrace(NSString *step) {
 @property(nonatomic) BOOL swipeExitFired;
 @property(nonatomic) UIPanGestureRecognizer *swipeUpExit;   // 挂在窗口上，pane 吃掉触摸也能收到
 @property(nonatomic) UIButton *collapseTag;  // 悬浮窗贴边后收起的图标标签
-@property(nonatomic) UIView *homePill;          // 切到全屏应用时，右侧那颗"回分屏"胶囊
+@property(nonatomic) UIButton *homePill;        // 切到全屏应用时，右侧那颗"回分屏"胶囊（真按钮才对 setTitle:forState: 有效）
+@property(nonatomic, copy) NSString *nativeOnlyBundle;  // 当前正走系统原生窗格的应用
 @property(nonatomic) BOOL collapsed;
 @property(nonatomic) UITapGestureRecognizer *statusBarTap;   // 双击状态栏呼出
 @property(nonatomic, weak) UIWindow *keyBeforeKeyboard;
@@ -229,8 +230,8 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
          * 记下这个事实，下次启动前先问一句，避免反复注销。 */
         BOOL unfinished=CFPreferencesGetAppBooleanValue(CFSTR("SessionActive"),CFSTR("com.jiboteng.split"),NULL);
         if (unfinished) {
-            CFPreferencesSetAppValue(CFSTR("SessionActive"), @NO, CFSTR("com.jiboteng.split"));
-            CFPreferencesSetAppValue(CFSTR("CrashGuard"), @YES, CFSTR("com.jiboteng.split"));
+            CFPreferencesSetAppValue(CFSTR("SessionActive"), (__bridge CFPropertyListRef)@NO, CFSTR("com.jiboteng.split"));
+            CFPreferencesSetAppValue(CFSTR("CrashGuard"), (__bridge CFPropertyListRef)@YES, CFSTR("com.jiboteng.split"));
             CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
             _crashGuard=YES;
         }
@@ -239,10 +240,18 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     return self;
 }
 - (void)orientationChanged:(NSNotification *)n {
-    // Do not stretch an unverified scene transform across orientation changes.
-    // Exit the experimental session; tester can reopen after rotation.
-    [self closeSession];
-    self.window.frame=UIScreen.mainScreen.bounds;
+    // 旧版这里直接 closeSession：用户只是把手机转个方向，整个分屏就没了，
+    // 而且 stopSession 里的 removeObserver:self 还把监听一并卸掉，之后再也不响应旋转。
+    // 现在改成跟着重新排版，会话保持不动。
+    if (!self.stage) { self.window.frame=UIScreen.mainScreen.bounds; return; }
+    __weak typeof(self) weak=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.18*NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        typeof(self) s=weak; if (!s || !s.stage) return;
+        s.window.frame=UIScreen.mainScreen.bounds;
+        [s layoutStage];
+        JBSStatus(@"窗口",@"旋转后已重新排版");
+    });
 }
 - (BOOL)locked {
     Class c=NSClassFromString(@"SBLockScreenManager");
@@ -617,18 +626,18 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     [picker showIn:self.window.rootViewController.view];
 }
 // 这几个应用在私有 scene 里容易把桌面带崩（一崩就是注销）。
-- (BOOL)isRiskyBundle:(NSString *)bundle {
-    if (!bundle.length) return NO;
-    for (NSString *prefix in @[@"com.tencent.xin", @"com.meituan.", @"com.apple.AppStore"])
-        if ([bundle hasPrefix:prefix]) return YES;
-    return NO;
-}
-
-// 微信/美团/AppStore 这类在私有 scene 里必然打不开（黑屏或把桌面带崩），
-// 改成让系统用正规方式全屏启动它，另一个 App 以小窗浮在上面，两个照样能同时看。
+/* 只有"实测过接不上画面"的应用才走原生窗格。以前这里按包名前缀硬编码了
+ * com.tencent.xin / com.meituan. / com.apple.AppStore，结果这三个前缀下的所有应用
+ * 连一次私有 scene 都不会尝试，永远只显示占位卡片——这就是"微信、美团众包调不出来"。
+ * 现在完全按记录（且记录带时效、可一键清空），没有任何包名黑名单。 */
 - (BOOL)isNativeOnlyApp:(NSString *)bundle {
     if (!bundle.length) return NO;
-    if ([self isRiskyBundle:bundle]) return YES;
+    return JBSIsNativeOnly(bundle);
+}
+
+// 崩过一次的应用：只在真正要托管它时提醒一句，不再直接把它挡在门外。
+- (BOOL)isRiskyBundle:(NSString *)bundle {
+    if (!bundle.length) return NO;
     return [JBSRiskyApps() containsObject:bundle];
 }
 
@@ -807,16 +816,27 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         target=[self fitFloating:self.floatingFrame];
     }
     __weak typeof(self) weak=self;
-    // App 冷启动要几秒，scene 出现的时间不固定：多试几次，哪次找到就改哪次。
+    // scene 出现的时间不固定，所以要多试几轮；但**成功一次就绝不再下发**。
+    // updateSettingsWithBlock: 是对别的应用的 system scene 做跨进程改动，
+    // 反复下发会让系统判定为非法 scene 操作，直接把 SpringBoard 带走（注销）。
+    // 这是"打开就注销"的真正原因，所以这里加一道一次性闸门。
+    // 两条闸门：成功一次就停；即使一直没成功，最多也只碰 2 次。
+    // 跨进程改系统 scene 是无保护的高危操作，次数必须硬性封顶。
+    __block BOOL frameApplied = NO;
+    __block NSInteger attempts = 0;
     NSArray<NSNumber *> *delays=@[@0.45,@0.9,@1.5,@2.4];
     for (NSNumber *delay in delays) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
             typeof(self) s=weak; if (!s) return;
+            if (frameApplied) return;                 // 已经成功改过一次，不再动它
             id scene=[s findSystemSceneForBundle:app];
-            if (!scene) return;
+            if (!scene) return;                       // 还没起来，不算一次尝试
+            if (attempts >= 2) return;                // 已经试满，不再碰系统 scene
+            attempts += 1;
             BOOL ok=[s applyFrame:target toScene:scene];
+            if (ok) frameApplied = YES;
             JBSTrace([NSString stringWithFormat:@"原生窗格 %@ scene=找到 frame=%@ 结果=%@",
-                      app, NSStringFromCGRect(target), ok?@"已下发":@"未成功"]);
+                      app, NSStringFromCGRect(target), ok?@"已下发(仅一次)":@"未成功"]);
         });
     }
     if (other.length) {
@@ -828,6 +848,14 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
             typeof(self) s=weak; if (!s) return;
             [s startFirst:other second:nil floating:YES];
         });
+    } else {
+        // 单应用原生窗格：系统已经在跑它，必须留一个"退出全屏"的入口，
+        // 否则用户进去了就出不来（以前这条路根本没有胶囊）。
+        self.nativeOnlyBundle=app;
+        self.homePill.hidden=NO;
+        [self.homePill setTitle:@"退出全屏" forState:UIControlStateNormal];
+        [self layoutHomePill];
+        [self.window bringSubviewToFront:self.homePill];
     }
 }
 
@@ -837,7 +865,20 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
     BOOL borrowA=[self isNativeOnlyApp:a];
     BOOL borrowB=(b.length > 0 && [self isNativeOnlyApp:b]);
     if (borrowA && borrowB) {
-        [self showError:@"两个应用都需要走系统窗口模式，暂时只能同时用一个。请只留其中一个微信/美团众包。"];
+        [self showError:@"两个应用都记录为需要系统原生窗格，暂时只能同时用一个。请只留其中一个。"];
+        return;
+    }
+    // 命中原生窗格的应用：直接走系统正规启动 + 缩放它自己的窗口，
+    // 而不是塞一张占位卡片等用户去点。以前这条路（launchNativeApp）写了却没接线，
+    // 所以被标记过的应用永远停在卡片上——这就是"调不出来"。
+    if (borrowA || borrowB) {
+        NSString *native = borrowA ? a : b;
+        NSString *other  = borrowA ? (b.length ? b : nil) : a;
+        if (![self stopSession]) {
+            [self showError:@"原会话未恢复，禁止启动新会话。请点“重试恢复”，仍失败请关闭目标应用或重启桌面。"];
+            return;
+        }
+        [self launchNativeApp:native other:other];
         return;
     }
     NSArray<NSString *> *knownRisky=JBSRiskyApps();
@@ -893,7 +934,9 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         @{@"title":@"仍然尝试", @"destructive":@YES, @"handler":^{
             typeof(self) s=weak; if (!s) return;
             s.crashGuard=NO;
-            CFPreferencesSetAppValue(CFSTR("CrashGuard"), @NO, CFSTR("com.jiboteng.split"));
+            // 用户已经在这里明确同意"仍然尝试"，就不要再被风险名单拦第二次。
+            s.riskConfirmed=YES;
+            CFPreferencesSetAppValue(CFSTR("CrashGuard"), (__bridge CFPropertyListRef)@NO, CFSTR("com.jiboteng.split"));
             CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
             [s launchFirst:a second:b floating:floating];
         }}]];
@@ -910,7 +953,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
         [self showError:@"原会话未恢复，禁止启动新会话。请点“重试恢复”，仍失败请关闭目标应用或重启桌面。"];
         return;
     }
-    CFPreferencesSetAppValue(CFSTR("SessionActive"), @YES, CFSTR("com.jiboteng.split"));
+    CFPreferencesSetAppValue(CFSTR("SessionActive"), (__bridge CFPropertyListRef)@YES, CFSTR("com.jiboteng.split"));
     CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
     uint64_t token=JBSSessionBeginStart(&_session);
     if (!token) return;
@@ -1201,6 +1244,7 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle);
                 [hosted reattachIfEmpty];
         });
     }
+    [self installKeyboardRelay];   // 旧版定义了却从没调用：键盘永远弹不出来
     [self watchSystemOverlays];
     [self layoutStage];
     self.homePill.hidden=YES;
@@ -1853,30 +1897,49 @@ static UIImage *JBSIconAtSize(UIImage *img, CGFloat side) {
 - (void)watchForHang:(JBSHostedApp *)hosted {
     __weak typeof(self) weakSelf = self;
     __weak JBSHostedApp *weakHosted = hosted;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         JBSHostedApp *h = weakHosted; typeof(self) self = weakSelf;
         if (!self || !h || !((h == self.first) || (h == self.second))) return;
-        // contentState 到 2 才说明 App 自己的界面接上了；停在启动图时这里还是 1。
-        if ([h sceneIsReady]) return;
-        NSString *name = JBSAppDisplayName(h.bundleID);
-        [JBSNotice showIn:self.window.rootViewController.view
-                    title:@"这个 App 起不来"
-                  message:[NSString stringWithFormat:@"%@ 的画面没有接上（微信这类应用常见）。可以全屏打开它，或关掉分屏换一个应用。", name]
-                  actions:@[@{@"title":@"全屏打开",@"handler":^{
-                      NSString *bundle = h.bundleID;
-                      [self stopSession];
-                      Class workspace = NSClassFromString(@"LSApplicationWorkspace");
-                      id ws = nil;
-                      SEL def = NSSelectorFromString(@"defaultWorkspace");
-                      if (workspace && [workspace respondsToSelector:def])
-                          ws = ((id (*)(id, SEL))objc_msgSend)((id)workspace, def);
-                      SEL open = NSSelectorFromString(@"openApplicationWithBundleID:");
-                      if (ws && [ws respondsToSelector:open])
-                          ((void (*)(id, SEL, id))objc_msgSend)(ws, open, bundle);
-                  }},
-                            @{@"title":@"关闭分屏",@"handler":^{ [self stopSession]; }},
-                            @{@"title":@"再等等",@"cancel":@YES}]];
+        if ([h sceneIsReady] && [h contentLayerCount] > 0) return;
+        // 第一轮自动救：很多"scene 就绪但空"的情况重挂一次呈现器就活了。
+        [h reassertForeground];
+        [h reattachIfEmpty];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            JBSHostedApp *h2 = weakHosted; typeof(self) s2 = weakSelf;
+            if (!s2 || !h2 || !((h2 == s2.first) || (h2 == s2.second))) return;
+            if ([h2 sceneIsReady] && [h2 contentLayerCount] > 0) return;
+            NSString *name = JBSAppDisplayName(h2.bundleID);
+            NSString *bundle = h2.bundleID;
+            [JBSNotice showIn:s2.window.rootViewController.view
+                        title:@"这个 App 的画面没接上"
+                      message:[NSString stringWithFormat:@"%@ 已经在窗口里跑起来了，但它自己的界面没有接上我们这个窗口（强校验应用常见）。\n\n选「改用原生窗格」之后，这个应用会由系统正规全屏启动、再缩进窗口，下次直接这样打开，不再反复卡在这里。", name]
+                      actions:@[@{@"title":@"改用原生窗格（推荐）",@"handler":^{
+                          typeof(self) ss = weakSelf; if (!ss) return;
+                          JBSMarkNativeOnly(bundle);
+                          JBSClearRiskyApp(bundle);
+                          [ss stopSession];
+                          dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.25*NSEC_PER_SEC)),
+                                         dispatch_get_main_queue(), ^{
+                              typeof(self) s3 = weakSelf; if (!s3) return;
+                              [s3 startFirst:bundle second:nil floating:YES];
+                          });
+                      }},
+                                @{@"title":@"全屏打开一次",@"handler":^{
+                                    typeof(self) ss = weakSelf; if (!ss) return;
+                                    [ss stopSession];
+                                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.25*NSEC_PER_SEC)),
+                                                   dispatch_get_main_queue(), ^{
+                                        JBSLaunchBundleOffMain(bundle);
+                                    });
+                                }},
+                                @{@"title":@"关掉分屏",@"handler":^{
+                                    typeof(self) ss = weakSelf; if (!ss) return;
+                                    [ss stopSession];
+                                }},
+                                @{@"title":@"再等等",@"cancel":@YES}]];
+        });
     });
 }
 
@@ -2238,6 +2301,19 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
 - (void)backToSplit {
     self.homePill.hidden=YES;
     self.window.swipeEnabled=YES;
+    // 原生窗格模式：没有 stage，把那个 App 的 scene 恢复成整屏，交还系统。
+    if (self.nativeOnlyBundle.length) {
+        NSString *bundle=self.nativeOnlyBundle;
+        self.nativeOnlyBundle=nil;
+        id scene=[self findSystemSceneForBundle:bundle];
+        if (scene) {
+            CGRect full=UIScreen.mainScreen.bounds;
+            [self applyFrame:full toScene:scene];
+        }
+        JBSStatus(@"动作",[NSString stringWithFormat:@"退出原生窗格 %@",JBSAppDisplayName(bundle)]);
+        [self.homePill setTitle:@"分屏" forState:UIControlStateNormal];
+        return;
+    }
     if (self.stage) { self.stage.hidden=NO; [self layoutStage]; }
     else self.launcher.hidden=NO;
 }
@@ -2319,13 +2395,17 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
     BOOL firstStopped=!self.first || [self.first stop];
     BOOL secondStopped=!self.second || [self.second stop];
     JBSSceneGateClear();
-    CFPreferencesSetAppValue(CFSTR("SessionActive"), @NO, CFSTR("com.jiboteng.split"));
+    CFPreferencesSetAppValue(CFSTR("SessionActive"), (__bridge CFPropertyListRef)@NO, CFSTR("com.jiboteng.split"));
     CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
     if (firstStopped) self.first=nil;
     if (secondStopped) self.second=nil;
     [self.stage removeFromSuperview]; self.stage=nil;
     self.paneA=nil; self.paneB=nil; self.bar=nil; self.closeButton=nil; self.killButton=nil;
-    [NSNotificationCenter.defaultCenter removeObserver:self];
+    // 这里原来 removeObserver:self：把 init 里注册的方向监听一起卸了，
+    // 结果关一次会话后旋转就再也不响应，只能注销。只摘键盘那几个。
+    [NSNotificationCenter.defaultCenter removeObserver:self name:UIKeyboardWillShowNotification object:nil];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:UIKeyboardWillHideNotification object:nil];
+    self.keyboardRelay=NO;
     self.collapseTag=nil; self.exitBar=nil; self.exitHot=nil;
     self.collapsed=NO; self.soloPane=NO; self.liveDrag=NO; self.swipeExitFired=NO;
     self.peekOffset=0;
@@ -2338,6 +2418,13 @@ static BOOL JBSLaunchBundleOffMain(NSString *bundle) {
     self.riskConfirmed=NO;
     BOOL restored=JBSCleanupFinishSession(&_session,token,firstStopped,secondStopped);
     self.recoveryFailed=!restored;
+    // 会话正常收尾就清掉"上次把桌面带崩"的标记：否则一次崩溃之后，
+    // 每次启动都要多弹一次确认框，用户会觉得插件一直不正常。
+    if (restored && self.crashGuard) {
+        self.crashGuard=NO;
+        CFPreferencesSetAppValue(CFSTR("CrashGuard"), (__bridge CFPropertyListRef)@NO, CFSTR("com.jiboteng.split"));
+        CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
+    }
     self.launcher.hidden=NO;
     self.launcher.frame=CGRectMake(12,190,restored ? 64 : 104,46);
     [self.launcher setTitle:restored ? @"分屏" : @"重试恢复" forState:UIControlStateNormal];

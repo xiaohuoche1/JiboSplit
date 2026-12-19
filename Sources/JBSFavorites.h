@@ -19,10 +19,20 @@ NSArray<NSString *> *JBSStarredApps(void);
 BOOL JBSIsStarred(NSString *bundleID);
 void JBSToggleStar(NSString *bundleID);
 
-/* 崩过一次的应用：自动记下来，下次默认不再托管，避免反复把桌面搞重启。 */
+/* 崩过一次的应用：自动记下来，下次默认先问一句。
+ * 记录带时间，超过 24 小时自动失效——以前是永久拉黑，一次误判就再也开不出来。 */
 NSArray<NSString *> *JBSRiskyApps(void);
 void JBSMarkRiskyApp(NSString *bundleID);
 void JBSClearRiskyApp(NSString *bundleID);
+
+/* 私有 scene 里确实接不上画面（微信、美团众包这类）的应用：
+ * 记下之后该应用默认走系统原生窗格，而不是永远只给一张占位卡片。
+ * 用户随时可以在设置页一键清空，重新尝试放进窗口。 */
+NSArray<NSString *> *JBSNativeOnlyApps(void);
+BOOL JBSIsNativeOnly(NSString *bundleID);
+void JBSMarkNativeOnly(NSString *bundleID);
+void JBSClearNativeOnly(NSString *bundleID);
+void JBSClearAllCompatibilityRecords(void);
 /* 启动前写下目标应用；正常出画面就清掉，重启后还留着说明上次把桌面带崩了。 */
 NSString *JBSPendingStart(void);
 void JBSSetPendingStart(NSString *value);

@@ -81,29 +81,101 @@ void JBSToggleStar(NSString *bundleID) {
 }
 
 static NSString *const JBSFavRiskyKey=@"RiskyApps";
+static NSString *const JBSFavNativeKey=@"NativeOnlyApps";
 static NSString *const JBSFavPendingStartKey=@"PendingStart";
+
+// 风险记录 24 小时后自动失效：一次误判不该让这个应用永远开不出来。
+static const NSTimeInterval JBSRiskyTTL = 24 * 60 * 60;
 
 NSArray<NSString *> *JBSRiskyApps(void) {
     NSMutableArray<NSString *> *result=[NSMutableArray array];
-    for (id item in JBSPrefArray(JBSFavRiskyKey))
-        if ([item isKindOfClass:NSString.class] && [item length] && ![result containsObject:item])
-            [result addObject:item];
+    NSTimeInterval now=NSDate.date.timeIntervalSince1970;
+    BOOL expired=NO;
+    for (id item in JBSPrefArray(JBSFavRiskyKey)) {
+        if (![item isKindOfClass:NSString.class] || ![item length]) { expired=YES; continue; }
+        // 新格式 "bundle|时间戳"；老格式是纯 bundle，当作已过期直接放行。
+        NSArray<NSString *> *parts=[item componentsSeparatedByString:@"|"];
+        NSString *bundle=parts.firstObject;
+        if (!bundle.length) { expired=YES; continue; }
+        NSTimeInterval stamp=parts.count>1 ? parts[1].doubleValue : 0;
+        if (stamp <= 0 || now - stamp > JBSRiskyTTL) { expired=YES; continue; }
+        if (![result containsObject:bundle]) [result addObject:bundle];
+    }
+    if (expired) {
+        NSMutableArray *saved=[NSMutableArray array];
+        for (NSString *bundle in result)
+            [saved addObject:[NSString stringWithFormat:@"%@|%.0f", bundle, now]];
+        JBSSetPrefArray(JBSFavRiskyKey, saved);
+    }
     return result;
 }
 void JBSMarkRiskyApp(NSString *bundleID) {
     if (!bundleID.length) return;
-    NSMutableArray *list=[JBSRiskyApps() mutableCopy];
-    [list removeObject:bundleID];
-    [list insertObject:bundleID atIndex:0];
+    NSMutableArray *list=[NSMutableArray array];
+    NSString *entry=[NSString stringWithFormat:@"%@|%.0f", bundleID, NSDate.date.timeIntervalSince1970];
+    [list addObject:entry];
+    for (NSString *bundle in JBSRiskyApps())
+        if (![bundle isEqualToString:bundleID])
+            [list addObject:[NSString stringWithFormat:@"%@|%.0f", bundle, NSDate.date.timeIntervalSince1970]];
     while (list.count > 8) [list removeLastObject];
     JBSSetPrefArray(JBSFavRiskyKey, list);
 }
 void JBSClearRiskyApp(NSString *bundleID) {
     if (!bundleID.length) return;
-    NSMutableArray *list=[JBSRiskyApps() mutableCopy];
+    NSMutableArray *list=[NSMutableArray array];
+    for (NSString *bundle in JBSRiskyApps())
+        if (![bundle isEqualToString:bundleID])
+            [list addObject:[NSString stringWithFormat:@"%@|%.0f", bundle, NSDate.date.timeIntervalSince1970]];
+    JBSSetPrefArray(JBSFavRiskyKey, list);
+}
+
+/* ---- 原生窗格名单：私有 scene 确实接不上画面的应用 ---- */
+NSArray<NSString *> *JBSNativeOnlyApps(void) {
+    NSMutableArray<NSString *> *result=[NSMutableArray array];
+    for (id item in JBSPrefArray(JBSFavNativeKey))
+        if ([item isKindOfClass:NSString.class] && [item length] && ![result containsObject:item])
+            [result addObject:item];
+    return result;
+}
+/* 少数应用在私有 scene 里永远画不出界面（实测 contentLayerCount 恒为 0），
+ * 第一次就直连系统原生窗格，省得用户先对着黑屏等一轮。
+ * 这不是黑名单：只影响"还没记录过"的第一次默认值，用户点「清空兼容性记录」
+ * 会写 NativeSeedsMuted 把种子全部停掉，重新尝试放回窗口。 */
+static BOOL JBSIsSeededNativeOnly(NSString *bundleID) {
+    if ([bundleID isEqualToString:@"com.meituan.banma.crowdsource"]) return YES;
+    return NO;
+}
+
+BOOL JBSIsNativeOnly(NSString *bundleID) {
+    if (!bundleID.length) return NO;
+    if ([JBSNativeOnlyApps() containsObject:bundleID]) return YES;
+    id muted=(__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("NativeSeedsMuted"),
+                                                            CFSTR("com.jiboteng.split"));
+    if (muted && [muted boolValue]) return NO;
+    return JBSIsSeededNativeOnly(bundleID);
+}
+void JBSMarkNativeOnly(NSString *bundleID) {
+    if (!bundleID.length) return;
+    NSMutableArray *list=[JBSNativeOnlyApps() mutableCopy];
+    if ([list containsObject:bundleID]) return;
+    [list insertObject:bundleID atIndex:0];
+    while (list.count > 24) [list removeLastObject];
+    JBSSetPrefArray(JBSFavNativeKey, list);
+}
+void JBSClearNativeOnly(NSString *bundleID) {
+    if (!bundleID.length) return;
+    NSMutableArray *list=[JBSNativeOnlyApps() mutableCopy];
     if (![list containsObject:bundleID]) return;
     [list removeObject:bundleID];
-    JBSSetPrefArray(JBSFavRiskyKey, list);
+    JBSSetPrefArray(JBSFavNativeKey, list);
+}
+void JBSClearAllCompatibilityRecords(void) {
+    JBSSetPrefArray(JBSFavNativeKey, @[]);
+    JBSSetPrefArray(JBSFavRiskyKey, @[]);
+    // 用户按"清空"就是要全部重新试：连种子一起停掉。
+    CFPreferencesSetAppValue(CFSTR("NativeSeedsMuted"), (__bridge CFPropertyListRef)@YES,
+                             CFSTR("com.jiboteng.split"));
+    CFPreferencesAppSynchronize(CFSTR("com.jiboteng.split"));
 }
 NSString *JBSPendingStart(void) {
     CFPropertyListRef value=CFPreferencesCopyAppValue((__bridge CFStringRef)JBSFavPendingStartKey,
