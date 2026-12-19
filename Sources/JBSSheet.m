@@ -417,8 +417,15 @@
           pendingFirst:(NSString *)pendingFirst {
     JBSSplitSheet *sheet = [[JBSSplitSheet alloc] initWithFrame:host.bounds];
     sheet.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    sheet.floatingMode = floating;
-    sheet.fullScreenOnly = NO;
+    // 设置里的「默认模式」：新开面板（不是延续已存在的悬浮会话）时按它预选。
+    NSInteger defMode = 0;
+    if (!floating) {
+        id saved = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("DefaultMode"),
+                                                                   CFSTR("com.jiboteng.split"));
+        if (saved) defMode = [saved integerValue];
+    }
+    sheet.floatingMode = (defMode == 1) ? YES : floating;
+    sheet.fullScreenOnly = (defMode == 2);
     sheet.favorites = favorites ?: @[];
     sheet.installed = installed ?: @[];
     sheet.pendingFirst = pendingFirst;
