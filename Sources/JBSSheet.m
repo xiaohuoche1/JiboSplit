@@ -65,14 +65,90 @@
 }
 @end
 
+/* 右上角那三颗。不用 UIButton 的 image+title 组合：
+ * iOS 15 起按钮会自己套一层 configuration，内边距和字号不再完全听 setTitle 的，
+ * 结果就是"搜索/结束/关闭"被撑得又大又歪。这里自己画，尺寸只认外部给的 frame。 */
+@interface JBSTinyPill : UIView
+@property(nonatomic) UIImageView *iconView;
+@property(nonatomic) UILabel *textLabel;
+@property(nonatomic) SEL action;
+@property(nonatomic, weak) id target;
++ (instancetype)pillWithSymbol:(NSString *)symbol title:(NSString *)title color:(UIColor *)color;
+- (void)setSymbol:(NSString *)symbol title:(NSString *)title;
+- (void)addTarget:(id)target action:(SEL)action;
+@end
+
+@implementation JBSTinyPill
+
++ (instancetype)pillWithSymbol:(NSString *)symbol title:(NSString *)title color:(UIColor *)color {
+    JBSTinyPill *pill = [JBSTinyPill new];
+    pill.backgroundColor = [UIColor colorWithWhite:1 alpha:0.45];
+    pill.layer.cornerRadius = 12;
+    pill.layer.cornerCurve = kCACornerCurveContinuous;
+    pill.layer.borderWidth = 0.8;
+    pill.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.65].CGColor;
+    pill.userInteractionEnabled = YES;
+    pill.clipsToBounds = YES;   // 内容不许溢出胶囊
+
+    pill.iconView = [UIImageView new];
+    pill.iconView.contentMode = UIViewContentModeScaleAspectFit;
+    pill.iconView.tintColor = color;
+    [pill addSubview:pill.iconView];
+
+    pill.textLabel = [UILabel new];
+    pill.textLabel.font = [UIFont systemFontOfSize:10 weight:UIFontWeightMedium];
+    pill.textLabel.textColor = color;
+    [pill addSubview:pill.textLabel];
+
+    [pill setSymbol:symbol title:title];
+    [pill addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:pill
+                                                                     action:@selector(handleTap)]];
+    return pill;
+}
+
+- (void)setSymbol:(NSString *)symbol title:(NSString *)title {
+    self.iconView.image = [[UIImage systemImageNamed:symbol]
+                           imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    self.textLabel.text = title;
+    [self setNeedsLayout];
+}
+
+- (void)addTarget:(id)target action:(SEL)action {
+    self.target = target;
+    self.action = action;
+}
+
+- (void)handleTap {
+    if (!self.target || !self.action) return;
+    IMP imp = [self.target methodForSelector:self.action];
+    if (!imp) return;
+    void (*fn)(id, SEL, id) = (void (*)(id, SEL, id))imp;
+    fn(self.target, self.action, self);
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat h = self.bounds.size.height, w = self.bounds.size.width;
+    if (h < 8 || w < 8) return;
+    CGFloat icon = MIN(11, h - 9);
+    [self.textLabel sizeToFit];
+    CGFloat textW = self.textLabel.bounds.size.width;
+    CGFloat total = icon + 3 + textW;
+    CGFloat x = (w - total) / 2;
+    self.iconView.frame = CGRectMake(x, (h - icon) / 2, icon, icon);
+    self.textLabel.frame = CGRectMake(x + icon + 3, 0, textW, h);
+}
+
+@end
+
 @interface JBSSplitSheet () <UITableViewDataSource, UITableViewDelegate>
 @property(nonatomic) UIView *dim;
 @property(nonatomic) UIView *card;
 @property(nonatomic) UILabel *titleLabel;
 @property(nonatomic) UILabel *subtitleLabel;
-@property(nonatomic) UIButton *closeButton;
-@property(nonatomic) UIButton *killButton;
-@property(nonatomic) UIButton *cancelButton;
+@property(nonatomic) JBSTinyPill *closeButton;
+@property(nonatomic) JBSTinyPill *killButton;
+@property(nonatomic) JBSTinyPill *cancelButton;
 @property(nonatomic) UIView *splitTile;
 @property(nonatomic) UIView *floatTile;
 @property(nonatomic) UIView *fullTile;
@@ -207,16 +283,18 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
                               weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
     [self.card addSubview:self.subtitleLabel];
 
-    self.closeButton = [self pillButton:@"关闭" symbol:@"xmark" color:UIColor.secondaryLabelColor
-                                action:@selector(closeTapped:)];
+    self.closeButton = [JBSTinyPill pillWithSymbol:@"xmark" title:@"关闭"
+                                             color:UIColor.secondaryLabelColor];
+    [self.closeButton addTarget:self action:@selector(closeTapped:)];
     [self.card addSubview:self.closeButton];
     // 结束进程：把拉起的应用一并收掉，桌面回到干净状态。
-    self.killButton = [self pillButton:@"结束" symbol:@"power" color:UIColor.systemRedColor
-                               action:@selector(killTapped:)];
+    self.killButton = [JBSTinyPill pillWithSymbol:@"power" title:@"结束" color:UIColor.systemRedColor];
+    [self.killButton addTarget:self action:@selector(killTapped:)];
     [self.card addSubview:self.killButton];
     // 搜索应用：面板里就地筛选，不用翻长列表。
-    self.cancelButton = [self pillButton:@"搜索" symbol:@"magnifyingglass" color:UIColor.systemBlueColor
-                                 action:@selector(searchTapped:)];
+    self.cancelButton = [JBSTinyPill pillWithSymbol:@"magnifyingglass" title:@"搜索"
+                                               color:UIColor.systemBlueColor];
+    [self.cancelButton addTarget:self action:@selector(searchTapped:)];
     [self.card addSubview:self.cancelButton];
 
     self.searchBar = [UIView new];
@@ -373,9 +451,8 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 
 - (void)updateSearchButton {
     BOOL on = self.searching;
-    [self.cancelButton setTitle:(on ? @"收起" : @"搜索") forState:UIControlStateNormal];
-    [self.cancelButton setImage:[UIImage systemImageNamed:(on ? @"chevron.up" : @"magnifyingglass")]
-                       forState:UIControlStateNormal];
+    [self.cancelButton setSymbol:(on ? @"chevron.up" : @"magnifyingglass")
+                           title:(on ? @"收起" : @"搜索")];
 }
 
 - (void)updateSearchLabel {
@@ -408,29 +485,6 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     else [self.query appendString:t];
     [self updateSearchLabel];
     [self reloadRows];
-}
-
-// 右上三颗：图标 + 中文，读起来比三个孤零零的符号明确。
-- (UIButton *)pillButton:(NSString *)title
-                  symbol:(NSString *)symbol
-                   color:(UIColor *)color
-                  action:(SEL)action {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-    [b setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
-    [b setTitle:title forState:UIControlStateNormal];
-    b.tintColor = color;
-    [b setTitleColor:color forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
-    b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.45];
-    b.layer.borderWidth = 0.8;
-    b.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.65].CGColor;
-    b.layer.cornerRadius = 14;
-    b.layer.cornerCurve = kCACornerCurveContinuous;
-    // 图标往右收一点、文字往左收一点，两者贴在一起看成一枚胶囊。
-    b.imageEdgeInsets = UIEdgeInsetsMake(0, -1, 0, 1);
-    b.titleEdgeInsets = UIEdgeInsetsMake(0, 3, 0, -3);
-    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    return b;
 }
 
 - (UIButton *)tabButton:(NSString *)title index:(NSInteger)index {
@@ -500,7 +554,7 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     UIView *grabber = [self.card viewWithTag:101];
     grabber.frame = CGRectMake((cardW - 40) / 2, 8, 40, 4);
 
-    CGFloat btnH = 28, btnW = 60, gap = 6;
+    CGFloat btnH = 26, btnW = 54, gap = 6;
     CGFloat right = cardW - 18 - btnW;
     self.titleLabel.frame = CGRectMake(20, 18, right - 20 - 8, 30);
     self.subtitleLabel.frame = CGRectMake(20, 50, right - 20 - 8, 17);
@@ -934,12 +988,9 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 
 - (void)dismiss {
     if (self.onClose) self.onClose();
-    CATransform3D leave = CATransform3DIdentity;
-    leave.m34 = -1.0 / 900.0;
-    leave = CATransform3DTranslate(leave, 0, 120, 0);
-    leave = CATransform3DRotate(leave, -8 * M_PI / 180.0, 1, 0, 0);
-    [UIView animateWithDuration:0.26 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
-        self.card.layer.transform = leave;
+    [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        self.card.transform = CGAffineTransformConcat(CGAffineTransformMakeTranslation(0, 90),
+                                                      CGAffineTransformMakeScale(0.97, 0.97));
         self.card.alpha = 0;
         self.dim.alpha = 0;
     } completion:^(BOOL finished) {
@@ -948,89 +999,18 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 }
 
 - (void)animateIn {
-    // 入场：背景压暗并轻轻推近，卡片从下方带 10° 后仰弹上来，
-    // 落定之后三张模式卡、页签、右上胶囊依次错峰冒出。
+    // 克制版入场：背景压暗，卡片从下方滑上来。
+    // 上一版试过 3D 后仰 + 子视图错峰，和布局互相打架（按钮被撑大、卡片错位），已撤掉。
     self.dim.alpha = 0;
-    self.dim.transform = CGAffineTransformMakeScale(1.05, 1.05);
-
-    CATransform3D tilt = CATransform3DIdentity;
-    tilt.m34 = -1.0 / 900.0;
-    tilt = CATransform3DTranslate(tilt, 0, 150, 0);
-    tilt = CATransform3DRotate(tilt, 10 * M_PI / 180.0, 1, 0, 0);
-    self.card.layer.transform = tilt;
+    self.card.transform = CGAffineTransformConcat(CGAffineTransformMakeTranslation(0, 90),
+                                                  CGAffineTransformMakeScale(0.97, 0.97));
     self.card.alpha = 0;
-
-    NSArray<UIView *> *tiles = @[self.splitTile, self.floatTile, self.fullTile];
-    for (UIView *tile in tiles) {
-        tile.alpha = 0;
-        tile.transform = CGAffineTransformMakeTranslation(0, 16);
-    }
-    NSArray<UIButton *> *tabs = @[self.tabFavButton, self.tabWorkButton, self.tabLifeButton, self.tabAllButton];
-    for (UIButton *tab in tabs) tab.alpha = 0;
-    NSArray<UIButton *> *pills = @[self.cancelButton, self.killButton, self.closeButton];
-    for (UIButton *pill in pills) {
-        pill.alpha = 0;
-        pill.transform = CGAffineTransformMakeScale(0.5, 0.5);
-    }
-    self.titleLabel.alpha = 0;
-    self.subtitleLabel.alpha = 0;
-    self.titleLabel.transform = CGAffineTransformMakeTranslation(-10, 0);
-    self.subtitleLabel.transform = CGAffineTransformMakeTranslation(-10, 0);
-    self.table.alpha = 0;
-
-    [UIView animateWithDuration:0.30 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+    [UIView animateWithDuration:0.24 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
         self.dim.alpha = 1;
-        self.dim.transform = CGAffineTransformIdentity;
     } completion:nil];
-
-    [UIView animateWithDuration:0.52 delay:0 usingSpringWithDamping:0.76 initialSpringVelocity:0.18
-                        options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState
-                     animations:^{
-        self.card.layer.transform = CATransform3DIdentity;
+    [UIView animateWithDuration:0.34 delay:0.01 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self.card.transform = CGAffineTransformIdentity;
         self.card.alpha = 1;
-    } completion:^(BOOL finished) {
-        if (finished) [self staggerInContents];
-    }];
-}
-
-// 卡片落定后内容依次出现：标题 → 三张卡 → 页签 → 列表。
-- (void)staggerInContents {
-    [UIView animateWithDuration:0.34 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
-        self.titleLabel.alpha = 1; self.subtitleLabel.alpha = 1;
-        self.titleLabel.transform = CGAffineTransformIdentity;
-        self.subtitleLabel.transform = CGAffineTransformIdentity;
-    } completion:nil];
-
-    NSArray<UIView *> *tiles = @[self.splitTile, self.floatTile, self.fullTile];
-    for (NSInteger i = 0; i < (NSInteger)tiles.count; i++) {
-        UIView *tile = tiles[(NSUInteger)i];
-        [UIView animateWithDuration:0.42 delay:0.04 + 0.05 * i
-             usingSpringWithDamping:0.72 initialSpringVelocity:0.25
-                          options:UIViewAnimationOptionCurveEaseOut
-                         animations:^{
-            tile.alpha = 1;
-            tile.transform = CGAffineTransformIdentity;
-        } completion:nil];
-    }
-    NSArray<UIButton *> *pills = @[self.cancelButton, self.killButton, self.closeButton];
-    for (NSInteger i = 0; i < (NSInteger)pills.count; i++) {
-        UIButton *pill = pills[(NSUInteger)i];
-        [UIView animateWithDuration:0.36 delay:0.10 + 0.05 * i
-             usingSpringWithDamping:0.62 initialSpringVelocity:0.3
-                          options:UIViewAnimationOptionCurveEaseOut
-                         animations:^{
-            pill.alpha = 1;
-            pill.transform = CGAffineTransformIdentity;
-        } completion:nil];
-    }
-    NSArray<UIButton *> *tabs = @[self.tabFavButton, self.tabWorkButton, self.tabLifeButton, self.tabAllButton];
-    for (NSInteger i = 0; i < (NSInteger)tabs.count; i++) {
-        UIButton *tab = tabs[(NSUInteger)i];
-        [UIView animateWithDuration:0.30 delay:0.18 + 0.03 * i options:UIViewAnimationOptionCurveEaseOut
-                         animations:^{ tab.alpha = 1; } completion:nil];
-    }
-    [UIView animateWithDuration:0.30 delay:0.24 options:UIViewAnimationOptionCurveEaseOut animations:^{
-        self.table.alpha = 1;
     } completion:nil];
 }
 
