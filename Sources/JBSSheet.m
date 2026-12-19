@@ -90,6 +90,8 @@
 @property(nonatomic) UIButton *tabLifeButton;
 @property(nonatomic) UIButton *tabAllButton;
 @property(nonatomic) UIView *tabLine;
+@property(nonatomic) UIView *tabPill;        // 页签的玻璃胶囊底
+@property(nonatomic) UIView *tabHighlight;   // 选中那块蓝色渐变滑块
 @property(nonatomic) UITableView *table;
 @property(nonatomic) UILabel *bottomHint;
 @property(nonatomic) NSInteger tabIndex;   // 0 常用 / 1 工作 / 2 生活 / 3 全部
@@ -162,23 +164,35 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 
 - (void)buildUI {
     self.backgroundColor = UIColor.clearColor;
+    // 面板自己锁定浅色：卡片是半透明白，深色模式下深字会看不见。
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
 
     self.dim = [[UIView alloc] initWithFrame:self.bounds];
     self.dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.dim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.30];
+    self.dim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.18];
     [self addSubview:self.dim];
     [self.dim addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
                                                                           action:@selector(closeTapped:)]];
 
     self.card = [UIView new];
-    self.card.backgroundColor = UIColor.systemBackgroundColor;
+    // 半透明白 + 高光描边：桌面壁纸从背后透出来，就是这版的通透感。
+    self.card.backgroundColor = [UIColor colorWithWhite:1 alpha:0.68];
     self.card.layer.cornerRadius = 28;
     self.card.layer.cornerCurve = kCACornerCurveContinuous;
+    self.card.layer.borderWidth = 1;
+    self.card.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.75].CGColor;
     self.card.layer.shadowColor = UIColor.blackColor.CGColor;
-    self.card.layer.shadowOpacity = 0.18;
-    self.card.layer.shadowRadius = 24;
-    self.card.layer.shadowOffset = CGSizeMake(0, 8);
+    self.card.layer.shadowOpacity = 0.22;
+    self.card.layer.shadowRadius = 26;
+    self.card.layer.shadowOffset = CGSizeMake(0, 10);
     [self addSubview:self.card];
+
+    // 顶边一条细高光，玻璃边缘的"亮线"。
+    UIView *topEdge = [UIView new];
+    topEdge.tag = 102;
+    topEdge.backgroundColor = [UIColor colorWithWhite:1 alpha:0.85];
+    topEdge.userInteractionEnabled = NO;
+    [self.card addSubview:topEdge];
 
     UIView *grabber = [UIView new];
     grabber.tag = 101;
@@ -231,25 +245,51 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     [self.card addSubview:self.floatTile];
     [self.card addSubview:self.fullTile];
 
+    self.tabPill = [UIView new];
+    self.tabPill.backgroundColor = [UIColor colorWithWhite:1 alpha:0.42];
+    self.tabPill.layer.cornerRadius = 17;
+    self.tabPill.layer.cornerCurve = kCACornerCurveContinuous;
+    self.tabPill.layer.borderWidth = 0.8;
+    self.tabPill.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.6].CGColor;
+    [self.card addSubview:self.tabPill];
+
+    // 选中滑块：蓝色渐变 + 一圈蓝光晕。
+    self.tabHighlight = [UIView new];
+    self.tabHighlight.layer.cornerRadius = 15;
+    self.tabHighlight.layer.cornerCurve = kCACornerCurveContinuous;
+    self.tabHighlight.layer.shadowColor = UIColor.systemBlueColor.CGColor;
+    self.tabHighlight.layer.shadowOpacity = 0.35;
+    self.tabHighlight.layer.shadowRadius = 8;
+    self.tabHighlight.layer.shadowOffset = CGSizeZero;
+    CAGradientLayer *tabGradient = [CAGradientLayer layer];
+    tabGradient.colors = @[(id)[UIColor colorWithRed:0.19 green:0.47 blue:1.0 alpha:1].CGColor,
+                           (id)[UIColor colorWithRed:0.38 green:0.74 blue:1.0 alpha:1].CGColor];
+    tabGradient.startPoint = CGPointMake(0, 0);
+    tabGradient.endPoint = CGPointMake(1, 1);
+    tabGradient.cornerRadius = 15;
+    [self.tabHighlight.layer insertSublayer:tabGradient atIndex:0];
+    [self.tabPill addSubview:self.tabHighlight];
+
     self.tabFavButton = [self tabButton:JBSStarGroups()[0] index:0];
     self.tabWorkButton = [self tabButton:JBSStarGroups()[1] index:1];
     self.tabLifeButton = [self tabButton:JBSStarGroups()[2] index:2];
     self.tabAllButton = [self tabButton:@"全部" index:3];
-    [self.card addSubview:self.tabFavButton];
-    [self.card addSubview:self.tabWorkButton];
-    [self.card addSubview:self.tabLifeButton];
-    [self.card addSubview:self.tabAllButton];
+    [self.tabPill addSubview:self.tabFavButton];
+    [self.tabPill addSubview:self.tabWorkButton];
+    [self.tabPill addSubview:self.tabLifeButton];
+    [self.tabPill addSubview:self.tabAllButton];
 
     self.tabLine = [UIView new];
     self.tabLine.backgroundColor = UIColor.systemBlueColor;
     self.tabLine.layer.cornerRadius = 1.5;
+    self.tabLine.hidden = YES;   // 有了滑块，下划线不用了
     [self.card addSubview:self.tabLine];
 
     self.table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.table.backgroundColor = UIColor.clearColor;
-    self.table.separatorInset = UIEdgeInsetsMake(0, 60, 0, 0);
-    self.table.separatorColor = UIColor.separatorColor;
-    self.table.rowHeight = 56;
+    self.table.separatorStyle = UITableViewCellSeparatorStyleNone;
+    self.table.rowHeight = 62;
+    self.table.backgroundColor = UIColor.clearColor;
     self.table.showsVerticalScrollIndicator = YES;
     self.table.dataSource = self;
     self.table.delegate = self;
@@ -381,7 +421,9 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     b.tintColor = color;
     [b setTitleColor:color forState:UIControlStateNormal];
     b.titleLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
-    b.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.45];
+    b.layer.borderWidth = 0.8;
+    b.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.65].CGColor;
     b.layer.cornerRadius = 14;
     b.layer.cornerCurve = kCACornerCurveContinuous;
     // 图标往右收一点、文字往左收一点，两者贴在一起看成一枚胶囊。
@@ -402,11 +444,15 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 
 - (UIView *)tileWithStyle:(NSInteger)style action:(SEL)action {
     UIView *tile = [UIView new];
-    tile.layer.cornerRadius = 16;
+    tile.layer.cornerRadius = 22;
     tile.layer.cornerCurve = kCACornerCurveContinuous;
-    tile.layer.borderWidth = 0.6;
-    tile.backgroundColor = UIColor.secondarySystemBackgroundColor;
-    tile.layer.borderColor = UIColor.separatorColor.CGColor;
+    tile.layer.borderWidth = 1;
+    tile.backgroundColor = [UIColor colorWithWhite:1 alpha:0.45];
+    tile.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.7].CGColor;
+    tile.layer.shadowColor = UIColor.blackColor.CGColor;
+    tile.layer.shadowOpacity = 0.07;
+    tile.layer.shadowRadius = 10;
+    tile.layer.shadowOffset = CGSizeMake(0, 4);
     [tile addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:action]];
 
     JBSModeIcon *icon = [[JBSModeIcon alloc] initWithFrame:CGRectMake(0, 0, 34, 34)];
@@ -520,13 +566,20 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
         self.bottomHint.hidden = NO;
         self.table.frame = CGRectMake(0, 246, cardW, cardH - 246 - 30);
     }
-    CGFloat tabW = (cardW - 32) / 4;
+    CGFloat pillW = cardW - 32;
+    self.tabPill.frame = CGRectMake(16, tabY, pillW, 34);
+    CGFloat tabW = pillW / 4;
     NSArray<UIButton *> *tabs = @[self.tabFavButton, self.tabWorkButton, self.tabLifeButton, self.tabAllButton];
     for (NSInteger i = 0; i < (NSInteger)tabs.count; i++)
-        tabs[(NSUInteger)i].frame = CGRectMake(16 + i * tabW, tabY, tabW, 34);
-    CGFloat lineW = MIN(22, tabW - 10);
+        tabs[(NSUInteger)i].frame = CGRectMake(i * tabW, 0, tabW, 34);
     NSInteger sel = MAX(0, MIN(3, self.tabIndex));
-    self.tabLine.frame = CGRectMake(16 + sel * tabW + (tabW - lineW) / 2, tabY + 30, lineW, 3);
+    self.tabHighlight.frame = CGRectMake(sel * tabW + 2, 2, MAX(1, tabW - 4), 30);
+    for (CALayer *layer in self.tabHighlight.layer.sublayers)
+        if ([layer isKindOfClass:CAGradientLayer.class]) layer.frame = self.tabHighlight.bounds;
+    self.tabLine.frame = CGRectZero;
+
+    UIView *topEdge = [self.card viewWithTag:102];
+    topEdge.frame = CGRectMake(1, 0.5, cardW - 2, 0.8);
 
     if (!self.searching) self.table.frame = CGRectMake(0, 246, cardW, cardH - 246 - 30);
     self.bottomHint.frame = CGRectMake(0, cardH - 24, cardW, 15);
@@ -592,10 +645,22 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuse];
         cell.backgroundColor = UIColor.clearColor;
         cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightRegular];
-        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        // 每行一片玻璃：圆角、细高光边，行间靠留白分开。
+        UIView *rowCard = [UIView new];
+        rowCard.tag = 900;
+        rowCard.userInteractionEnabled = NO;
+        rowCard.backgroundColor = [UIColor colorWithWhite:1 alpha:0.5];
+        rowCard.layer.cornerRadius = 14;
+        rowCard.layer.cornerCurve = kCACornerCurveContinuous;
+        rowCard.layer.borderWidth = 0.8;
+        rowCard.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.62].CGColor;
+        [cell.contentView insertSubview:rowCard atIndex:0];
         UIButton *star = [UIButton buttonWithType:UIButtonTypeSystem];
         star.tag = 500;
-        star.frame = CGRectMake(0, 0, 40, 40);
+        star.frame = CGRectMake(0, 0, 34, 34);
+        star.backgroundColor = [UIColor colorWithRed:1.0 green:0.80 blue:0.24 alpha:0.16];
+        star.layer.cornerRadius = 17;
         [star addTarget:self action:@selector(starTapped:) forControlEvents:UIControlEventTouchUpInside];
         UILongPressGestureRecognizer *hold =
             [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(starLongPressed:)];
@@ -612,7 +677,12 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     cell.textLabel.text = name;
     cell.textLabel.textColor = chosen ? UIColor.systemBlueColor : UIColor.labelColor;
     cell.textLabel.font = [UIFont systemFontOfSize:15 weight:(chosen ? UIFontWeightSemibold : UIFontWeightRegular)];
-    cell.backgroundColor = chosen ? [UIColor.systemBlueColor colorWithAlphaComponent:0.08] : UIColor.clearColor;
+    UIView *rowCard = [cell.contentView viewWithTag:900];
+    rowCard.frame = CGRectMake(4, 3, cell.bounds.size.width - 8, cell.bounds.size.height - 6);
+    rowCard.backgroundColor = chosen ? [UIColor.systemBlueColor colorWithAlphaComponent:0.16]
+                                     : [UIColor colorWithWhite:1 alpha:0.5];
+    rowCard.layer.borderColor = chosen ? [UIColor.systemBlueColor colorWithAlphaComponent:0.6].CGColor
+                                       : [UIColor colorWithWhite:1 alpha:0.62].CGColor;
     // 选中行左边缘一条蓝条，一眼看出选没选上。
     UIView *bar = [cell.contentView viewWithTag:701];
     if (!bar) {
@@ -623,7 +693,7 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
         bar.userInteractionEnabled = NO;
         [cell.contentView addSubview:bar];
     }
-    bar.hidden = !chosen;
+    bar.hidden = YES;   // 玻璃行里不需要左边缘蓝条了，选中靠整行泛蓝
 
     UIImage *icon = self.iconCache[bid];
     if (!icon) {
@@ -638,11 +708,16 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
         if (scaled) icon = scaled;
     }
     cell.imageView.image = icon;
+    cell.imageView.layer.cornerRadius = 8;
+    cell.imageView.layer.cornerCurve = kCACornerCurveContinuous;
+    cell.imageView.clipsToBounds = YES;
 
     BOOL starred = JBSIsStarred(bid);
     UIButton *star = (UIButton *)cell.accessoryView;
     [star setImage:[UIImage systemImageNamed:(starred ? @"star.fill" : @"star")] forState:UIControlStateNormal];
-    star.tintColor = starred ? UIColor.systemYellowColor : UIColor.tertiaryLabelColor;
+    star.tintColor = starred ? UIColor.systemOrangeColor : UIColor.tertiaryLabelColor;
+    star.backgroundColor = starred ? [UIColor colorWithRed:1.0 green:0.74 blue:0.18 alpha:0.28]
+                                   : [UIColor colorWithWhite:1 alpha:0.35];
     star.accessibilityIdentifier = bid;   // 点击时靠这个拿 bundle id
     return cell;
 }
@@ -772,10 +847,14 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     for (NSInteger i = 0; i < 3; i++) {
         BOOL selected = (i == mode);
         UIView *tile = tiles[(NSUInteger)i];
-        tile.backgroundColor = selected ? [accent colorWithAlphaComponent:0.10]
-                                        : UIColor.secondarySystemBackgroundColor;
-        tile.layer.borderColor = selected ? accent.CGColor : UIColor.separatorColor.CGColor;
-        tile.layer.borderWidth = selected ? 1.5 : 0.6;
+        tile.backgroundColor = selected ? [accent colorWithAlphaComponent:0.16]
+                                        : [UIColor colorWithWhite:1 alpha:0.45];
+        tile.layer.borderColor = selected ? accent.CGColor : [UIColor colorWithWhite:1 alpha:0.7].CGColor;
+        tile.layer.borderWidth = selected ? 1.8 : 1;
+        tile.layer.shadowColor = (selected ? accent : UIColor.blackColor).CGColor;
+        tile.layer.shadowOpacity = selected ? 0.32 : 0.07;
+        tile.layer.shadowRadius = selected ? 12 : 10;
+        tile.layer.shadowOffset = selected ? CGSizeZero : CGSizeMake(0, 4);
         icons[(NSUInteger)i].tint = selected ? accent : UIColor.labelColor;
         titles[(NSUInteger)i].textColor = selected ? accent : UIColor.labelColor;
         [icons[(NSUInteger)i] setNeedsDisplay];
@@ -785,8 +864,20 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     for (NSInteger i = 0; i < (NSInteger)tabs.count; i++) {
         BOOL on = (i == self.tabIndex);
         UIButton *b = tabs[(NSUInteger)i];
-        b.titleLabel.font = [UIFont systemFontOfSize:14 weight:(on ? UIFontWeightBold : UIFontWeightMedium)];
-        [b setTitleColor:(on ? UIColor.labelColor : UIColor.secondaryLabelColor) forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:14 weight:(on ? UIFontWeightSemibold : UIFontWeightMedium)];
+        [b setTitleColor:(on ? UIColor.whiteColor : UIColor.secondaryLabelColor) forState:UIControlStateNormal];
+    }
+    // 滑块滑过去，不是跳过去。
+    NSInteger sel = MAX(0, MIN(3, self.tabIndex));
+    CGFloat pillW = MAX(1, self.tabPill.bounds.size.width);
+    CGFloat tabW = pillW / 4;
+    CGRect target = CGRectMake(sel * tabW + 2, 2, MAX(1, tabW - 4), 30);
+    if (pillW < 40) {
+        self.tabHighlight.frame = target;   // 还没布局，直接给位置，别播动画
+    } else if (!CGRectEqualToRect(self.tabHighlight.frame, target)) {
+        [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+            self.tabHighlight.frame = target;
+        } completion:nil];
     }
 
     if (self.picked.count >= 2) {
