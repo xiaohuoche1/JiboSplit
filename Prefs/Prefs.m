@@ -85,7 +85,8 @@ static NSString *JBSSegmentDomain(id specifier) {
         if (saved) current=[saved integerValue];
     }
     NSInteger idx=_values ? (NSInteger)[_values indexOfObject:@(current)] : current;
-    if (idx>=0 && idx<_seg.numberOfSegments) _seg.selectedSegmentIndex=idx;
+    NSInteger segCount=(NSInteger)_seg.numberOfSegments;
+    if (idx>=0 && idx<segCount) _seg.selectedSegmentIndex=idx;
     [self setNeedsLayout];
 }
 
