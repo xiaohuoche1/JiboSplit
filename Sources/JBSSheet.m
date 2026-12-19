@@ -82,11 +82,11 @@
 
 + (instancetype)pillWithSymbol:(NSString *)symbol title:(NSString *)title color:(UIColor *)color {
     JBSTinyPill *pill = [JBSTinyPill new];
-    pill.backgroundColor = [UIColor colorWithWhite:1 alpha:0.45];
+    pill.backgroundColor = [UIColor colorWithWhite:0.955 alpha:1];
     pill.layer.cornerRadius = 12;
     pill.layer.cornerCurve = kCACornerCurveContinuous;
     pill.layer.borderWidth = 0.8;
-    pill.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.65].CGColor;
+    pill.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.07].CGColor;
     pill.userInteractionEnabled = YES;
     pill.clipsToBounds = YES;   // 内容不许溢出胶囊
 
@@ -252,11 +252,11 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 
     self.card = [UIView new];
     // 半透明白 + 高光描边：桌面壁纸从背后透出来，就是这版的通透感。
-    self.card.backgroundColor = [UIColor colorWithWhite:1 alpha:0.68];
+    self.card.backgroundColor = [UIColor colorWithWhite:0.985 alpha:1];   // 不透明：注入层做不了实时模糊，半透明会漏出桌面图标
     self.card.layer.cornerRadius = 28;
     self.card.layer.cornerCurve = kCACornerCurveContinuous;
     self.card.layer.borderWidth = 1;
-    self.card.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.75].CGColor;
+    self.card.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.06].CGColor;
     self.card.layer.shadowColor = UIColor.blackColor.CGColor;
     self.card.layer.shadowOpacity = 0.22;
     self.card.layer.shadowRadius = 26;
@@ -266,7 +266,7 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     // 顶边一条细高光，玻璃边缘的"亮线"。
     UIView *topEdge = [UIView new];
     topEdge.tag = 102;
-    topEdge.backgroundColor = [UIColor colorWithWhite:1 alpha:0.85];
+    topEdge.backgroundColor = [UIColor colorWithWhite:0 alpha:0.05];
     topEdge.userInteractionEnabled = NO;
     [self.card addSubview:topEdge];
 
@@ -324,11 +324,11 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     [self.card addSubview:self.fullTile];
 
     self.tabPill = [UIView new];
-    self.tabPill.backgroundColor = [UIColor colorWithWhite:1 alpha:0.42];
+    self.tabPill.backgroundColor = [UIColor colorWithWhite:0.945 alpha:1];
     self.tabPill.layer.cornerRadius = 17;
     self.tabPill.layer.cornerCurve = kCACornerCurveContinuous;
     self.tabPill.layer.borderWidth = 0.8;
-    self.tabPill.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.6].CGColor;
+    self.tabPill.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.05].CGColor;
     [self.card addSubview:self.tabPill];
 
     // 选中滑块：蓝色渐变 + 一圈蓝光晕。
@@ -501,8 +501,8 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     tile.layer.cornerRadius = 22;
     tile.layer.cornerCurve = kCACornerCurveContinuous;
     tile.layer.borderWidth = 1;
-    tile.backgroundColor = [UIColor colorWithWhite:1 alpha:0.45];
-    tile.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.7].CGColor;
+    tile.backgroundColor = [UIColor colorWithWhite:0.965 alpha:1];
+    tile.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.06].CGColor;
     tile.layer.shadowColor = UIColor.blackColor.CGColor;
     tile.layer.shadowOpacity = 0.07;
     tile.layer.shadowRadius = 10;
@@ -704,11 +704,11 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
         UIView *rowCard = [UIView new];
         rowCard.tag = 900;
         rowCard.userInteractionEnabled = NO;
-        rowCard.backgroundColor = [UIColor colorWithWhite:1 alpha:0.5];
+        rowCard.backgroundColor = [UIColor colorWithWhite:0.97 alpha:1];
         rowCard.layer.cornerRadius = 14;
         rowCard.layer.cornerCurve = kCACornerCurveContinuous;
         rowCard.layer.borderWidth = 0.8;
-        rowCard.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.62].CGColor;
+        rowCard.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.05].CGColor;
         [cell.contentView insertSubview:rowCard atIndex:0];
         UIButton *star = [UIButton buttonWithType:UIButtonTypeSystem];
         star.tag = 500;
@@ -734,9 +734,9 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     UIView *rowCard = [cell.contentView viewWithTag:900];
     rowCard.frame = CGRectMake(4, 3, cell.bounds.size.width - 8, cell.bounds.size.height - 6);
     rowCard.backgroundColor = chosen ? [UIColor.systemBlueColor colorWithAlphaComponent:0.16]
-                                     : [UIColor colorWithWhite:1 alpha:0.5];
+                                     : [UIColor colorWithWhite:0.97 alpha:1];
     rowCard.layer.borderColor = chosen ? [UIColor.systemBlueColor colorWithAlphaComponent:0.6].CGColor
-                                       : [UIColor colorWithWhite:1 alpha:0.62].CGColor;
+                                       : [UIColor colorWithWhite:0 alpha:0.05].CGColor;
     // 选中行左边缘一条蓝条，一眼看出选没选上。
     UIView *bar = [cell.contentView viewWithTag:701];
     if (!bar) {
@@ -902,8 +902,8 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
         BOOL selected = (i == mode);
         UIView *tile = tiles[(NSUInteger)i];
         tile.backgroundColor = selected ? [accent colorWithAlphaComponent:0.16]
-                                        : [UIColor colorWithWhite:1 alpha:0.45];
-        tile.layer.borderColor = selected ? accent.CGColor : [UIColor colorWithWhite:1 alpha:0.7].CGColor;
+                                        : [UIColor colorWithWhite:0.965 alpha:1];
+        tile.layer.borderColor = selected ? accent.CGColor : [UIColor colorWithWhite:0 alpha:0.06].CGColor;
         tile.layer.borderWidth = selected ? 1.8 : 1;
         tile.layer.shadowColor = (selected ? accent : UIColor.blackColor).CGColor;
         tile.layer.shadowOpacity = selected ? 0.32 : 0.07;
@@ -988,9 +988,9 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
 
 - (void)dismiss {
     if (self.onClose) self.onClose();
-    [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
-        self.card.transform = CGAffineTransformConcat(CGAffineTransformMakeTranslation(0, 90),
-                                                      CGAffineTransformMakeScale(0.97, 0.97));
+    [UIView animateWithDuration:0.14 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        self.card.transform = CGAffineTransformConcat(CGAffineTransformMakeTranslation(0, 60),
+                                                      CGAffineTransformMakeScale(0.99, 0.99));
         self.card.alpha = 0;
         self.dim.alpha = 0;
     } completion:^(BOOL finished) {
@@ -1002,13 +1002,13 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     // 克制版入场：背景压暗，卡片从下方滑上来。
     // 上一版试过 3D 后仰 + 子视图错峰，和布局互相打架（按钮被撑大、卡片错位），已撤掉。
     self.dim.alpha = 0;
-    self.card.transform = CGAffineTransformConcat(CGAffineTransformMakeTranslation(0, 90),
-                                                  CGAffineTransformMakeScale(0.97, 0.97));
+    self.card.transform = CGAffineTransformConcat(CGAffineTransformMakeTranslation(0, 60),
+                                                  CGAffineTransformMakeScale(0.99, 0.99));
     self.card.alpha = 0;
-    [UIView animateWithDuration:0.24 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+    [UIView animateWithDuration:0.12 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
         self.dim.alpha = 1;
     } completion:nil];
-    [UIView animateWithDuration:0.34 delay:0.01 options:UIViewAnimationOptionCurveEaseOut animations:^{
+    [UIView animateWithDuration:0.19 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
         self.card.transform = CGAffineTransformIdentity;
         self.card.alpha = 1;
     } completion:nil];
