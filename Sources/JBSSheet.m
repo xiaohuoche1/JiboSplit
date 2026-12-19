@@ -98,7 +98,6 @@
 @property(nonatomic) CGFloat cardHeight;
 @property(nonatomic) NSInteger lastLaidTabIndex;
 @property(nonatomic, copy) NSSet<NSString *> *riskySet;
-@property(nonatomic) BOOL fullScreenOnly;                  // 全屏打开模式（与 floatingMode 互斥）
 @property(nonatomic) NSMutableArray<NSString *> *picked;   // 已点选的应用，最多两个
 @property(nonatomic) NSMutableString *query;                  // 搜索关键字
 @property(nonatomic) BOOL searching;
