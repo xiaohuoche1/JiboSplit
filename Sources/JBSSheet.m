@@ -193,16 +193,16 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
                               weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
     [self.card addSubview:self.subtitleLabel];
 
-    self.closeButton = [self roundButton:@"✕" color:UIColor.secondaryLabelColor
-                                 action:@selector(closeTapped:)];
+    self.closeButton = [self pillButton:@"关闭" symbol:@"xmark" color:UIColor.secondaryLabelColor
+                                action:@selector(closeTapped:)];
     [self.card addSubview:self.closeButton];
-    // 杀进程：把拉起的两个应用结束掉，桌面回到干净状态。
-    self.killButton = [self roundButton:@"⏻" color:UIColor.systemRedColor
-                                action:@selector(killTapped:)];
+    // 结束进程：把拉起的应用一并收掉，桌面回到干净状态。
+    self.killButton = [self pillButton:@"结束" symbol:@"power" color:UIColor.systemRedColor
+                               action:@selector(killTapped:)];
     [self.card addSubview:self.killButton];
     // 搜索应用：面板里就地筛选，不用翻长列表。
-    self.cancelButton = [self roundButton:@"⌕" color:UIColor.systemBlueColor
-                                  action:@selector(searchTapped:)];
+    self.cancelButton = [self pillButton:@"搜索" symbol:@"magnifyingglass" color:UIColor.systemBlueColor
+                                 action:@selector(searchTapped:)];
     [self.card addSubview:self.cancelButton];
 
     self.searchBar = [UIView new];
@@ -325,9 +325,17 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
         self.query = [NSMutableString string];
         [self reloadRows];
     }
+    [self updateSearchButton];
     [self setNeedsLayout];
     [self layoutIfNeeded];
     [self updateSearchLabel];
+}
+
+- (void)updateSearchButton {
+    BOOL on = self.searching;
+    [self.cancelButton setTitle:(on ? @"收起" : @"搜索") forState:UIControlStateNormal];
+    [self.cancelButton setImage:[UIImage systemImageNamed:(on ? @"chevron.up" : @"magnifyingglass")]
+                       forState:UIControlStateNormal];
 }
 
 - (void)updateSearchLabel {
@@ -362,13 +370,23 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     [self reloadRows];
 }
 
-- (UIButton *)roundButton:(NSString *)title color:(UIColor *)color action:(SEL)action {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+// 右上三颗：图标 + 中文，读起来比三个孤零零的符号明确。
+- (UIButton *)pillButton:(NSString *)title
+                  symbol:(NSString *)symbol
+                   color:(UIColor *)color
+                  action:(SEL)action {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    [b setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
     [b setTitle:title forState:UIControlStateNormal];
+    b.tintColor = color;
     [b setTitleColor:color forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
-    b.backgroundColor = UIColor.tertiarySystemFillColor;
-    b.layer.cornerRadius = 15;
+    b.titleLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
+    b.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    b.layer.cornerRadius = 14;
+    b.layer.cornerCurve = kCACornerCurveContinuous;
+    // 图标往右收一点、文字往左收一点，两者贴在一起看成一枚胶囊。
+    b.imageEdgeInsets = UIEdgeInsetsMake(0, -1, 0, 1);
+    b.titleEdgeInsets = UIEdgeInsetsMake(0, 3, 0, -3);
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return b;
 }
@@ -436,13 +454,13 @@ static NSString *JBSInitialsFor(NSString *pinyin) {
     UIView *grabber = [self.card viewWithTag:101];
     grabber.frame = CGRectMake((cardW - 40) / 2, 8, 40, 4);
 
-    CGFloat btn = 30, gap = 8;
-    CGFloat right = cardW - 18 - btn;
-    self.titleLabel.frame = CGRectMake(20, 20, right - 20 - 8, 28);
+    CGFloat btnH = 28, btnW = 60, gap = 6;
+    CGFloat right = cardW - 18 - btnW;
+    self.titleLabel.frame = CGRectMake(20, 18, right - 20 - 8, 30);
     self.subtitleLabel.frame = CGRectMake(20, 50, right - 20 - 8, 17);
-    self.closeButton.frame = CGRectMake(right, 18, btn, btn);
-    self.killButton.frame = CGRectMake(right - (btn + gap), 18, btn, btn);
-    self.cancelButton.frame = CGRectMake(right - 2 * (btn + gap), 18, btn, btn);
+    self.closeButton.frame = CGRectMake(right, 18, btnW, btnH);
+    self.killButton.frame = CGRectMake(right - (btnW + gap), 18, btnW, btnH);
+    self.cancelButton.frame = CGRectMake(right - 2 * (btnW + gap), 18, btnW, btnH);
 
     CGFloat tileGap = 8;
     CGFloat tileW = (cardW - 32 - 2 * tileGap) / 3;

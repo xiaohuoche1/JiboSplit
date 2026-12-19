@@ -41,7 +41,7 @@ def verify(deb,scheme):
     assert arch==expected_arch,(arch,expected_arch)
     assert run('dpkg-deb','-f',str(deb),'Package').strip()=='com.jiboteng.split'
     assert run('dpkg-deb','-f',str(deb),'Name').strip()=='季伯分屏'
-    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.4.9'
+    assert run('dpkg-deb','-f',str(deb),'Version').strip()=='0.5.0'
     data=subprocess.check_output(['dpkg-deb','--fsys-tarfile',str(deb)])
     with tarfile.open(fileobj=io.BytesIO(data),mode='r:') as tar:
         members=tar.getmembers()
@@ -69,7 +69,7 @@ def verify(deb,scheme):
         assert e['bundle']=='JBSplitPrefs' and e['label']==p['title']=='季伯分屏'
         assert e['detail']==info['NSPrincipalClass']=='JBSplitPrefsController'
         assert info['CFBundleExecutable']=='JBSplitPrefs','bundle executable declared'
-        assert e['icon']=='JBSplitIcon-v4.png' and str(info['CFBundleVersion'])=='21'
+        assert e['icon']=='JBSplitIcon-v4.png' and str(info['CFBundleVersion'])=='22'
         for name,size in [('JBSplitIcon-v4.png',29),('JBSplitIcon-v4@2x.png',58),('JBSplitIcon-v4@3x.png',87)]:
             b=(bundle/name).read_bytes()
             assert b[:8]==b'\x89PNG\r\n\x1a\n' and int.from_bytes(b[16:20],'big')==size and int.from_bytes(b[20:24],'big')==size
