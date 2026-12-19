@@ -1,0 +1,41 @@
+--- a/Sources/JBSController.m
++++ b/Sources/JBSController.m
+@@ -828,6 +848,14 @@
+             typeof(self) s=weak; if (!s) return;
+             [s startFirst:other second:nil floating:YES];
+         });
++    } else {
++        // 单应用原生窗格：系统已经在跑它，必须留一个"退出全屏"的入口，
++        // 否则用户进去了就出不来（以前这条路根本没有胶囊）。
++        self.nativeOnlyBundle=app;
++        self.homePill.hidden=NO;
++        [self.homePill setTitle:@"退出全屏" forState:UIControlStateNormal];
++        [self layoutHomePill];
++        [self.window bringSubviewToFront:self.homePill];
+     }
+ }
+ 
+@@ -837,9 +865,22 @@
+     BOOL borrowA=[self isNativeOnlyApp:a];
+     BOOL borrowB=(b.length > 0 && [self isNativeOnlyApp:b]);
+     if (borrowA && borrowB) {
+-        [self showError:@"两个应用都需要走系统窗口模式，暂时只能同时用一个。请只留其中一个微信/美团众包。"];
++        [self showError:@"两个应用都记录为需要系统原生窗格，暂时只能同时用一个。请只留其中一个。"];
+         return;
+     }
++    // 命中原生窗格的应用：直接走系统正规启动 + 缩放它自己的窗口，
++    // 而不是塞一张占位卡片等用户去点。以前这条路（launchNativeApp）写了却没接线，
++    // 所以被标记过的应用永远停在卡片上——这就是"调不出来"。
++    if (borrowA || borrowB) {
++        NSString *native = borrowA ? a : b;
++        NSString *other  = borrowA ? (b.length ? b : nil) : a;
++        if (![self stopSession]) {
++            [self showError:@"原会话未恢复，禁止启动新会话。请点“重试恢复”，仍失败请关闭目标应用或重启桌面。"];
++            return;
++        }
++        [self launchNativeApp:native other:other];
++        return;
++    }
+     NSArray<NSString *> *knownRisky=JBSRiskyApps();
+     BOOL crashedBefore=([knownRisky containsObject:a] || (b.length && [knownRisky containsObject:b]));
+     if (crashedBefore && !self.riskConfirmed && !borrowA && !borrowB) {
