@@ -3,9 +3,9 @@ import base64, hashlib, plistlib, shutil
 p=Path(__file__).resolve().parent
 
 # Debian sorts pre-releases with '~'; downloadable filenames use '-'.
-DEBIAN_VERSION='0.7.2'
-FILE_VERSION='0.7.2'
-BUNDLE_VERSION='37'
+DEBIAN_VERSION='0.7.3'
+FILE_VERSION='0.7.3'
+BUNDLE_VERSION='38'
 PREFS_CLASS='JBSplitPrefsController'
 PLISTS={}
 
@@ -56,24 +56,27 @@ add_plist(BUNDLE_DIR+'/Info.plist',{
     'NSPrincipalClass':PREFS_CLASS})
 base={'defaults':'com.jiboteng.split','PostNotification':'com.jiboteng.split/preferences'}
 add_plist(BUNDLE_DIR+'/Root.plist',{'title':'季伯分屏','items':[
-    {'cell':'PSGroupCell','label':'功能','footerText':'打开后解锁桌面，屏幕边缘的短柄往屏幕里轻扫即可呼出分屏面板。'},
+    {'cell':'PSGroupCell','label':'基础','footerText':'打开后必须注销一次桌面（respring），SpringBoard 才会加载插件。'},
     dict(base,cell='PSSwitchCell',label='启用季伯分屏',key='Enabled',default=False),
-    {'cell':'PSGroupCell','label':'呼出方式','footerText':'长按短柄可左右换边，上下拖动可调高度，位置会自动记住。'},
+
+    {'cell':'PSGroupCell','label':'呼出方式','footerText':'短柄长按可左右换边，上下拖动可调高度，位置会自动记住。'},
     dict(base,cell='PSSwitchCell',label='边缘向内轻扫呼出',key='CornerSwipe',default=True),
     dict(base,cell='PSSwitchCell',label='短柄放在右边缘（可长按切换）',key='SwipeEdgeRight',default=True),
-    dict(base,cell='PSSliderCell',label='短柄长度（60–220）',key='ShortHandleLength',default=140,min=60,max=220),
-    dict(base,cell='PSSwitchCell',label='隐藏分隔条中间的小抓手',key='DividerHidePill',default=False),
-    {'cell':'PSGroupCell','label':'分屏行为','footerText':'整屏渲染：不跟随窗口的 App 也能完整显示；关掉则由 App 自己按窗口重排，画面更清晰。'},
+
+    {'cell':'PSGroupCell','label':'短柄长度','footerText':'60–220，默认 140。太短不好抓，太长会挡内容。'},
+    dict(base,cell='PSSliderCell',label='长度',key='ShortHandleLength',default=140,min=60,max=220),
+
+    {'cell':'PSGroupCell','label':'分屏与窗口','footerText':'整屏渲染：不跟随窗口的应用也能完整显示；关掉则由应用自己按窗口重排，画面更清晰。'},
     dict(base,cell='PSSwitchCell',label='应用按整屏渲染再缩放',key='FullScreenRender',default=True),
     dict(base,cell='PSSwitchCell',label='底部小白条上滑退出分屏',key='BottomSwipeExit',default=True),
-    dict(base,cell='PSSliderCell',label='圆角半径（8–26）',key='CornerRadius',default=20,min=8,max=26),
-    {'cell':'PSGroupCell','label':'使用方式','footerText':'上下分屏：拖中间药丸调比例，松手吸附对半/三七，比例会记住；拖到最上或最下退出那一侧；操作都在顶栏（交换 / 悬浮 / 全屏 / 关闭）；双击分隔条回对半；双击面板最上面切全屏。横屏会自动改成左右分屏。悬浮小窗：按住顶部拖动，右下角缩放，贴边收成图标标签，点一下还原。键盘弹出时分屏整块上收、小窗上移，输入框不会被盖住。退出：底部小白条上滑，或点顶栏关闭。'},
-    {'cell':'PSGroupCell','label':'兼容性','footerText':'有些应用第一次放进窗口时，自己的界面接不上；确认之后会改走系统原生窗格，以后直接那样打开。点下面的按钮可以把这些判断全部清空，让它们重新尝试放进窗口。'},
+    dict(base,cell='PSSwitchCell',label='隐藏分隔条中间的小抓手',key='DividerHidePill',default=False),
+
+    {'cell':'PSGroupCell','label':'兼容性','footerText':'强校验的应用第一次放进窗口可能接不上画面，确认后会改走系统原生窗格。清空记录可以让它们重新尝试。'},
     {'cell':'PSButtonCell','label':'清空兼容性记录','action':'clearCompat'},
-    {'cell':'PSGroupCell','label':'说明','footerText':'第一次进设置会弹一次「使用说明」，点「我明白了」立即关闭、之后不再自动弹；下面随时可以再看，出问题进「查看运行日志」。'},
-    {'cell':'PSButtonCell','label':'使用说明','action':'showGuide'},
     {'cell':'PSButtonCell','label':'查看运行日志','action':'showLog'},
-    {'cell':'PSGroupCell','label':'帮助与交流','footerText':'赞助完全自愿，不影响任何功能。QQ群：934601686。'},
+
+    {'cell':'PSGroupCell','label':'说明与帮助','footerText':'季伯分屏 · 由 季伯腾 制作。赞助完全自愿，不影响任何功能。QQ群：934601686。'},
+    {'cell':'PSButtonCell','label':'使用说明','action':'showGuide'},
     {'cell':'PSButtonCell','label':'赞助一下（喝杯饮料）','action':'showSponsor'},
     {'cell':'PSButtonCell','label':'加入 QQ 群（934601686）','action':'joinQQGroup'}]})
 add_plist('layout/Library/PreferenceLoader/Preferences/JiboSplit.plist',{'entry':{
@@ -111,6 +114,6 @@ def generate():
         f.write_bytes(plistlib.dumps(data,fmt=plistlib.FMT_XML,sort_keys=False))
     (p/'control').write_text(CONTROL)
     (p/'dist').mkdir(exist_ok=True)
-    print('Generated 0.7.2 metadata and icons; no packages installed.')
+    print('Generated 0.7.3 metadata and icons; no packages installed.')
 
 if __name__=='__main__': generate()

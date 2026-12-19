@@ -207,7 +207,8 @@ static void joinQQ(id object,SEL cmd) {
         [card addSubview:view];
     }
 
-    UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(88, 20, width - 32 - 104, 26)];
+    CGFloat pillW = 72;
+    UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(88, 20, width - 32 - 104 - pillW, 26)];
     name.text = @"季伯分屏";
     name.font = [UIFont systemFontOfSize:19 weight:UIFontWeightBold];
     [card addSubview:name];
@@ -221,6 +222,30 @@ static void joinQQ(id object,SEL cmd) {
     NSDictionary *info = [[self bundle] infoDictionary];
     NSString *version = info[@"CFBundleShortVersionString"] ?: @"";
     NSString *build = info[@"CFBundleVersion"] ?: @"";
+    // 右上角状态胶囊：一眼看出插件有没有被 SpringBoard 加载。
+    BOOL enabled = NO;
+    id enValue = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("Enabled"),
+                                                                 CFSTR("com.jiboteng.split"));
+    if (enValue) enabled = [enValue boolValue];
+    UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(CGRectGetMaxX(card.bounds) - 16 - pillW, 22, pillW, 24)];
+    pill.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    pill.backgroundColor = enabled
+        ? [UIColor colorWithRed:0.16 green:0.68 blue:0.32 alpha:0.15]
+        : [UIColor colorWithWhite:0.5 alpha:0.12];
+    pill.layer.cornerRadius = 12;
+    [card addSubview:pill];
+    UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(10, 9, 6, 6)];
+    dot.backgroundColor = enabled ? [UIColor colorWithRed:0.16 green:0.68 blue:0.32 alpha:1]
+                                  : [UIColor colorWithWhite:0.55 alpha:1];
+    dot.layer.cornerRadius = 3;
+    [pill addSubview:dot];
+    UILabel *pillText = [[UILabel alloc] initWithFrame:CGRectMake(21, 0, pillW - 24, 24)];
+    pillText.text = enabled ? @"已启用" : @"未开启";
+    pillText.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+    pillText.textColor = enabled ? [UIColor colorWithRed:0.10 green:0.55 blue:0.26 alpha:1]
+                                 : UIColor.secondaryLabelColor;
+    [pill addSubview:pillText];
+
     UILabel *ver = [[UILabel alloc] initWithFrame:CGRectMake(88, 68, width - 32 - 104, 16)];
     ver.text = build.length ? [NSString stringWithFormat:@"版本 %@ (%@)", version, build]
                             : [NSString stringWithFormat:@"版本 %@", version];
@@ -229,6 +254,13 @@ static void joinQQ(id object,SEL cmd) {
     [card addSubview:ver];
 
     table.tableHeaderView = header;
+
+    UILabel *footer = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, width, 46)];
+    footer.text = @"季伯分屏 · 由 季伯腾 制作";
+    footer.textAlignment = NSTextAlignmentCenter;
+    footer.font = [UIFont systemFontOfSize:11.5];
+    footer.textColor = UIColor.tertiaryLabelColor;
+    table.tableFooterView = footer;
 }
 
 - (void)viewDidAppear:(BOOL)animated {
