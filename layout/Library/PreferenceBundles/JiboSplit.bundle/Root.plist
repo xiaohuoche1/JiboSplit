@@ -10,7 +10,7 @@
 			<key>footerText</key>
 			<string>短柄：点一下、向内拉一下，或从屏幕边缘向内轻扫，都能呼出面板；上下拖动挪位置；长按换到另一边；长度 / 颜色 / 透明度在下面调。</string>
 			<key>label</key>
-			<string>季伯分屏 · 0.4.4</string>
+			<string>季伯分屏 · 0.4.5</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -80,7 +80,7 @@
 			<key>PostNotification</key>
 			<string>com.jiboteng.split/changed</string>
 			<key>cell</key>
-			<string>PSRadioGroupSpecifier</string>
+			<string>PSLinkListCell</string>
 			<key>default</key>
 			<string>float</string>
 			<key>defaults</key>
@@ -99,6 +99,8 @@
 				<string>float</string>
 				<string>full</string>
 			</array>
+			<key>label</key>
+			<string>默认模式</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -112,7 +114,7 @@
 			<key>PostNotification</key>
 			<string>com.jiboteng.split/changed</string>
 			<key>cell</key>
-			<string>PSRadioGroupSpecifier</string>
+			<string>PSLinkListCell</string>
 			<key>default</key>
 			<integer>4</integer>
 			<key>defaults</key>
@@ -135,6 +137,8 @@
 				<integer>4</integer>
 				<integer>5</integer>
 			</array>
+			<key>label</key>
+			<string>每行的个数</string>
 		</dict>
 		<dict>
 			<key>cell</key>
