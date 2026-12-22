@@ -916,23 +916,33 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 
     [self applyHandle];
 
-    // 边缘向内轻扫呼出（开关 SweepEdge）
-    UIScreenEdgePanGestureRecognizer *edge =
-        [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(edgeSwiped:)];
-    edge.edges = UIRectEdgeLeft | UIRectEdgeRight;
-    edge.cancelsTouchesInView = NO;
-    [root addGestureRecognizer:edge];
-    self.edgeGesture = edge;
-    [self applySweep];
+    [self healHandleIfNeeded];
+
+    // 边缘向内轻扫呼出（单独 try，别把后面的注册带崩）
+    @try {
+        UIScreenEdgePanGestureRecognizer *edge =
+            [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(edgeSwiped:)];
+        edge.edges = UIRectEdgeLeft | UIRectEdgeRight;
+        edge.cancelsTouchesInView = NO;
+        [root addGestureRecognizer:edge];
+        self.edgeGesture = edge;
+        [self applySweep];
+    } @catch (NSException *e) {
+        JBLog(@"边缘轻扫手势没加上：%@", e.reason);
+    }
 
     JBLog(@"启动：短柄 %@ 长度%.0f 比例%.2f 隐藏=%@ 显示开关=%@ 轻扫=%@",
           self.side, self.handleLength, self.handleRatio,
-          self.handle.hidden ? @"是" : @"否", JBBool(@"ShowHandle", YES) ? @"开" : @"关",
+          self.handle.hidden ? @"是" : @"否",
+          JBBool(@"ShowHandle", YES) ? @"开" : @"关",
           JBBool(@"SweepEdge", YES) ? @"开" : @"关");
+    JBLog(@"启动：短柄 frame=%@ 颜色=%@ alpha=%.2f Enabled=%@",
+          NSStringFromCGRect(self.handle.frame), self.handleHex, (double)self.handleAlpha,
+          JBBool(@"Enabled", YES) ? @"开" : @"关");
 
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
-    toast.text = @"季伯分屏 0.4.1 已加载\n点右缘细条呼出面板";
+    toast.text = @"季伯分屏 0.4.2 已加载\n点右缘细条呼出面板";
     toast.numberOfLines = 2;
     toast.textAlignment = NSTextAlignmentCenter;
     toast.textColor = UIColor.whiteColor;
@@ -973,13 +983,27 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     if (!self.panel.superview) [self togglePanel];
 }
 
+- (void)healHandleIfNeeded {
+    NSString *ver = JBString(@"JBHealVer", @"");
+    if ([ver isEqualToString:@"0.4.2"]) return;
+    BOOL enabled = JBBool(@"Enabled", YES);
+    BOOL show = JBBool(@"ShowHandle", YES);
+    JBLog(@"自检：Enabled=%@ ShowHandle=%@", enabled ? @"开" : @"关", show ? @"开" : @"关");
+    if (enabled && !show) {
+        JBLog(@"自愈：显示短柄被写成关，强制打开");
+        JBSetObject(@"ShowHandle", @YES);
+    }
+    JBSetObject(@"JBHealVer", @"0.4.2");
+    [self applyHandle];
+}
+
 - (void)applyHandle {
     if (!self.handle || !self.window) return;
     BOOL show = JBBool(@"Enabled", YES) && JBBool(@"ShowHandle", YES);
     self.handle.hidden = !show;
     if (!show) return;
     CGSize scr = self.window.bounds.size;
-    CGFloat thick = 10.0;                     // 贴边厚度
+    CGFloat thick = 12.0;                     // 贴边厚度
     CGFloat len = self.handleLength;
     CGFloat y = MIN(MAX(scr.height * self.handleRatio - len / 2, 40), scr.height - len - 40);
     CGFloat x = [self.side isEqualToString:@"left"] ? 0 : scr.width - thick;
@@ -1073,7 +1097,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.4.1 已注入 SpringBoard");
+        JBLog(@"constructor：季伯分屏 0.4.2 已注入 SpringBoard");
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

@@ -10,7 +10,7 @@
 			<key>footerText</key>
 			<string>短柄：点一下、向内拉一下，或从屏幕边缘向内轻扫，都能呼出面板；上下拖动挪位置；长按换到另一边；长度 / 颜色 / 透明度在下面调。</string>
 			<key>label</key>
-			<string>季伯分屏 · 0.4.1</string>
+			<string>季伯分屏 · 0.4.2</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -87,13 +87,13 @@
 			<string>com.jiboteng.split</string>
 			<key>key</key>
 			<string>DefaultMode</string>
-			<key>titles</key>
+			<key>validTitles</key>
 			<array>
 				<string>上下分屏</string>
 				<string>悬浮小窗</string>
 				<string>全屏打开</string>
 			</array>
-			<key>values</key>
+			<key>validValues</key>
 			<array>
 				<string>split</string>
 				<string>float</string>
@@ -119,7 +119,7 @@
 			<string>com.jiboteng.split</string>
 			<key>key</key>
 			<string>Columns</string>
-			<key>titles</key>
+			<key>validTitles</key>
 			<array>
 				<string>每行 1 个（原来的列表）</string>
 				<string>每行 2 个</string>
@@ -127,7 +127,7 @@
 				<string>每行 4 个</string>
 				<string>每行 5 个</string>
 			</array>
-			<key>values</key>
+			<key>validValues</key>
 			<array>
 				<integer>1</integer>
 				<integer>2</integer>
