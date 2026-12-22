@@ -527,7 +527,7 @@ void gsRefreshPanelCells(void) {
             ]];
             controls.spacing = 4.0;
             controls.distribution = UIStackViewDistributionFillEqually;
-            controls.frame = CGRectMake(0, 0, 52.0, 24.0);
+            controls.frame = CGRectMake(0, 0, 74.0, 22.0);
             controls.hidden = YES;
             controls.alpha = 0;
             [cell addSubview:controls];
@@ -1512,8 +1512,8 @@ void gsBuildFloatWindow(CGPoint spot, _G573996df *item) {
         [stack.trailingAnchor constraintEqualToAnchor:controls.trailingAnchor],
         [stack.topAnchor constraintEqualToAnchor:controls.topAnchor],
         [stack.bottomAnchor constraintEqualToAnchor:controls.bottomAnchor],
-        [stack.widthAnchor constraintEqualToConstant:94.0],
-        [stack.heightAnchor constraintEqualToConstant:22.0],
+        [stack.widthAnchor constraintEqualToConstant:168.0],
+        [stack.heightAnchor constraintEqualToConstant:24.0],
         [grip0.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:28.0],
         [grip0.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:28.0],
         [grip1.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:-28.0],

@@ -57,6 +57,14 @@ static double JBStringFloat(NSString *key) {
     return r;
 }
 
+static NSInteger JBInt(NSString *key, NSInteger def) {
+    CFPropertyListRef v = CFPreferencesCopyAppValue((__bridge CFStringRef)key, (__bridge CFStringRef)JBDomain);
+    if (!v) return def;
+    NSInteger r = [(__bridge id)v integerValue];
+    CFRelease(v);
+    return r;
+}
+
 static void JBLog(NSString *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -156,7 +164,8 @@ static NSArray *JBLoadApps(void) {
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.mode = @"float";
+    NSString *dm = JBString(@"DefaultMode", @"float");
+    self.mode = (dm.length ? dm : @"float");
     self.tab = @"all";
     self.filter = nil;
     NSArray *s = JBString(@"Starred", nil) ? [[JBString(@"Starred", nil) componentsSeparatedByString:@","] mutableCopy] : [NSMutableArray array];
@@ -360,10 +369,35 @@ static NSArray *JBLoadApps(void) {
     return out;
 }
 
+- (NSInteger)columns {
+    NSInteger c = JBInt(@"Columns", 4);
+    if (c < 1) c = 1;
+    if (c > 5) c = 5;
+    return c;
+}
+
 - (void)buildRows {
     for (UIView *v in self.list.subviews) [v removeFromSuperview];
     NSArray *apps = [self visibleApps];
     CGFloat w = self.list.bounds.size.width;
+    NSInteger cols = [self columns];
+    if (cols <= 1) {
+        [self buildListRows:apps width:w];
+    } else {
+        [self buildGridRows:apps width:w cols:cols];
+    }
+    if (!apps.count) {
+        UILabel *empty = [[UILabel alloc] initWithFrame:CGRectMake(20, 30, w - 40, 60)];
+        empty.text = ([self.tab isEqualToString:@"all"] ? @"没有可列出的应用" : @"这个分类还没有应用\n长按列表里的应用可以归类");
+        empty.numberOfLines = 2;
+        empty.textAlignment = NSTextAlignmentCenter;
+        empty.font = [UIFont systemFontOfSize:13];
+        empty.textColor = JBColorSub;
+        [self.list addSubview:empty];
+    }
+}
+
+- (void)buildListRows:(NSArray *)apps width:(CGFloat)w {
     CGFloat rowH = 62;
     CGFloat gap = 8;
     CGFloat y = 2;
@@ -408,17 +442,72 @@ static NSArray *JBLoadApps(void) {
         y += rowH + gap;
         idx++;
     }
-    if (!apps.count) {
-        UILabel *empty = [[UILabel alloc] initWithFrame:CGRectMake(20, 30, w - 40, 60)];
-        empty.text = ([self.tab isEqualToString:@"all"] ? @"没有可列出的应用" : @"这个分类还没有应用\n长按列表里的应用可以归类");
-        empty.numberOfLines = 2;
-        empty.textAlignment = NSTextAlignmentCenter;
-        empty.font = [UIFont systemFontOfSize:13];
-        empty.textColor = JBColorSub;
-        [self.list addSubview:empty];
-    }
     self.list.contentSize = CGSizeMake(w, MAX(y, self.list.bounds.size.height));
 }
+
+- (void)buildGridRows:(NSArray *)apps width:(CGFloat)w cols:(NSInteger)cols {
+    CGFloat gap = 10;
+    CGFloat side = 14;
+    CGFloat cw = (w - side * 2 - gap * (cols - 1)) / cols;
+    CGFloat iconSide = MIN(cw - 22, cols >= 5 ? 42 : (cols == 4 ? 46 : 52));
+    CGFloat cellH = iconSide + 34;
+    CGFloat rowGap = 12;
+    NSInteger idx = 0;
+    for (JBApp *a in apps) {
+        NSInteger col = idx % cols;
+        NSInteger row = idx / cols;
+        CGRect f = CGRectMake(side + col * (cw + gap), 4 + row * (cellH + rowGap), cw, cellH);
+        UIView *cell = [[UIView alloc] initWithFrame:f];
+        cell.backgroundColor = [UIColor clearColor];
+        [cell addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rowTapped:)]];
+        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(rowLongPressed:)];
+        lp.minimumPressDuration = 0.5;
+        [cell addGestureRecognizer:lp];
+        objc_setAssociatedObject(cell, "bid", a.bundleId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+        CGFloat ix = (cw - iconSide) / 2;
+        UIImageView *icon = [[UIImageView alloc] initWithImage:a.icon];
+        icon.frame = CGRectMake(ix, 4, iconSide, iconSide);
+        CGFloat r = iconSide * 0.225;
+        icon.layer.cornerRadius = r;
+        icon.layer.cornerCurve = kCACornerCurveContinuous;
+        icon.clipsToBounds = YES;
+        icon.userInteractionEnabled = NO;
+        [cell addSubview:icon];
+
+        // 右上角小星：收藏
+        BOOL on = [self.starred containsObject:a.bundleId];
+        UIButton *star = [UIButton buttonWithType:UIButtonTypeCustom];
+        CGFloat ss = cols >= 5 ? 20 : 24;
+        star.frame = CGRectMake(ix + iconSide - ss * 0.75, 4 - ss * 0.15, ss, ss);
+        star.backgroundColor = [UIColor colorWithWhite:1 alpha:0.94];
+        star.layer.cornerRadius = ss / 2;
+        [star setImage:[UIImage systemImageNamed:on ? @"star.fill" : @"star"]
+              forState:UIControlStateNormal];
+        star.tintColor = on ? JBColorBlue : [UIColor colorWithWhite:0.72 alpha:1];
+        star.imageEdgeInsets = UIEdgeInsetsMake(ss * 0.22, ss * 0.22, ss * 0.22, ss * 0.22);
+        [star addTarget:self action:@selector(starTapped:) forControlEvents:UIControlEventTouchUpInside];
+        objc_setAssociatedObject(star, "bid", a.bundleId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [cell addSubview:star];
+
+        UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(-6, iconSide + 8, cw + 12, cols >= 5 ? 26 : 22)];
+        name.text = a.name;
+        name.font = [UIFont systemFontOfSize:(cols >= 5 ? 10.5 : (cols == 4 ? 11.5 : 12.5))];
+        name.textColor = JBColorText;
+        name.textAlignment = NSTextAlignmentCenter;
+        name.numberOfLines = cols >= 5 ? 2 : 1;
+        name.lineBreakMode = NSLineBreakByTruncatingTail;
+        name.userInteractionEnabled = NO;
+        [cell addSubview:name];
+
+        [self.list addSubview:cell];
+        idx++;
+    }
+    NSInteger rows = (apps.count + cols - 1) / cols;
+    CGFloat total = 4 + rows * (cellH + rowGap) + 8;
+    self.list.contentSize = CGSizeMake(w, MAX(total, self.list.bounds.size.height));
+}
+
 
 #pragma mark 交互
 
@@ -440,7 +529,7 @@ static NSArray *JBLoadApps(void) {
         UIImageView *iv = [c viewWithTag:401];
         iv.tintColor = on ? JBColorBlue : JBColorText;
     }
-    self.hint.text = [self.mode isEqualToString:@"split"] ? @"点应用直接开始 · 选中的应用进上下分屏"
+    self.hint.text = [self.mode isEqualToString:@"split"] ? @"选两个应用做上下分屏 · 右上角小星收藏"
                     : [self.mode isEqualToString:@"full"] ? @"点应用直接开始 · 以整屏方式打开"
                     : @"点应用直接开始 · 点四周收起";
 }
@@ -463,19 +552,61 @@ static NSArray *JBLoadApps(void) {
     }
 }
 
+static NSString *JBPendingSplit = nil;   // 上下分屏：等着配对的第一个应用
+
+- (void)openFloatOrReuse:(NSString *)bid done:(void (^)(void))done {
+    if (gsItemsByBundle[bid] != nil) {
+        JBLog(@"%@ 已经是浮窗，直接用", bid);
+        if (done) done();
+        return;
+    }
+    CGPoint spot = CGPointMake(self.bounds.size.width * 0.45, self.bounds.size.height * 0.35);
+    gsOpenFloatWindow(spot, bid, ^(NSString *error) {
+        if (error.length) {
+            JBLog(@"浮窗失败：%@ %@", bid, error);
+            gsShowToast(error, 0, 2);
+            return;
+        }
+        JBLog(@"浮窗成功：%@", bid);
+        if (done) done();
+    });
+}
+
+- (void)startSplitWith:(NSString *)bid {
+    NSString *pending = JBPendingSplit;
+    BOOL hasFirst = pending.length && ![pending isEqualToString:bid] && gsItemsByBundle[pending] != nil;
+    [self dismiss];
+    if (hasFirst) {
+        [self openFloatOrReuse:bid done:^{
+            NSString *err = gsStartSplit(pending, bid);
+            if (err.length) {
+                JBLog(@"上下分屏失败：%@", err);
+                gsShowToast(err, 0, 2);
+            } else {
+                JBPendingSplit = nil;
+                JBLog(@"上下分屏：%@ 上 / %@ 下", pending, bid);
+                gsShowToast(@"上下分屏已开", 0, 2);
+            }
+        }];
+        return;
+    }
+    [self openFloatOrReuse:bid done:^{
+        JBPendingSplit = bid;
+        gsShowToast(@"先放上半屏，再选一个应用放下半屏", 0, 2);
+    }];
+}
+
 - (void)rowTapped:(UITapGestureRecognizer *)g {
     NSString *bid = objc_getAssociatedObject(g.view, "bid");
     if (!bid.length) return;
     JBLog(@"开始 %@ 模式=%@", bid, self.mode);
+    if ([self.mode isEqualToString:@"split"]) {
+        [self startSplitWith:bid];
+        return;
+    }
     [self dismiss];
     if ([self.mode isEqualToString:@"float"]) {
-        CGPoint spot = CGPointMake(self.bounds.size.width * 0.45, self.bounds.size.height * 0.35);
-        gsOpenFloatWindow(spot, bid, ^(NSString *error) {
-            if (error.length) JBLog(@"浮窗失败：%@", error);
-            else JBLog(@"浮窗成功：%@", bid);
-        });
-    } else if ([self.mode isEqualToString:@"split"]) {
-        gsLaunchSplitApp(bid, 0);
+        [self openFloatOrReuse:bid done:nil];
     } else {
         gsOpenApplication(bid);
     }
@@ -617,6 +748,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 @property (nonatomic) NSInteger bootTries;
 @property (nonatomic, strong) UIWindow *window;
 @property (nonatomic, strong) JBHandleView *handle;
+@property (nonatomic, strong) UIScreenEdgePanGestureRecognizer *edgeGesture;
 @property (nonatomic, strong) JBPanel *panel;
 @property (nonatomic, copy) NSString *side;
 @property (nonatomic) CGFloat handleRatio;   // 0..1 屏幕高度比例
@@ -645,9 +777,10 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 }
 
 - (void)loadHandlePrefs {
-    self.side = JBString(@"HandleSide", @"right");
+    self.side = JBBool(@"HandleRight", YES) ? @"right" : @"left";
     self.handleRatio = clampd(JBBool(@"HandleYSet", NO) ? (CGFloat)JBStringFloat(@"HandleY") : 0.5, 0.06, 0.94);
-    self.handleLength = clampd(JBBool(@"HandleLenSet", NO) ? (CGFloat)JBStringFloat(@"HandleLength") : 68.0, 40.0, 220.0);
+    double len = JBStringFloat(@"HandleLength");
+    self.handleLength = clampd(len > 1 ? len : 68.0, 40.0, 220.0);
     self.handleHex = JBString(@"HandleColor", @"111111");
     CGFloat a = JBBool(@"HandleAlphaSet", NO) ? (CGFloat)JBStringFloat(@"HandleAlpha") : 0.55;
     self.handleAlpha = clampd(a, 0.15, 1.0);
@@ -709,13 +842,24 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     self.handle = h;
 
     [self applyHandle];
-    JBLog(@"启动：短柄 %@ 长度%.0f 比例%.2f 隐藏=%@ 显示开关=%@",
+
+    // 边缘向内轻扫呼出（开关 SweepEdge）
+    UIScreenEdgePanGestureRecognizer *edge =
+        [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(edgeSwiped:)];
+    edge.edges = UIRectEdgeLeft | UIRectEdgeRight;
+    edge.cancelsTouchesInView = NO;
+    [root addGestureRecognizer:edge];
+    self.edgeGesture = edge;
+    [self applySweep];
+
+    JBLog(@"启动：短柄 %@ 长度%.0f 比例%.2f 隐藏=%@ 显示开关=%@ 轻扫=%@",
           self.side, self.handleLength, self.handleRatio,
-          self.handle.hidden ? @"是" : @"否", JBBool(@"ShowHandle", YES) ? @"开" : @"关");
+          self.handle.hidden ? @"是" : @"否", JBBool(@"ShowHandle", YES) ? @"开" : @"关",
+          JBBool(@"SweepEdge", YES) ? @"开" : @"关");
 
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
-    toast.text = @"季伯分屏 0.3.0 已加载\n点右缘细条呼出面板";
+    toast.text = @"季伯分屏 0.4.0 已加载\n点右缘细条呼出面板";
     toast.numberOfLines = 2;
     toast.textAlignment = NSTextAlignmentCenter;
     toast.textColor = UIColor.whiteColor;
@@ -741,6 +885,19 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     JBSplitUI *ui = (__bridge JBSplitUI *)observer;
     [ui loadHandlePrefs];
     [ui applyHandle];
+    [ui applySweep];
+}
+
+- (void)applySweep {
+    if (!self.edgeGesture) return;
+    BOOL on = JBBool(@"Enabled", YES) && JBBool(@"SweepEdge", YES);
+    self.edgeGesture.enabled = on;
+}
+
+- (void)edgeSwiped:(UIScreenEdgePanGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateEnded) return;
+    JBLog(@"边缘轻扫：呼出");
+    if (!self.panel.superview) [self togglePanel];
 }
 
 - (void)applyHandle {
@@ -800,6 +957,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     if (g.state != UIGestureRecognizerStateBegan) return;
     self.side = [self.side isEqualToString:@"left"] ? @"right" : @"left";
     JBSetObject(@"HandleSide", self.side);
+    JBSetObject(@"HandleRight", @([self.side isEqualToString:@"right"]));
     [UIView animateWithDuration:0.22 animations:^{
         [self applyHandle];
     }];
@@ -828,7 +986,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.3.0 已注入 SpringBoard");
+        JBLog(@"constructor：季伯分屏 0.4.0 已注入 SpringBoard");
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

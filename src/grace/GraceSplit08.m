@@ -559,29 +559,46 @@ void gsCloseScreenAndCollapse(NSString *bundleId) {
     gsCloseAndRelaunch(bundleId);
 }
 
+// 浮窗上的操作按钮：本来是一个小圆点里塞 SF 符号，太小又看不懂，
+// 改成小胶囊 + 中文标签（关闭 / 收起 / 聚焦 / 分屏）。
+static NSString *gsControlLabelForSymbol(NSString *symbol) {
+    if ([symbol isEqualToString:@"xmark"]) return @"关闭";
+    if ([symbol isEqualToString:@"minus"]) return @"收起";
+    if ([symbol isEqualToString:@"viewfinder"]) return @"聚焦";
+    if ([symbol isEqualToString:@"rectangle.split.2x1"]) return @"分屏";
+    if ([symbol isEqualToString:@"rectangle.split.2x1.slash"]) return @"解除";
+    if ([symbol isEqualToString:@"arrow.up.left.and.arrow.down.right"]) return @"放大";
+    return symbol;
+}
+
 UIButton *gsControlButton(UIColor *color, NSString *symbol, _G61912705 *target) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-    button.backgroundColor = [UIColor colorWithWhite:0 alpha:1.0 / 255.0];
-    UIView *circle = [UIView new];
-    circle.userInteractionEnabled = NO;
-    circle.translatesAutoresizingMaskIntoConstraints = NO;
-    circle.backgroundColor = color;
-    circle.layer.cornerRadius = 6.0;
-    circle.layer.borderWidth = 0.5;
-    circle.layer.borderColor =
+    button.backgroundColor = [UIColor clearColor];
+    UIView *pill = [UIView new];
+    pill.userInteractionEnabled = NO;
+    pill.translatesAutoresizingMaskIntoConstraints = NO;
+    pill.backgroundColor = color;
+    pill.layer.cornerRadius = 8.0;
+    pill.layer.cornerCurve = kCACornerCurveContinuous;
+    pill.layer.borderWidth = 0.5;
+    pill.layer.borderColor =
         [[UIColor blackColor] colorWithAlphaComponent:0.18].CGColor;
-    UIImageView *icon = [[UIImageView alloc] initWithImage:gsSymbolImage(6.5, symbol, 9)];
-    icon.translatesAutoresizingMaskIntoConstraints = NO;
-    icon.tintColor = [[UIColor blackColor] colorWithAlphaComponent:0.55];
-    [circle addSubview:icon];
-    [button addSubview:circle];
+    UILabel *label = [UILabel new];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    label.text = gsControlLabelForSymbol(symbol);
+    label.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightSemibold];
+    label.textColor = [[UIColor blackColor] colorWithAlphaComponent:0.62];
+    label.textAlignment = NSTextAlignmentCenter;
+    label.userInteractionEnabled = NO;
+    [pill addSubview:label];
+    [button addSubview:pill];
     [NSLayoutConstraint activateConstraints:@[
-        [circle.widthAnchor constraintEqualToConstant:12.0],
-        [circle.heightAnchor constraintEqualToConstant:12.0],
-        [circle.centerXAnchor constraintEqualToAnchor:button.centerXAnchor],
-        [circle.centerYAnchor constraintEqualToAnchor:button.centerYAnchor],
-        [icon.centerXAnchor constraintEqualToAnchor:circle.centerXAnchor],
-        [icon.centerYAnchor constraintEqualToAnchor:circle.centerYAnchor],
+        [pill.widthAnchor constraintEqualToConstant:34.0],
+        [pill.heightAnchor constraintEqualToConstant:17.0],
+        [pill.centerXAnchor constraintEqualToAnchor:button.centerXAnchor],
+        [pill.centerYAnchor constraintEqualToAnchor:button.centerYAnchor],
+        [label.centerXAnchor constraintEqualToAnchor:pill.centerXAnchor],
+        [label.centerYAnchor constraintEqualToAnchor:pill.centerYAnchor],
     ]];
     [button addTarget:target action:@selector(fire:)
      forControlEvents:UIControlEventTouchUpInside];
