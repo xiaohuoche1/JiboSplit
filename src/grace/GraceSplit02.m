@@ -1298,7 +1298,12 @@ void gsBuildFloatWindow(CGPoint spot, _G573996df *item) {
     NSString *bundleId = item.bundleId;
     _G61912705 *focusTarget = [_G61912705 new];
     focusTarget.block = ^{
-        gsFocusBundle(bundleId);
+        // 全屏：先关掉浮窗，再按正常方式整屏打开这个 App
+        gsCloseBundle(bundleId);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+                           gsOpenApplication(bundleId);
+                       });
     };
     _G61912705 *closeTarget = [_G61912705 new];
     closeTarget.block = ^{

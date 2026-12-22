@@ -10,7 +10,7 @@
 			<key>footerText</key>
 			<string>短柄：点一下、向内拉一下，或从屏幕边缘向内轻扫，都能呼出面板；上下拖动挪位置；长按换到另一边；长度 / 颜色 / 透明度在下面调。</string>
 			<key>label</key>
-			<string>季伯分屏 · 0.4.2</string>
+			<string>季伯分屏 · 0.4.3</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>

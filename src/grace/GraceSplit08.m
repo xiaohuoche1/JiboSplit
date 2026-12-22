@@ -564,7 +564,7 @@ void gsCloseScreenAndCollapse(NSString *bundleId) {
 static NSString *gsControlLabelForSymbol(NSString *symbol) {
     if ([symbol isEqualToString:@"xmark"]) return @"关闭";
     if ([symbol isEqualToString:@"minus"]) return @"收起";
-    if ([symbol isEqualToString:@"viewfinder"]) return @"聚焦";
+    if ([symbol isEqualToString:@"viewfinder"]) return @"全屏";
     if ([symbol isEqualToString:@"rectangle.split.2x1"]) return @"分屏";
     if ([symbol isEqualToString:@"rectangle.split.2x1.slash"]) return @"解除";
     if ([symbol isEqualToString:@"arrow.up.left.and.arrow.down.right"]) return @"放大";
