@@ -13,6 +13,11 @@ JiboSplit_CFLAGS := -fobjc-arc -Isrc -Isrc/grace -Wno-unused-variable -Wno-unuse
 JiboSplit_LDFLAGS := -Wl,-x
 JiboSplit_FRAMEWORKS := UIKit QuartzCore CoreGraphics CoreImage IOSurface
 
+TWEAK_NAME += JiboSplitProbe
+JiboSplitProbe_FILES := src/JBProbe.m
+JiboSplitProbe_CFLAGS := -fobjc-arc
+JiboSplitProbe_FRAMEWORKS := UIKit Foundation
+
 include $(THEOS_MAKE_PATH)/tweak.mk
 
 before-package::
@@ -23,3 +28,4 @@ before-package::
 	[ -f tools/objc_isa.py ] && python3 tools/objc_isa.py $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib || true
 	[ -f tools/pac.py ] && python3 tools/pac.py $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib || true
 	$(TARGET_CODESIGN) -S $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib
+	$(TARGET_CODESIGN) -S $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplitProbe.dylib

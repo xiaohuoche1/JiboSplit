@@ -691,6 +691,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     win.hidden = NO;
     self.window = win;
     self.booted = YES;
+    JBSetObject(@"JBWindowOK", @YES);
     JBLog(@"启动：窗口已建好 level=%.0f 第%ld次", (double)win.windowLevel, (long)self.bootTries);
 
     [self loadHandlePrefs];
@@ -714,7 +715,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
-    toast.text = @"季伯分屏 0.2.0 已加载\n点右缘细条呼出面板";
+    toast.text = @"季伯分屏 0.3.0 已加载\n点右缘细条呼出面板";
     toast.numberOfLines = 2;
     toast.textAlignment = NSTextAlignmentCenter;
     toast.textColor = UIColor.whiteColor;
@@ -827,7 +828,9 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.2.0 已注入 SpringBoard");
+        JBLog(@"constructor：季伯分屏 0.3.0 已注入 SpringBoard");
+        JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
+        JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
     }
 }

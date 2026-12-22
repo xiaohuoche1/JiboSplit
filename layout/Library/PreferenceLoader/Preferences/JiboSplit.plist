@@ -16,7 +16,7 @@
 				<key>footerText</key>
 				<string>右缘细条是短柄：点一下或向内拉呼出面板；上下拖动挪位置；长按换到另一边。</string>
 				<key>label</key>
-				<string>季伯分屏 · 0.2.0</string>
+				<string>季伯分屏 · 0.2.4</string>
 			</dict>
 			<dict>
 				<key>PostNotification</key>
@@ -46,6 +46,62 @@
 				<key>label</key>
 				<string>显示边缘短柄</string>
 			</dict>
+			<dict>
+				<key>cell</key>
+				<string>PSGroupCell</string>
+				<key>footerText</key>
+				<string>0.2.3 的胖探针已经把桌面撞进安全模式，那种 arm64e 切片是旧 ABI，不能上机，已移除。这一版恢复成瘦 arm64 探针。</string>
+				<key>label</key>
+				<string>加载状态（灰开关只看状态）</string>
+			</dict>
+			<dict>
+				<key>PostNotification</key>
+				<string>com.jiboteng.split/changed</string>
+				<key>cell</key>
+				<string>PSSwitchCell</string>
+				<key>default</key>
+				<false/>
+				<key>defaults</key>
+				<string>com.jiboteng.split</string>
+				<key>enabled</key>
+				<false/>
+				<key>key</key>
+				<string>JBProbe</string>
+				<key>label</key>
+				<string>瘦 arm64 探针已加载</string>
+			</dict>
+			<dict>
+				<key>PostNotification</key>
+				<string>com.jiboteng.split/changed</string>
+				<key>cell</key>
+				<string>PSSwitchCell</string>
+				<key>default</key>
+				<false/>
+				<key>defaults</key>
+				<string>com.jiboteng.split</string>
+				<key>enabled</key>
+				<false/>
+				<key>key</key>
+				<string>JBAlive</string>
+				<key>label</key>
+				<string>主插件注入</string>
+			</dict>
+			<dict>
+				<key>PostNotification</key>
+				<string>com.jiboteng.split/changed</string>
+				<key>cell</key>
+				<string>PSSwitchCell</string>
+				<key>default</key>
+				<false/>
+				<key>defaults</key>
+				<string>com.jiboteng.split</string>
+				<key>enabled</key>
+				<false/>
+				<key>key</key>
+				<string>JBWindowOK</string>
+				<key>label</key>
+				<string>短柄已建窗</string>
+			</dict>
 		</array>
 		<key>label</key>
 		<string>季伯分屏</string>
@@ -58,7 +114,7 @@
 			<key>footerText</key>
 			<string>右缘细条是短柄：点一下或向内拉呼出面板；上下拖动挪位置；长按换到另一边。</string>
 			<key>label</key>
-			<string>季伯分屏 · 0.2.0</string>
+			<string>季伯分屏 · 0.2.4</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -87,6 +143,62 @@
 			<string>ShowHandle</string>
 			<key>label</key>
 			<string>显示边缘短柄</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>0.2.3 的胖探针已经把桌面撞进安全模式，那种 arm64e 切片是旧 ABI，不能上机，已移除。这一版恢复成瘦 arm64 探针。</string>
+			<key>label</key>
+			<string>加载状态（灰开关只看状态）</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.jiboteng.split/changed</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>enabled</key>
+			<false/>
+			<key>key</key>
+			<string>JBProbe</string>
+			<key>label</key>
+			<string>瘦 arm64 探针已加载</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.jiboteng.split/changed</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>enabled</key>
+			<false/>
+			<key>key</key>
+			<string>JBAlive</string>
+			<key>label</key>
+			<string>主插件注入</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.jiboteng.split/changed</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>enabled</key>
+			<false/>
+			<key>key</key>
+			<string>JBWindowOK</string>
+			<key>label</key>
+			<string>短柄已建窗</string>
 		</dict>
 	</array>
 	<key>title</key>
