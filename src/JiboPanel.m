@@ -917,6 +917,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     [self applyHandle];
 
     [self healHandleIfNeeded];
+    [self performSelector:@selector(recheckHandle) withObject:nil afterDelay:3.0];
 
     // 边缘向内轻扫呼出（单独 try，别把后面的注册带崩）
     @try {
@@ -942,7 +943,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
-    toast.text = @"季伯分屏 0.4.3 已加载\n点右缘细条呼出面板";
+    toast.text = @"季伯分屏 0.4.4 已加载\n点右缘细条呼出面板";
     toast.numberOfLines = 2;
     toast.textAlignment = NSTextAlignmentCenter;
     toast.textColor = UIColor.whiteColor;
@@ -983,9 +984,31 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     if (!self.panel.superview) [self togglePanel];
 }
 
+- (void)recheckHandle {
+    if (!self.window || !self.handle) {
+        JBLog(@"复查：窗口或短柄对象不在了");
+        JBSetObject(@"JBHandleShown", @NO);
+        return;
+    }
+    BOOL show = JBBool(@"Enabled", YES) && JBBool(@"ShowHandle", YES);
+    if (show && self.handle.hidden) {
+        JBLog(@"复查：短柄被藏起来了，重新加回去");
+        [self.window.rootViewController.view addSubview:self.handle];
+        self.handle.hidden = NO;
+        [self applyHandle];
+    }
+    [self.window.rootViewController.view bringSubviewToFront:self.handle];
+    BOOL visible = show && !self.handle.hidden && CGRectGetWidth(self.handle.frame) > 1;
+    JBLog(@"复查：frame=%@ hidden=%@ alpha=%.2f 窗口=%@ level=%.0f 可见=%@",
+          NSStringFromCGRect(self.handle.frame), self.handle.hidden ? @"是" : @"否",
+          (double)self.handle.alpha, self.window.hidden ? @"藏" : @"显",
+          (double)self.window.windowLevel, visible ? @"是" : @"否");
+    JBSetObject(@"JBHandleShown", @(visible));
+}
+
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.4.3"]) return;
+    if ([ver isEqualToString:@"0.4.4"]) return;
     BOOL enabled = JBBool(@"Enabled", YES);
     BOOL show = JBBool(@"ShowHandle", YES);
     JBLog(@"自检：Enabled=%@ ShowHandle=%@", enabled ? @"开" : @"关", show ? @"开" : @"关");
@@ -993,7 +1016,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         JBLog(@"自愈：显示短柄被写成关，强制打开");
         JBSetObject(@"ShowHandle", @YES);
     }
-    JBSetObject(@"JBHealVer", @"0.4.3");
+    JBSetObject(@"JBHealVer", @"0.4.4");
     [self applyHandle];
 }
 
@@ -1010,6 +1033,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     self.handle.frame = CGRectMake(x, y, thick, len);
     self.handle.barColor = JBColorFromHex(self.handleHex, self.handleAlpha);
     [self.window.rootViewController.view bringSubviewToFront:self.handle];
+    JBSetObject(@"JBHandleShown", @(show && CGRectGetWidth(self.handle.frame) > 1));
 }
 
 - (void)handleTapped:(UITapGestureRecognizer *)g {
@@ -1097,7 +1121,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.4.3 已注入 SpringBoard");
+        JBLog(@"constructor：季伯分屏 0.4.4 已注入 SpringBoard");
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

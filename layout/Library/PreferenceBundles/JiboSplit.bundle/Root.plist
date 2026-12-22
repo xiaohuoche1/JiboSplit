@@ -10,7 +10,7 @@
 			<key>footerText</key>
 			<string>短柄：点一下、向内拉一下，或从屏幕边缘向内轻扫，都能呼出面板；上下拖动挪位置；长按换到另一边；长度 / 颜色 / 透明度在下面调。</string>
 			<key>label</key>
-			<string>季伯分屏 · 0.4.3</string>
+			<string>季伯分屏 · 0.4.4</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -229,6 +229,20 @@
 			<string>JBWindowOK</string>
 			<key>label</key>
 			<string>短柄已建窗</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>enabled</key>
+			<false/>
+			<key>key</key>
+			<string>JBHandleShown</string>
+			<key>label</key>
+			<string>短柄在屏幕上</string>
 		</dict>
 	</array>
 	<key>title</key>
