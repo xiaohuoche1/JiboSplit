@@ -95,7 +95,7 @@ jobs:
           dpkg-deb -x "dist/roothide/JiboSplit-${VERSION}-test-roothide.deb" "$d"
           lipo -info "$d/Library/PreferenceBundles/JiboSplit.bundle/JiboSplit"
           lipo -info "$d/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib"
-          otool -l "$d/Library/PreferenceBundles/JiboSplit.bundle/JiboSplit" | grep -c LC_BUILD_VERSION
+          otool -l "$d/Library/PreferenceBundles/JiboSplit.bundle/JiboSplit" | grep -E "LC_BUILD_VERSION|platform" | head -4 || true
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
