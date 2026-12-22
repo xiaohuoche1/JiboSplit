@@ -1,0 +1,1349 @@
+#import "GraceSplit.h"
+#import <CoreFoundation/CoreFoundation.h>
+#import <QuartzCore/QuartzCore.h>
+#import <dispatch/dispatch.h>
+#import <dlfcn.h>
+#import <math.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+#import <stdint.h>
+#import <stdlib.h>
+#import <string.h>
+#import <strings.h>
+
+
+@interface NSObject (GSPrivate10)
+- (void)setInterfaceOrientation:(NSInteger)orientation;
+- (void)setDeviceOrientation:(NSInteger)orientation;
++ (id)optionsWithDictionary:(NSDictionary *)dictionary;
+- (id)sceneIfExists;
+- (id)newSceneViewWithReferenceSize:(CGSize)size
+                 contentOrientation:(NSInteger)contentOrientation
+               containerOrientation:(NSInteger)containerOrientation
+                      hostRequester:(id)hostRequester;
+- (id)newSceneViewWithReferenceSize:(CGSize)size
+                        orientation:(NSInteger)orientation
+                      hostRequester:(id)hostRequester;
+- (void)setDisplayMode:(NSInteger)mode animationFactory:(id)factory completion:(id)completion;
++ (id)sharedInstance;
+- (id)applicationWithBundleIdentifier:(NSString *)bundleId;
+- (id)processState;
+- (BOOL)isRunning;
+@end
+
+static NSString *gsDecodeString10(const uint8_t *bytes, NSUInteger length, int mul, int add) {
+    char buffer[128];
+    for (NSUInteger i = 0; i < length; i++) {
+        buffer[i] = (char)(bytes[i] ^ (uint8_t)((int)i * mul + add));
+    }
+    buffer[length] = 0;
+    NSString *result = [NSString stringWithUTF8String:buffer];
+    memset(buffer, 0, length + 1);
+    return result;
+}
+
+void gsApplySceneOrientation(id settings, NSInteger interfaceOrientation, NSInteger deviceOrientation) {
+    if (interfaceOrientation != 0) {
+        if ([settings respondsToSelector:@selector(setInterfaceOrientation:)]) {
+            [settings setInterfaceOrientation:interfaceOrientation];
+        }
+        if ([settings respondsToSelector:@selector(setDeviceOrientation:)]) {
+            [settings setDeviceOrientation:deviceOrientation ?: interfaceOrientation];
+        }
+    }
+}
+
+void gsSceneInterceptUpdate(id self, SEL _cmd, id scene, id settings) {
+    ((void (*)(id, SEL, id, id))gsOrigSceneSettingsUpdate)(self, _cmd, scene, settings);
+    NSString *identifier = [scene identifier] ?: @"";
+    id value = gsSceneOrientations[identifier];
+    if (value) {
+        gsForegroundScene(settings);
+        NSInteger interfaceOrientation = [value integerValue];
+        identifier = [scene identifier] ?: @"";
+        NSInteger deviceOrientation = [gsSceneDeviceOrientations[identifier] integerValue];
+        gsApplySceneOrientation(settings, interfaceOrientation, deviceOrientation);
+        identifier = [scene identifier] ?: @"";
+        gsApplySceneValues(settings, gsSceneSettingsValues[identifier]);
+    }
+}
+
+void gsSystemServiceHandleOpen(id self, SEL _cmd, id service, id request,
+                               void (^completion)(id)) {
+    NSString *bundleId = gsValueForKeySafe(request, @"bundleIdentifier");
+    id clientProcess = gsValueForKeySafe(request, @"clientProcess");
+    NSString *clientBundleId = gsValueForKeySafe(clientProcess, @"bundleIdentifier");
+    _G573996df *item = clientBundleId.length ? gsItemsByBundle[clientBundleId] : nil;
+    if (!item || !item.window || !bundleId.length ||
+        [bundleId isEqualToString:clientBundleId] ||
+        [bundleId containsString:@"ViewService"]) {
+        ((void (*)(id, SEL, id, id, void (^)(id)))gsOrigSystemServiceHandleOpen)(self, _cmd, service, request, completion);
+        return;
+    }
+    static const uint8_t trustedBytes[] = {138, 103, 127, 64, 111, 83, 92, 76, 36, 46, 105};
+    SEL trustedSelector = NSSelectorFromString(gsDecodeString10(trustedBytes, 11, '\t', -7));
+    if ([request respondsToSelector:trustedSelector]) {
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(request, trustedSelector, YES);
+    }
+    BOOL suspended = ![bundleId isEqualToString:@"com.apple.springboard"] && !gsAppIsForeground(bundleId);
+    id options = gsValueForKeySafe(request, @"options");
+    id dictionary = gsValueForKeySafe(options, @"dictionary");
+    id payload = dictionary[@"__PayloadURL"];
+    NSString *payloadString = nil;
+    if ([payload isKindOfClass:[NSURL class]]) {
+        payloadString = [payload absoluteString];
+    } else if ([payload isKindOfClass:[NSString class]]) {
+        payloadString = payload;
+    }
+    (void)payloadString;
+    if (!suspended) {
+        ((void (*)(id, SEL, id, id, void (^)(id)))gsOrigSystemServiceHandleOpen)(self, _cmd, service, request, completion);
+        return;
+    }
+    NSMutableDictionary *mutableDictionary =
+        [dictionary isKindOfClass:[NSDictionary class]] ? [dictionary mutableCopy]
+                                                         : [NSMutableDictionary dictionary];
+    mutableDictionary[@"__ActivateSuspended"] = @YES;
+    Class optionsClass = NSClassFromString(gsShellOptionsClassName());
+    id newOptions = [optionsClass optionsWithDictionary:mutableDictionary];
+    static const uint8_t optionsBytes[] = {172, 125, 37, 197, 179, 136, 92, 1, 201, 147, 35};
+    SEL optionsSelector = NSSelectorFromString(gsDecodeString10(optionsBytes, 11, '9', -0x21));
+    if (newOptions && [request respondsToSelector:optionsSelector]) {
+        ((void (*)(id, SEL, id))objc_msgSend)(request, optionsSelector, newOptions);
+    }
+    BOOL record = gsIsSplitBundle(item) && gsItemsByBundle[bundleId] == nil;
+    void (^recordBlock)(NSString *) = ^(NSString *error) {
+        if (!error && record && gsItemsByBundle[bundleId]) {
+            if (!gsSceneRecords) {
+                gsSceneRecords = [NSMutableDictionary dictionary];
+            }
+            gsSceneRecords[bundleId] = @{@"from": clientBundleId, @"at": [NSDate date]};
+        }
+    };
+    CGRect frame = item.window.frame;
+    CGRect bounds = [UIScreen mainScreen].bounds;
+    CGPoint spot = CGPointMake(CGRectGetMidX(frame) - bounds.size.width * 0.25,
+                               CGRectGetMidY(frame) + 40.0);
+    spot.x = MIN(MAX(spot.x, bounds.size.width * 0.3), bounds.size.width * 0.7);
+    spot.y = MIN(MAX(spot.y, bounds.size.height * 0.3), bounds.size.height * 0.7);
+    void (^wrappedCompletion)(id) = nil;
+    if (completion) {
+        wrappedCompletion = ^(id result) {
+            if (completion) {
+                completion(result);
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                gsOpenFloatWindow(spot, bundleId, ^(NSString *error) {
+                    recordBlock(error);
+                });
+            });
+        };
+    }
+    ((void (*)(id, SEL, id, id, void (^)(id)))gsOrigSystemServiceHandleOpen)(self, _cmd, service, request,
+                                                          wrappedCompletion);
+    if (!completion) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1000000000), dispatch_get_main_queue(), ^{
+            gsOpenFloatWindow(spot, bundleId, recordBlock);
+        });
+    }
+}
+
+BOOL gsStringContainsWord(id object, NSString *word) {
+    if (!word.length) {
+        return NO;
+    }
+    NSString *string = gsLayoutStateDescription(object);
+    if (!gsBundleIdCharacterSet) {
+        gsBundleIdCharacterSet = [NSCharacterSet characterSetWithCharactersInString:
+                                        @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._"];
+    }
+    NSUInteger length = string.length;
+    if (!length) {
+        return NO;
+    }
+    NSUInteger location = 0;
+    while (YES) {
+        NSRange range = [string rangeOfString:word
+                                      options:0
+                                        range:NSMakeRange(location, length - location)];
+        if (range.location == NSNotFound) {
+            return NO;
+        }
+        location = range.location + range.length;
+        if (string.length <= location) {
+            return YES;
+        }
+        if (![gsBundleIdCharacterSet characterIsMember:[string characterAtIndex:location]]) {
+            return YES;
+        }
+        length = string.length;
+        if (length - location == 0) {
+            return NO;
+        }
+    }
+}
+
+void gsWaitForScene(_G573996df *item, NSInteger retries, void (^done)(NSString *error)) {
+    id scene = [item.handle sceneIfExists];
+    if (scene) {
+        item.scene = scene;
+        done(nil);
+        return;
+    }
+    if (item.launchError) {
+        NSString *name = [item.app displayName] ?: item.bundleId;
+        done([NSString stringWithFormat:@"%@ 打不开，系统拒绝启动（可能已不再可用或证书失效），先在主屏幕点开看看", name]);
+        return;
+    }
+    if (retries > 0) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250000000), dispatch_get_main_queue(), ^{
+            gsWaitForScene(item, retries - 1, done);
+        });
+        return;
+    }
+    NSString *name = [item.app displayName] ?: item.bundleId;
+    done([NSString stringWithFormat:@"%@ 暂时打不开，请先正常打开一次再试", name]);
+}
+
+void gsRecordLaunchError(_G573996df *item, id result, NSError *error) {
+    (void)result;
+    if (error) {
+        NSString *message = error.localizedDescription ?: @"failed";
+        __weak _G573996df *weakItem = item;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            weakItem.launchError = message;
+        });
+    }
+}
+
+BOOL gsOrientationInMask(NSInteger orientation, NSUInteger mask) {
+    if (orientation == 0) {
+        return NO;
+    }
+    return (mask & (NSUInteger)(1 << (orientation & 0x1f))) != 0;
+}
+
+
+NSInteger gsDeviceOrientationForItem(_G573996df *item) {
+    if (item.splitRole == 0) {
+        return 0;
+    }
+    NSInteger orientation = gsOrientation;
+    if ((NSUInteger)(orientation - 3) > 1) {
+        orientation = 3;
+    }
+    if (!gsIsLandscapeOnly(item)) {
+        orientation = 1;
+    }
+    return orientation;
+}
+
+void gsUpdateSceneOrientation(NSInteger orientation, NSInteger deviceOrientation, id settings) {
+    gsForegroundScene(settings);
+    gsApplySceneOrientation(settings, orientation, deviceOrientation);
+}
+
+
+UIView *gsMakeSceneView(_G573996df *item) {
+    if (!gsSceneHostRequester) {
+        gsSceneHostRequester = [_Gb1c15099 new];
+    }
+    id handle = item.handle;
+    UIView *sceneView = nil;
+    if ([handle respondsToSelector:@selector(newSceneViewWithReferenceSize:contentOrientation:containerOrientation:hostRequester:)]) {
+        sceneView = [handle newSceneViewWithReferenceSize:gsFixedSize()
+                                      contentOrientation:1
+                                    containerOrientation:1
+                                           hostRequester:gsSceneHostRequester];
+    } else if ([handle respondsToSelector:@selector(newSceneViewWithReferenceSize:orientation:hostRequester:)]) {
+        sceneView = [item.handle newSceneViewWithReferenceSize:gsFixedSize()
+                                                   orientation:1
+                                                 hostRequester:gsSceneHostRequester];
+    }
+    if (![sceneView respondsToSelector:@selector(setDisplayMode:animationFactory:completion:)]) {
+        return nil;
+    }
+    [sceneView setDisplayMode:4 animationFactory:nil completion:nil];
+    return sceneView;
+}
+
+
+void gsTouchDownItem(_G573996df *item) {
+    if (item) {
+        gsRaiseItem(item);
+    }
+}
+
+void gsFocusBundle(NSString *bundleId) {
+    gsCloseAndRelaunch(bundleId);
+}
+
+void gsCloseBundle(NSString *bundleId) {
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"MCPVScreenUserClosed"
+                                                        object:bundleId];
+    gsCloseItemForBundle(bundleId);
+}
+
+void gsMinimizeBundle(NSString *bundleId) {
+    gsSetMinimized(bundleId, 1, nil, nil);
+}
+
+void gsToggleControls(_G573996df *item) {
+    if (item) {
+        gsSetControlsVisible(item, item.controls.isHidden);
+    }
+}
+
+
+
+void gsLongPressDrag(_G573996df *item, UIGestureRecognizer *gesture) {
+    if (!item) {
+        return;
+    }
+    CGPoint location = [gesture locationInView:gesture.view];
+    CGPoint fixed = [gesture.view convertPoint:location
+                             toCoordinateSpace:[UIScreen mainScreen].fixedCoordinateSpace];
+    CGPoint point = gsFixedPointForItem(fixed, item);
+    GSWindowLayout layout = gsWindowGeom(item.window);
+    double width = layout.size.width;
+    double height = layout.size.height;
+    NSString *foreground = gsForegroundBundleId();
+    BOOL existingSplit = NO;
+    BOOL canSplit = NO;
+    NSInteger zone = -1;
+    CGRect firstRect = CGRectZero;
+    CGRect secondRect = CGRectZero;
+    double extent = MAX(width, height);
+    double coordinate = width <= height ? point.y : point.x;
+    if (!gsSplitGestureArmed && gsIsWebAppSplit(foreground)) {
+        existingSplit = YES;
+        firstRect = gsSplitRectForRole(gsSplitRatioCurrent, 1);
+        secondRect = gsSplitRectForRole(gsSplitRatioCurrent, 2);
+        canSplit = YES;
+    } else {
+        BOOL other = foreground && !gsIsWebAppSplit(foreground) &&
+                     ![foreground isEqualToString:item.bundleId];
+        CGRectDivide(CGRectMake(0, 0, width, height), &firstRect, &secondRect, extent * 0.5,
+                     width <= height ? CGRectMinYEdge : CGRectMinXEdge);
+        canSplit = other;
+    }
+    if (canSplit) {
+        if (extent * 0.3 <= coordinate) {
+            zone = extent * 0.7 < coordinate ? 1 : -1;
+        } else {
+            zone = 0;
+        }
+    }
+    double radius = gsDisplayCornerRadius();
+    CGSize previewSize;
+    NSString *label = nil;
+    double previewRadius;
+    BOOL floating;
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        CGRect contentRect = [item.content convertRect:item.content.bounds
+                                     toCoordinateSpace:[UIScreen mainScreen].fixedCoordinateSpace];
+        CGPoint origin = gsFixedPointForItem(contentRect.origin, item);
+        CGPoint max = gsFixedPointForItem(
+            CGPointMake(CGRectGetMaxX(contentRect), CGRectGetMaxY(contentRect)), item);
+        CGSize size = CGSizeMake(max.x - origin.x, max.y - origin.y);
+        CGRect standardized = CGRectStandardize(
+            CGRectMake(origin.x, origin.y, size.width, size.height));
+        double fractionX = (point.x - standardized.origin.x) / MAX(size.width, 1.0);
+        gsPreviewFractionX = fmin(fmax(fractionX, 0.0), 1.0);
+        double fractionY = (point.y - standardized.origin.y) / MAX(size.height, 1.0);
+        gsPreviewFractionY = fmin(fmax(fractionY, 0.0), 0.3);
+        CGSize base = gsFixedSize();
+        previewSize = CGSizeMake(base.width * gsPrefFloatScale, base.height * gsPrefFloatScale);
+        label = @"浮窗";
+        previewRadius = 22.0;
+        zone = -1;
+        floating = YES;
+    } else if (zone < 0) {
+        CGSize base = gsFixedSize();
+        previewSize = CGSizeMake(base.width * gsPrefFloatScale, base.height * gsPrefFloatScale);
+        label = @"浮窗";
+        previewRadius = 22.0;
+        floating = YES;
+    } else {
+        CGRect zoneRect = zone == 0 ? firstRect : secondRect;
+        CGRect inset = CGRectInset(zoneRect, zoneRect.size.width * 0.06000000000000005 * 0.5,
+                                   zoneRect.size.height * 0.06000000000000005 * 0.5);
+        previewSize = inset.size;
+        previewRadius = 26.0;
+        floating = NO;
+    }
+    CGPoint previewOrigin = CGPointMake(point.x - previewSize.width * gsPreviewFractionX,
+                                        point.y - previewSize.height * gsPreviewFractionY);
+    previewOrigin.x = fmax(previewOrigin.x, 0.0);
+    if (width - previewSize.width <= previewOrigin.x) {
+        previewOrigin.x = width - previewSize.width;
+    }
+    previewOrigin.y = fmax(previewOrigin.y, 0.0);
+    if (height - previewSize.height <= previewOrigin.y) {
+        previewOrigin.y = height - previewSize.height;
+    }
+    CGRect previewRect = CGRectMake(previewOrigin.x, previewOrigin.y,
+                                    previewSize.width, previewSize.height);
+    NSMutableArray *caps = [@[[NSNull null], [NSNull null],
+                              gsMakeCap(previewRect, item.iconImage, label, previewRadius)]
+        mutableCopy];
+    if (existingSplit) {
+        UIImage *firstIcon = gsSplitItem(1).iconImage;
+        UIImage *secondIcon = gsSplitItem(2).iconImage;
+        if (zone != 0) {
+            caps[0] = gsMakeCap(CGRectInset(firstRect, firstRect.size.width * 0.06000000000000005 * 0.5,
+                                            firstRect.size.height * 0.06000000000000005 * 0.5),
+                                firstIcon, nil, 26.0);
+        }
+        if (zone != 1) {
+            caps[1] = gsMakeCap(CGRectInset(secondRect, secondRect.size.width * 0.06000000000000005 * 0.5,
+                                            secondRect.size.height * 0.06000000000000005 * 0.5),
+                                secondIcon, nil, 26.0);
+        }
+    } else if (canSplit) {
+        UIImage *icon = gsAppIcon(foreground);
+        if (floating) {
+            caps[0] = gsMakeCap(CGRectMake(0, 0, width, height), icon, nil, radius);
+        } else {
+            CGRect otherRect = zone == 0 ? secondRect : firstRect;
+            caps[0] = gsMakeCap(CGRectInset(otherRect, otherRect.size.width * 0.06000000000000005 * 0.5,
+                                            otherRect.size.height * 0.06000000000000005 * 0.5),
+                                icon, nil, 26.0);
+        }
+    }
+    double level = item.window.windowLevel;
+    UIGestureRecognizerState state = gesture.state;
+    if (state == UIGestureRecognizerStateChanged || state == UIGestureRecognizerStateBegan) {
+        if (state == UIGestureRecognizerStateBegan) {
+            gsStopThrowing(item, YES);
+            item.animSeq = item.animSeq + 1;
+            gsSavedSpotX = item.spot.x;
+            gsSavedSpotY = item.spot.y;
+            gsSavedWantScale = item.wantScale;
+            gsCapsZone = -2;
+            gsSetControlsVisible(item, NO);
+            gsHaptic(YES);
+            if (!canSplit) {
+                gsShowToast(@"先打开一个全屏 App，再把浮窗拖到它的上端 / 下端", 0, 2);
+            }
+        }
+        item.window.alpha = 0;
+        item.spot = CGPointMake(CGRectGetMidX(previewRect) / width,
+                                CGRectGetMidY(previewRect) / height);
+        NSInteger oldZone = gsCapsZone;
+        if (zone != oldZone && oldZone != -2) {
+            gsHaptic(NO);
+        }
+        gsShowCaps(level + 0.005, caps, zone != oldZone && gsCapsZone != -2);
+        gsCapsZone = zone;
+        return;
+    }
+    UIWindow *window = item.window;
+    if (zone >= 0 && state == UIGestureRecognizerStateEnded) {
+        void (^restore)(void) = ^{
+            window.alpha = 1.0;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300000000),
+                           dispatch_get_main_queue(), ^{
+                               gsShowCaps(0, nil, NO);
+                           });
+        };
+        if (existingSplit) {
+            gsSwapSplitRole(zone + 1, item.bundleId);
+            restore();
+        } else {
+            gsSwitchSplitTo(item.bundleId, foreground, zone == 0, restore);
+        }
+        return;
+    }
+    gsShowCaps(0, nil, NO);
+    if (state != UIGestureRecognizerStateEnded) {
+        item.spot = CGPointMake(gsSavedSpotX, gsSavedSpotY);
+    }
+    item.wantScale = gsSavedWantScale;
+    gsLayoutFloatWindow(item);
+    [UIView animateWithDuration:0.2
+                     animations:^{
+                         window.alpha = 1.0;
+                     }];
+}
+
+
+void gsSplitButtonTapped(NSString *bundleId) {
+    _G573996df *item = gsItemsByBundle[bundleId];
+    if (!item.window) {
+        return;
+    }
+    gsSetControlsVisible(item, NO);
+    if (gsSplitCardBundleId) {
+        gsShowSplitCard(bundleId, NO);
+        return;
+    }
+    GSWindowLayout layout = gsWindowGeom(item.window);
+    double coordinate = layout.size.width <= layout.size.height ? item.spot.y : item.spot.x;
+    NSString *foreground = gsForegroundBundleId();
+    if (!gsSplitGestureArmed && gsIsWebAppSplit(foreground)) {
+        gsSwapSplitRole(coordinate < 0.5 ? 1 : 2, bundleId);
+    } else if (!foreground || gsIsWebAppSplit(foreground)) {
+        gsShowSplitCard(bundleId, NO);
+    } else {
+        gsSwitchSplitTo(bundleId, foreground, coordinate < 0.5, nil);
+    }
+}
+
+void gsSetArcsOpacity(_G573996df *item, BOOL visible) {
+    [CATransaction begin];
+    [CATransaction setAnimationDuration:visible ? 0.12 : 0.3];
+    for (CALayer *arc in item.arcs) {
+        arc.opacity = (float)visible;
+    }
+    [CATransaction commit];
+}
+
+void gsArcsVisibilityChanged(_G573996df *item, BOOL visible) {
+    if (item) {
+        gsSetArcsOpacity(item, visible);
+    }
+}
+
+void gsHomeButtonTapped(_G573996df *item) {
+    if (!item) {
+        return;
+    }
+    if (!item.hasHome) {
+        gsAnimateItem(item, gsPrefFloatScale, item.spot, 0, 0.25, nil);
+    } else {
+        item.hasHome = NO;
+        double scale = fmax(item.homeScale, 0.25);
+        gsAnimateItem(item, scale, item.homeSpot, 0, 0.3, nil);
+    }
+}
+
+void gsItemAction(_G573996df *item, int arg) {
+    if (item && arg) {
+        gsStartRingSpin(item);
+    }
+}
+
+void gsResetView(UIView *view) {
+    view.transform = CGAffineTransformIdentity;
+    view.alpha = 1.0;
+}
+
+void gsDragItem(_G573996df *item, NSString *bundleId, CGPoint *startPoint,
+                CGPoint *startSpot, BOOL *flag, UIGestureRecognizer *gesture) {
+    if (!item) {
+        return;
+    }
+    GSWindowLayout layout = gsWindowGeom(item.window);
+    double width = layout.size.width;
+    double height = layout.size.height;
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        gsStopThrowing(item, YES);
+        item.animSeq = item.animSeq + 1;
+        *startPoint = gsGestureStartPoint(gesture, item);
+        *startSpot = item.spot;
+        *flag = gsItemIsSmall(item);
+        if (*flag) {
+            gsSetLook(1.06, 0.5, 0.5, item, YES);
+        }
+        if (item.lift != 0 || item.bump.x != 0 || item.bump.y != 0) {
+            startSpot->x += item.bump.x / width;
+            startSpot->y += (item.bump.y - item.lift) / height;
+            item.lift = 0;
+            item.bump = CGPointZero;
+        }
+    }
+    CGPoint point = gsGesturePointForItem(gesture, item);
+    BOOL edge = (point.x <= 18.0 && point.x < startPoint->x - 24.0) ||
+                (point.x >= width - 18.0 && point.x > startPoint->x + 24.0);
+    if (gesture.state == UIGestureRecognizerStateBegan ||
+        gesture.state == UIGestureRecognizerStateChanged) {
+        gsUpdateEdgeHint(point.y / height, edge, width * 0.5 < point.x);
+        item.window.alpha = edge ? 0.7 : 1.0;
+        double spotYPixels = point.y - startPoint->y + height * startSpot->y;
+        item.spot = CGPointMake(startSpot->x + (point.x - startPoint->x) / width,
+                                spotYPixels / height);
+        CGSize base = gsFixedSize();
+        double dimension = (item.orientation == 3 || item.orientation == 4) ? base.width
+                                                                             : base.height;
+        double threshold = round(item.scale * dimension) * 0.5 + 30.0;
+        item.lift = (*flag && spotYPixels < threshold) ? threshold - spotYPixels : 0;
+        gsLayoutFloatWindow(item);
+        return;
+    }
+    gsUpdateEdgeHint(0, NO, NO);
+    item.window.alpha = 1.0;
+    gsSetLook(1.0, 0.5, 0.5, item,
+              gesture.state != UIGestureRecognizerStateEnded || !edge);
+    CGPoint velocity = [(UIPanGestureRecognizer *)gesture velocityInView:item.content];
+    if (gesture.state == UIGestureRecognizerStateEnded && edge &&
+        (!*flag || fabs(velocity.x) < 600.0)) {
+        item.lift = 0;
+        gsSetMinimized(bundleId, 1, @(width * 0.5 < point.x), @(point.y / height));
+        if (item.minimized) {
+            item.spot = *startSpot;
+        }
+    } else if (gesture.state == UIGestureRecognizerStateEnded && *flag) {
+        gsThrowItem(velocity, item);
+    } else if (item.lift != 0) {
+        gsAnimateItem(item, item.wantScale, item.spot, 0, 0.25, nil);
+    }
+}
+
+CGPoint gsGestureStartPoint(UIGestureRecognizer *gesture, _G573996df *item) {
+    if ([gesture.view isKindOfClass:[_Ge4c26db8 class]]) {
+        return gsFixedPointForItem(((_Ge4c26db8 *)gesture.view).downPoint, item);
+    }
+    return gsGesturePointForItem(gesture, item);
+}
+
+CGPoint gsGesturePointForItem(UIGestureRecognizer *gesture, _G573996df *item) {
+    CGPoint location = [gesture locationInView:gesture.view];
+    CGPoint fixed = [gesture.view convertPoint:location
+                             toCoordinateSpace:[UIScreen mainScreen].fixedCoordinateSpace];
+    return gsFixedPointForItem(fixed, item);
+}
+
+
+void gsUpdateEdgeHint(double y, BOOL edge, BOOL right) {
+    _G554d6b94 *panel;
+    BOOL changed = NO;
+    if (!edge) {
+        if (!gsPanel.hint) {
+            return;
+        }
+        panel = gsSidebar();
+        panel.right = panel.hintRight;
+        y = panel.hintY;
+    } else {
+        panel = gsSidebar();
+        changed = !panel.hint;
+        if (!panel.hint) {
+            panel.hintRight = panel.right;
+            panel.hintY = panel.y;
+        }
+        panel.right = right;
+    }
+    panel.y = y;
+    panel.hint = edge;
+    gsLayoutSidebar(NO);
+    if (changed && !panel.expanded) {
+        gsHaptic(YES);
+        panel.bar.alpha = 0;
+        [UIView animateWithDuration:0.15
+                         animations:^{
+                             panel.bar.alpha = gsSidebarBarAlpha(panel);
+                         }];
+    }
+}
+
+CGPoint gsFixedPointForItem(CGPoint point, _G573996df *item) {
+    id fixedSpace = [UIScreen mainScreen].fixedCoordinateSpace;
+    id scene = item.window.windowScene;
+    id space = scene ? ((UIWindowScene *)scene).coordinateSpace : fixedSpace;
+    CGPoint converted = [fixedSpace convertPoint:point toCoordinateSpace:space];
+    GSWindowLayout layout = gsWindowGeom(item.window);
+    return CGPointApplyAffineTransform(converted, CGAffineTransformInvert(layout.transform));
+}
+
+
+void gsResizeItem(_G573996df *item, BOOL rightSide, CGSize *size, BOOL *small,
+                  double *startWantScale, CGPoint *startSpot, double *look,
+                  CGPoint *anchor, CGPoint *startPoint, UIGestureRecognizer *gesture) {
+    if (!item) {
+        return;
+    }
+    GSWindowLayout layout = gsWindowGeom(item.window);
+    double width = layout.size.width;
+    double height = layout.size.height;
+    BOOL landscape = item.orientation == 3 || item.orientation == 4;
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        item.resizing = YES;
+        item.animSeq = item.animSeq + 1;
+        item.hasHome = NO;
+        CGSize base = gsFixedSize();
+        size->width = round((landscape ? base.height : base.width) * item.scale);
+        size->height = round((landscape ? base.width : base.height) * item.scale);
+        *small = item.scale <= 0.251;
+        *startWantScale = item.wantScale;
+        *startSpot = item.spot;
+        *look = 1.0;
+        anchor->x = width * item.spot.x + (rightSide ? size->width * 0.5 : -size->width * 0.5);
+        anchor->y = height * item.spot.y - size->height * 0.5;
+        *startPoint = gsGestureStartPoint(gesture, item);
+    }
+    if (gesture.state == UIGestureRecognizerStateBegan ||
+        gesture.state == UIGestureRecognizerStateChanged) {
+        CGPoint point = gsGesturePointForItem(gesture, item);
+        double ratioX = (rightSide ? startPoint->x - point.x : point.x - startPoint->x) /
+                        size->width;
+        double ratioY = (point.y - startPoint->y) / size->height;
+        double delta = ratioX * ratioY < 0
+                           ? ratioX + ratioY
+                           : (fabs(ratioX) > fabs(ratioY) ? ratioX : ratioY);
+        CGSize base = gsFixedSize();
+        double baseWidth = landscape ? base.height : base.width;
+        double baseHeight = landscape ? base.width : base.height;
+        double rawScale = size->width * (delta + 1.0) / baseWidth;
+        double maxScale = fmin((width - 8.0) / baseWidth, (height - 64.0) / baseHeight);
+        double scale = fmax(rawScale, 0.25);
+        scale = fmin(scale, fmin(maxScale, 0.7));
+        item.wantScale = scale;
+        double oldLook = *look;
+        double newLook = 1.0;
+        if (rawScale < item.wantScale) {
+            newLook = 1.0 - 0.12 * (1.0 - exp((1.0 - rawScale / item.wantScale) * -2.5));
+        }
+        *look = newLook;
+        if (*small && oldLook > 0.95 && newLook <= 0.95) {
+            gsHaptic(NO);
+        }
+        item.look = newLook;
+        item.lookAnchor = CGPointMake(rightSide ? 1.0 : 0.0, 0);
+        double halfWidth = round(item.wantScale * baseWidth) * 0.5;
+        item.spot = CGPointMake(
+            (anchor->x + (rightSide ? -halfWidth : halfWidth)) / width,
+            (anchor->y + round(item.wantScale * baseHeight) * 0.5) / height);
+        gsLayoutFloatWindow(item);
+        return;
+    }
+    item.resizing = NO;
+    gsSetArcsOpacity(item, NO);
+    CGPoint velocity = [(UIPanGestureRecognizer *)gesture velocityInView:item.content];
+    double velocityX = rightSide ? velocity.x : -velocity.x;
+    BOOL shrink = velocity.y < 300.0 && fmax(-velocity.y, velocityX) >= 900.0 &&
+                  velocityX > -300.0;
+    BOOL minimize = NO;
+    if (gesture.state == UIGestureRecognizerStateEnded) {
+        if (*small) {
+            minimize = *look <= 0.95 || shrink;
+        } else {
+            minimize = shrink;
+        }
+    }
+    if (!minimize || gsItemIsLocked(item)) {
+        gsSetLook(1.0, item.lookAnchor.x, item.lookAnchor.y, item, YES);
+        return;
+    }
+    if (!*small) {
+        item.hasHome = YES;
+        item.homeScale = *startWantScale;
+        item.homeSpot = *startSpot;
+    }
+    CGSize miniSize = gsScaledScreenSize(0.25, item);
+    double x = rightSide ? width - 6.0 - miniSize.width * 0.5
+                         : miniSize.width * 0.5 + 6.0;
+    gsSetLook(1.0, item.lookAnchor.x, item.lookAnchor.y, item, YES);
+    gsAnimateItem(item, 0.25, CGPointMake(x / width, (miniSize.height * 0.5 + 36.0) / height), 0, 0.35, nil);
+    gsHaptic(NO);
+}
+
+_G61912705 *gsMakeResizeTarget(_G573996df *item, BOOL rightSide) {
+    __weak _G573996df *weakItem = item;
+    __block CGSize size = CGSizeZero;
+    __block BOOL small = NO;
+    __block double startWantScale = 0;
+    __block CGPoint startSpot = CGPointZero;
+    __block double look = 0;
+    __block CGPoint anchor = CGPointZero;
+    __block CGPoint startPoint = CGPointZero;
+    _G61912705 *target = [_G61912705 new];
+    target.block = (void (^)(void))^(id sender) {
+        gsResizeItem(weakItem, rightSide, &size, &small, &startWantScale, &startSpot,
+                     &look, &anchor, &startPoint, sender);
+    };
+    return target;
+}
+
+void gsPinchItem(_G573996df *item, NSString *bundleId, double *startScale,
+                 CGPoint *startSpot, double *anchorX, double *anchorY,
+                 CGPoint *startPoint, double *look, UIGestureRecognizer *gesture) {
+    if (!item) {
+        return;
+    }
+    GSWindowLayout layout = gsWindowGeom(item.window);
+    double width = layout.size.width;
+    double height = layout.size.height;
+    BOOL landscape = item.orientation == 3 || item.orientation == 4;
+    CGSize base = gsFixedSize();
+    double baseWidth = landscape ? base.height : base.width;
+    double baseHeight = landscape ? base.width : base.height;
+    item.resizing = gesture.state == UIGestureRecognizerStateBegan ||
+                    gesture.state == UIGestureRecognizerStateChanged;
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        gsStopThrowing(item, NO);
+        item.animSeq = item.animSeq + 1;
+        item.hasHome = NO;
+        item.lift = 0;
+        item.bump = CGPointZero;
+        *startScale = item.scale;
+        *startSpot = item.spot;
+        *anchorX = width * item.spot.x;
+        *anchorY = height * item.spot.y - round(item.scale * baseHeight) * 0.5;
+        *startPoint = gsGestureStartPoint(gesture, item);
+        *look = 1.0;
+    }
+    if (gesture.state == UIGestureRecognizerStateBegan ||
+        gesture.state == UIGestureRecognizerStateChanged) {
+        CGPoint point = gsGesturePointForItem(gesture, item);
+        double startHeight = round(*startScale * baseHeight);
+        double rawScale = *startScale * ((point.y + startHeight) - startPoint->y) / startHeight;
+        double maxScale = fmin((width - 8.0) / baseWidth, (height - 64.0) / baseHeight);
+        double scale = fmin(fmax(rawScale, 0.25), fmin(maxScale, 0.7));
+        item.wantScale = scale;
+        double newLook = 1.0;
+        if (rawScale < item.wantScale) {
+            newLook = 1.0 - 0.12 * (1.0 - exp((1.0 - rawScale / item.wantScale) * -2.5));
+        }
+        *look = newLook;
+        item.look = newLook;
+        item.lookAnchor = CGPointMake(0.5, 0);
+        item.spot = CGPointMake((point.x + *anchorX - startPoint->x) / width,
+                                (round(item.wantScale * baseHeight) * 0.5 + *anchorY) / height);
+        gsLayoutFloatWindow(item);
+        return;
+    }
+    CGPoint velocity = [(UIPanGestureRecognizer *)gesture velocityInView:item.content];
+    BOOL ended = gesture.state == UIGestureRecognizerStateEnded;
+    if (!ended || ((velocity.y > -1000.0 || -velocity.y <= fabs(velocity.x)) &&
+                   *look > 0.9) ||
+        gsItemIsLocked(item)) {
+        gsSetLook(1.0, item.lookAnchor.x, item.lookAnchor.y, item,
+                  fabs(velocity.x) < 800.0 || !ended);
+        if (fabs(velocity.x) >= 800.0 && ended && fabs(velocity.y) < fabs(velocity.x)) {
+            gsSetMinimized(bundleId, 1, @(velocity.x > 0), @(item.spot.y));
+            if (item.minimized) {
+                item.spot = *startSpot;
+                item.wantScale = *startScale;
+            }
+        }
+        return;
+    }
+    gsStopThrowing(item, NO);
+    item.animSeq = item.animSeq + 1;
+    UIWindow *window = item.window;
+    GSWindowLayout windowLayout = gsWindowGeom(window);
+    window.userInteractionEnabled = NO;
+    CGPoint translation = CGPointMake(
+        windowLayout.transform.tx + windowLayout.transform.c * -40.0,
+        windowLayout.transform.ty + windowLayout.transform.d * -40.0);
+    [UIView animateWithDuration:0.24
+                          delay:0
+                        options:0x20000
+                     animations:^{
+                         window.transform = CGAffineTransformConcat(
+                             CGAffineTransformMakeScale(0.82, 0.82),
+                             CGAffineTransformMakeTranslation(translation.x, translation.y));
+                         window.alpha = 0;
+                     }
+                     completion:^(BOOL finished) {
+                         [[NSNotificationCenter defaultCenter]
+                             postNotificationName:@"MCPVScreenUserClosed"
+                                           object:bundleId];
+                         gsCloseItemForBundle(bundleId);
+                     }];
+}
+
+NSMutableDictionary *gsMakeCap(CGRect rect, UIImage *icon, NSString *label, double corner) {
+    NSMutableDictionary *cap = [@{@"rect": [NSValue valueWithCGRect:rect],
+                                  @"corner": @(corner)} mutableCopy];
+    if (icon) {
+        cap[@"icon"] = icon;
+    }
+    if (label) {
+        cap[@"label"] = label;
+    }
+    return cap;
+}
+
+
+void gsShowCaps(double level, NSArray *caps, BOOL changed) {
+    if (!caps) {
+        _G0d5e4b2e *window = gsCapsWindow;
+        if (window && !window.hidden) {
+            [UIView animateWithDuration:0.25
+                                  delay:0
+                                options:4
+                             animations:^{
+                                 window.alpha = 0;
+                             }
+                             completion:^(BOOL finished) {
+                                 if (window.alpha < 0.01) {
+                                     window.hidden = YES;
+                                 }
+                             }];
+        }
+        return;
+    }
+    if (!gsCapsWindow) {
+        id scene = [gsSceneManager() windowScene];
+        _G0d5e4b2e *window = gsWindowWithScene([_G0d5e4b2e class], scene);
+        window.backgroundColor = [UIColor clearColor];
+        window.userInteractionEnabled = NO;
+        UIVisualEffectView *blur =
+            [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:19]];
+        blur.tag = 1;
+        UIView *dim = [UIView new];
+        dim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
+        dim.autoresizingMask = 0x12;
+        [blur.contentView addSubview:dim];
+        [window addSubview:blur];
+        for (NSInteger tag = 100; tag < 103; tag++) {
+            UIView *cap = [UIView new];
+            cap.tag = tag;
+            cap.clipsToBounds = YES;
+            cap.layer.cornerCurve = kCACornerCurveContinuous;
+            cap.alpha = 0;
+            cap.backgroundColor = [UIColor colorWithWhite:0.3 alpha:1.0];
+            UIView *center = [UIView new];
+            center.tag = 4;
+            center.bounds = CGRectMake(0, 0, 160, 110);
+            center.autoresizingMask = 0x2d;
+            UIImageView *icon = [UIImageView new];
+            icon.tag = 2;
+            icon.layer.cornerRadius = 13;
+            icon.layer.cornerCurve = kCACornerCurveContinuous;
+            icon.clipsToBounds = YES;
+            [center addSubview:icon];
+            UILabel *label = [UILabel new];
+            label.tag = 3;
+            label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+            label.textColor = [UIColor whiteColor];
+            label.textAlignment = NSTextAlignmentCenter;
+            label.frame = CGRectMake(0, 74, 160, 22);
+            [center addSubview:label];
+            [cap addSubview:center];
+            [window addSubview:cap];
+        }
+        gsCapsWindow = window;
+    }
+    _G0d5e4b2e *window = gsCapsWindow;
+    window.frame = [UIScreen mainScreen].bounds;
+    [window viewWithTag:1].frame = window.bounds;
+    window.windowLevel = level;
+    BOOL wasHidden = window.hidden;
+    if (wasHidden) {
+        window.hidden = NO;
+        window.alpha = 0;
+    }
+    if (window.alpha < 1.0) {
+        [UIView animateWithDuration:0.2
+                              delay:0
+                            options:4
+                         animations:^{
+                             window.alpha = 1;
+                         }
+                         completion:nil];
+    }
+    GSWindowLayout layout = gsWindowGeom(window);
+    double duration = changed ? 0.35 : 0.08;
+    double damping = changed ? 0.82 : 1.0;
+    for (NSInteger index = 0; index < 3; index++) {
+        UIView *capView = [window viewWithTag:index + 100];
+        id cap = index < (NSInteger)caps.count ? caps[index] : nil;
+        if (![cap isKindOfClass:[NSDictionary class]] || !cap) {
+            [UIView animateWithDuration:0.2
+                                  delay:0
+                                options:4
+                             animations:^{
+                                 capView.alpha = 0;
+                             }
+                             completion:nil];
+            continue;
+        }
+        CGRect rect = [cap[@"rect"] CGRectValue];
+        UIImageView *iconView = (UIImageView *)[capView viewWithTag:2];
+        if (cap[@"icon"] && iconView.image != cap[@"icon"]) {
+            iconView.image = cap[@"icon"];
+        }
+        UILabel *labelView = (UILabel *)[capView viewWithTag:3];
+        NSString *label = cap[@"label"];
+        BOOL capHidden = wasHidden || capView.alpha < 0.01;
+        if (label.length && ![labelView.text isEqualToString:label]) {
+            labelView.text = label;
+        }
+        CGRect iconFrame = CGRectMake(52, label.length ? 12 : 27, 56, 56);
+        BOOL sameGeometry = !changed && !capHidden &&
+            fabs(capView.bounds.size.width - rect.size.width) < 0.01 &&
+            fabs(capView.bounds.size.height - rect.size.height) < 0.01 &&
+            fabs(capView.layer.cornerRadius - [cap[@"corner"] doubleValue]) < 0.01 &&
+            CGRectEqualToRect(iconView.frame, iconFrame) &&
+            labelView.alpha == (label.length ? 1 : 0);
+        void (^layoutCap)(void) = ^{
+            capView.alpha = 1;
+            if (sameGeometry) {
+                capView.center = CGPointApplyAffineTransform(
+                    CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect)),
+                    layout.transform);
+                capView.transform = layout.snapped;
+                return;
+            }
+            capView.transform = CGAffineTransformIdentity;
+            capView.bounds = CGRectMake(0, 0, rect.size.width, rect.size.height);
+            capView.center = CGPointApplyAffineTransform(
+                CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect)), layout.transform);
+            capView.transform = layout.snapped;
+            capView.layer.cornerRadius = [cap[@"corner"] doubleValue];
+            [capView viewWithTag:4].center =
+                CGPointMake(rect.size.width * 0.5, rect.size.height * 0.5);
+            iconView.frame = iconFrame;
+            labelView.alpha = label.length ? 1 : 0;
+        };
+        if (!capHidden) {
+            [UIView animateWithDuration:duration
+                                  delay:0
+                 usingSpringWithDamping:damping
+                  initialSpringVelocity:0
+                                options:4
+                             animations:layoutCap
+                             completion:nil];
+        } else {
+            [UIView performWithoutAnimation:^{
+                layoutCap();
+                capView.alpha = 0;
+            }];
+            [UIView animateWithDuration:0.2
+                             animations:^{
+                                 capView.alpha = 1;
+                             }];
+        }
+    }
+}
+
+void gsSwapSplitRole(NSInteger role, NSString *bundleId) {
+    NSString *target = role == 1 ? gsSplitTopBundleId : gsSplitBottomBundleId;
+    NSString *other = role == 1 ? gsSplitBottomBundleId : gsSplitTopBundleId;
+    if (!target || !other || [bundleId isEqualToString:other]) {
+        return;
+    }
+    NSString *result = role == 1 ? gsStartSplit(bundleId, other)
+                                 : gsStartSplit(gsSplitTopBundleId, bundleId);
+    if (!result) {
+        gsCloseItemForBundle(target);
+    } else {
+        gsShowToast(result, 0, 2);
+    }
+}
+
+NSString *gsGestureManagerClassName(void) {
+    static const unsigned char cipher[] = {
+        55, 183, 203, 118, 193, 87, 142, 50, 159, 13, 98, 254, 73, 146, 43, 144,
+        0, 96, 251, 96, 221, 58, 174, 30, 142, 232, 83, 206, 46, 176, 5, 150, 246};
+    return gsDecodeString10(cipher, sizeof(cipher), -0x6f, 100);
+}
+
+
+static BOOL gsAppNotRunning(NSString *bundleId) {
+    id manager = [NSClassFromString(gsApplicationControllerClassName()) sharedInstance];
+    id app = [manager applicationWithBundleIdentifier:bundleId];
+    return ![[app processState] isRunning];
+}
+
+static void gsAddShot(UIView *view, UIImage *shot, BOOL loading) {
+    CGRect bounds = view.bounds;
+    UIImageView *imageView = [[UIImageView alloc] initWithImage:shot];
+    imageView.tag = 11;
+    if (shot) {
+        double scale = shot.size.width > 0 ? bounds.size.width / shot.size.width : 1.0;
+        imageView.frame = CGRectMake(0, 0, bounds.size.width, scale * shot.size.height);
+    }
+    [view addSubview:imageView];
+    if (loading) {
+        UIView *dim = [[UIView alloc] initWithFrame:bounds];
+        dim.tag = 12;
+        dim.autoresizingMask = 0x12;
+        dim.backgroundColor = [UIColor colorWithWhite:0 alpha:gsPrefDimInactive ? 0.3 : 0];
+        [view addSubview:dim];
+        UIActivityIndicatorView *spinner =
+            [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:100];
+        spinner.tag = 13;
+        spinner.center = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+        spinner.autoresizingMask = 0x2d;
+        [spinner startAnimating];
+        [view addSubview:spinner];
+    }
+}
+
+static BOOL gsSceneHasContent(_G573996df *item) {
+    UIImage *image = gsSnapshotItem(item);
+    CGImageRef cgImage = image.CGImage;
+    if (!cgImage) {
+        return NO;
+    }
+    unsigned char pixels[256] = {0};
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels, 8, 8, 8, 32, colorSpace, 1);
+    CGColorSpaceRelease(colorSpace);
+    if (!context) {
+        return NO;
+    }
+    double scale = image.scale == 0 ? 1.0 : image.scale;
+    CGRect clipBounds = item.clip.bounds;
+    double cropWidth = fmin(clipBounds.size.width * scale, CGImageGetWidth(cgImage));
+    double cropHeight = fmin(clipBounds.size.height * scale, CGImageGetHeight(cgImage));
+    CGImageRef cropped = CGImageCreateWithImageInRect(
+        cgImage, CGRectMake(0, 0, cropWidth, cropHeight));
+    CGContextDrawImage(context, CGRectMake(0, 0, 8, 8), cropped ?: cgImage);
+    if (cropped) {
+        CGImageRelease(cropped);
+    }
+    CGContextRelease(context);
+    double sum = 0;
+    double sumSquares = 0;
+    for (int index = 0; index < 64; index++) {
+        double luminance = pixels[index * 4 + 1] * 0.587 + pixels[index * 4] * 0.299 +
+                           pixels[index * 4 + 2] * 0.114;
+        sum += luminance;
+        sumSquares += luminance * luminance;
+    }
+    double mean = sum * 0.015625;
+    return sumSquares * 0.015625 - mean * mean > 30.0;
+}
+
+void gsOpenSplitPair(_G1027eee4 *pair) {
+    [gsSplitGroups removeObject:pair];
+    gsOpeningSplitPair = YES;
+    gsResetSplitHostLaunchRetries();
+    gsCurrentSplitPair = pair;
+    gsClearVisibleItemContainers();
+    if (gsSplitTopBundleId) {
+        gsTeardownSplitKeeping([NSSet setWithObjects:pair.top, pair.bottom, nil]);
+    }
+    double ratio = pair.ratio > 0.05 && pair.ratio < 0.95 ? pair.ratio : 0.5;
+    gsSplitRatioCurrent = ratio;
+    CGSize base = gsFixedSize();
+    void (^fail)(NSString *) = ^(NSString *error) {
+        gsOpeningSplitPair = NO;
+        gsSplitLaunchActive = NO;
+        gsCurrentSplitPair = nil;
+        gsShowToast([NSString stringWithFormat:@"无法打开分屏：%@", error], 0, 2);
+        for (NSString *bundleId in @[pair.top, pair.bottom]) {
+            if (gsItemsByBundle[bundleId]) {
+                gsCloseItemForBundle(bundleId);
+            }
+        }
+        if (![gsSplitGroups containsObject:pair]) {
+            [gsSplitGroups addObject:pair];
+        }
+        if (gsSplitOverlayWindow) {
+            gsSplitOverlayWindow.hidden = YES;
+            gsSplitOverlayWindow = nil;
+        }
+        gsClearVisibleItemContainers();
+    };
+    BOOL topLoading = gsAppNotRunning(pair.top);
+    BOOL bottomLoading = gsAppNotRunning(pair.bottom);
+    NSInteger orientation = gsCurrentGeometry().orientation;
+    if ((topLoading || bottomLoading) && orientation >= 1 && orientation <= 2) {
+        [gsSplitOverlayWindow removeFromSuperview];
+        gsSplitOverlayWindow.hidden = YES;
+        id scene = [gsSceneManager() windowScene];
+        _G0d5e4b2e *window = gsWindowWithScene([_G0d5e4b2e class], scene);
+        window.frame = [UIScreen mainScreen].bounds;
+        window.userInteractionEnabled = NO;
+        window.windowLevel = UIWindowLevelStatusBar - 1.0;
+        window.backgroundColor = gsSplitCapColor();
+        window.alpha = 0;
+        gsSwitcherPanActive = NO;
+        gsSplitOverlayWindow = window;
+        NSMutableArray *shots = [NSMutableArray array];
+        for (NSInteger role = 1; role <= 2; role++) {
+            UIView *shotView = [[UIView alloc] initWithFrame:gsSplitRectForRole(ratio, role)];
+            shotView.tag = role | 900;
+            shotView.clipsToBounds = YES;
+            shotView.layer.cornerRadius = 26;
+            shotView.layer.cornerCurve = kCACornerCurveContinuous;
+            shotView.backgroundColor = [UIColor systemBackgroundColor];
+            gsAddShot(shotView, role == 1 ? pair.topShot : pair.bottomShot,
+                      role == 1 ? topLoading : bottomLoading);
+            [window addSubview:shotView];
+            [shots addObject:shotView];
+        }
+        NSArray *bundles = @[@"", pair.top, pair.bottom];
+        NSMutableIndexSet *ready = [NSMutableIndexSet indexSet];
+        NSMutableIndexSet *shown = [NSMutableIndexSet indexSet];
+        NSMutableIndexSet *done = [NSMutableIndexSet indexSet];
+        BOOL flag = gsIsSwitcherVisible();
+        double start = CACurrentMediaTime();
+        __block BOOL shownWindow = NO;
+        NSTimer *timer = [NSTimer
+            scheduledTimerWithTimeInterval:0.08
+                                   repeats:YES
+                                     block:^(NSTimer *timer) {
+            if (gsSplitOverlayWindow != window) {
+                [timer invalidate];
+                window.hidden = YES;
+                return;
+            }
+            double elapsed = CACurrentMediaTime() - start;
+            if (shownWindow) {
+                if (gsSwitcherPanActive || gsIsSwitcherVisible()) {
+                    [timer invalidate];
+                    gsSplitOverlayWindow = nil;
+                    [UIView animateWithDuration:0.15
+                                     animations:^{
+                                         window.alpha = 0;
+                                     }
+                                     completion:^(BOOL finished) {
+                                         window.hidden = YES;
+                                     }];
+                    return;
+                }
+            } else {
+                if (flag && gsSwitcherTransitioning() && elapsed < 2.0) {
+                    return;
+                }
+                shownWindow = YES;
+                window.hidden = NO;
+                window.alpha = 1;
+            }
+            for (NSInteger role = 1; role <= 2; role++) {
+                if ([ready containsIndex:role]) {
+                    continue;
+                }
+                _G573996df *item = gsItemsByBundle[bundles[role]];
+                if (item.scene && [[item.app processState] isRunning] &&
+                    gsSceneHasContent(item)) {
+                    [ready addIndex:role];
+                    UIView *dim = [shots[role - 1] viewWithTag:12];
+                    UIView *spinner = [shots[role - 1] viewWithTag:13];
+                    [UIView animateWithDuration:0.25
+                                     animations:^{
+                                         dim.alpha = 0;
+                                         spinner.alpha = 0;
+                                     }];
+                }
+            }
+            BOOL allShown = YES;
+            for (NSInteger role = 1; role <= 2; role++) {
+                if ([shown containsIndex:role]) {
+                    continue;
+                }
+                _G573996df *item = gsItemsByBundle[bundles[role]];
+                BOOL notTop = gsSplitTopBundleId && !([gsSplitTopBundleId isEqualToString:pair.top] ||
+                                             gsOpeningSplitPair);
+                BOOL visible = item.splitRole != 0 && !gsSplitGestureArmed && item.window &&
+                               !item.window.hidden && item.clip;
+                if (visible || elapsed >= 10.0 || notTop) {
+                    [shown addIndex:role];
+                    if (visible) {
+                        UIView *overlay =
+                            [[UIView alloc] initWithFrame:item.clip.bounds];
+                        overlay.userInteractionEnabled = NO;
+                        overlay.autoresizingMask = 0x12;
+                        gsAddShot(overlay,
+                                  role == 1 ? pair.topShot : pair.bottomShot,
+                                  role == 1 ? topLoading : bottomLoading);
+                        [item.clip addSubview:overlay];
+                        id sceneView = item.sceneView;
+                        __weak _G573996df *weakItem = item;
+                        __block double readyTime = 0;
+                        double overlayStart = CACurrentMediaTime();
+                        NSTimer *overlayTimer = [NSTimer
+                            scheduledTimerWithTimeInterval:0.2
+                                                   repeats:YES
+                                                     block:^(NSTimer *overlayTimer) {
+                            _G573996df *item = weakItem;
+                            id currentSceneView = item.sceneView;
+                            SEL firstSelector = NSSelectorFromString(gsDisplayModeName());
+                            NSInteger first = [currentSceneView respondsToSelector:firstSelector]
+                                           ? ((NSInteger (*)(id, SEL))objc_msgSend)(currentSceneView, firstSelector)
+                                           : -1;
+                            SEL secondSelector = NSSelectorFromString(gsEffectiveDisplayModeName());
+                            NSInteger second = [currentSceneView respondsToSelector:secondSelector]
+                                            ? ((NSInteger (*)(id, SEL))objc_msgSend)(currentSceneView, secondSelector)
+                                            : first;
+                            if (item && first == second &&
+                                ([ready containsIndex:role] || gsSceneHasContent(item)) &&
+                                readyTime == 0) {
+                                readyTime = CACurrentMediaTime();
+                                UIView *dim = [shots[role - 1] viewWithTag:12];
+                                UIView *spinner = [shots[role - 1] viewWithTag:13];
+                                [UIView animateWithDuration:0.25
+                                                 animations:^{
+                                                     dim.alpha = 0;
+                                                     spinner.alpha = 0;
+                                                 }];
+                            }
+                            if (overlay.superview && item.sceneView == sceneView &&
+                                !gsSplitGestureArmed &&
+                                CACurrentMediaTime() - overlayStart < 15.0) {
+                                if (readyTime == 0 ||
+                                    CACurrentMediaTime() - readyTime <= 0.5) {
+                                    return;
+                                }
+                            }
+                            [overlayTimer invalidate];
+                            [done addIndex:role];
+                            [UIView animateWithDuration:0.25
+                                             animations:^{
+                                                 overlay.alpha = 0;
+                                             }
+                                             completion:^(BOOL finished) {
+                                                 [overlay removeFromSuperview];
+                                             }];
+                        }];
+                        [[NSRunLoop mainRunLoop] addTimer:overlayTimer
+                                                  forMode:NSRunLoopCommonModes];
+                    } else {
+                        [done addIndex:role];
+                    }
+                } else {
+                    allShown = NO;
+                }
+            }
+            if (allShown && !(done.count < 2 && elapsed < 20.0)) {
+                [timer invalidate];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 400000000),
+                               dispatch_get_main_queue(), ^{
+                                   if (gsSplitOverlayWindow == window) {
+                                       gsSplitOverlayWindow = nil;
+                                   }
+                                   window.hidden = YES;
+                               });
+            }
+        }];
+        [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+    }
+    gsSplitLaunchActive = YES;
+    __block NSString *firstError = nil;
+    __block NSInteger remaining = 2;
+    void (^finish)(NSString *, NSString *) = ^(NSString *bundleId, NSString *error) {
+        if (!error) {
+            ((_G573996df *)gsItemsByBundle[bundleId]).window.hidden = YES;
+        } else if (!firstError) {
+            firstError = error;
+        }
+        remaining--;
+        if (remaining == 0 || remaining < 0) {
+            gsSplitLaunchActive = NO;
+            gsCurrentSplitPair = nil;
+            if (!firstError) {
+                gsOpeningSplitPair = NO;
+                gsSplitStarting = YES;
+                NSString *result = gsStartSplit(pair.top, pair.bottom);
+                gsSplitStarting = NO;
+                if (!result) {
+                    if (pair.mini) {
+                        gsSetSplitFocus(pair.mini);
+                    }
+                    if ((gsSwitcherTransitioning() || gsIsSwitcherVisible()) && gsSplitTopBundleId && !gsSplitGestureArmed) {
+                        gsSplitGestureArmed = YES;
+                        gsSetSplitWindowsVisible(0);
+                    }
+                } else {
+                    fail(result);
+                }
+            } else {
+                fail(firstError);
+            }
+        }
+    };
+    CGPoint spot = CGPointMake(base.width * 0.5, base.height * 0.5);
+    gsOpenFloatWindow(spot, pair.top, ^(NSString *error) {
+        finish(pair.top, error);
+    });
+    gsOpenFloatWindow(spot, pair.bottom, ^(NSString *error) {
+        finish(pair.bottom, error);
+    });
+}

@@ -1,0 +1,23 @@
+TARGET := iphone:clang:16.5:15.0
+ARCHS := arm64
+
+include $(THEOS)/makefiles/common.mk
+
+TWEAK_NAME := JiboSplit
+JiboSplit_FILES := $(wildcard src/grace/*.m) src/JiboPanel.m
+JiboSplit_CFLAGS := -fobjc-arc -Isrc -Isrc/grace -Wno-unused-variable -Wno-unused-but-set-variable \
+  -Wno-unused-but-set-global -Wno-unused-function -Wno-unused-parameter -Wno-arc-retain-cycles \
+  -Wno-error=arc-performSelector-leaks -Wno-error=deprecated-declarations -Wno-error=incompatible-pointer-types \
+  -Wno-error=implicit-function-declaration -Wno-error=nontrivial-memaccess -Wno-error=unused-result \
+  -Wno-error=unknown-warning-option -Wno-unknown-warning-option
+JiboSplit_LDFLAGS := -Wl,-x
+JiboSplit_FRAMEWORKS := UIKit QuartzCore CoreGraphics CoreImage IOSurface
+
+include $(THEOS_MAKE_PATH)/tweak.mk
+
+before-package::
+	python3 tools/build_prefs.py >/dev/null
+	$(TARGET_CODESIGN) -S $(THEOS_STAGING_DIR)/Library/PreferenceBundles/JiboSplit.bundle/JiboSplit
+	python3 /tmp/gs/tools/objc_isa.py $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib
+	python3 /tmp/gs/tools/pac.py $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib
+	$(TARGET_CODESIGN) -S $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib

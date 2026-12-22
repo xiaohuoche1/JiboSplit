@@ -1,0 +1,26 @@
+name: Build prefs bundle exe (macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    # Linux ld64-609 的 arm64e chained fixups 格式不被真机 dyld 接受，Preferences 会 readClass SIGBUS；
+    # macos-15（Apple Silicon）用 Xcode 原生 clang/lipo，arm64e 走 USERLAND24，与已上机的状态栏一致。
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: 装 ldid
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+        run: brew install ldid || brew install ldid || brew install ldid
+      - name: 编译设置包可执行文件
+        run: bash tools/build_prefs_mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JiboSplit-prefs
+          path: out/JiboSplit
