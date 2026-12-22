@@ -917,6 +917,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     [self applyHandle];
 
     [self healHandleIfNeeded];
+    [self normalizeModes];
     for (NSInteger i = 1; i <= 5; i++) {
         [self performSelector:@selector(recheckHandle) withObject:nil afterDelay:(double)i];
     }
@@ -945,7 +946,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
-    toast.text = @"季伯分屏 0.4.5 已加载\n点右缘细条呼出面板";
+    toast.text = @"季伯分屏 0.4.6 已加载\n点右缘细条呼出面板";
     toast.numberOfLines = 2;
     toast.textAlignment = NSTextAlignmentCenter;
     toast.textColor = UIColor.whiteColor;
@@ -969,6 +970,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer, CFStringRef name,
                                  const void *object, CFDictionaryRef userInfo) {
     JBSplitUI *ui = (__bridge JBSplitUI *)observer;
+    [ui normalizeModes];
     [ui loadHandlePrefs];
     [ui applyHandle];
     [ui applySweep];
@@ -984,6 +986,23 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     if (g.state != UIGestureRecognizerStateEnded) return;
     JBLog(@"边缘轻扫：呼出");
     if (!self.panel.superview) [self togglePanel];
+}
+
+- (void)normalizeModes {
+    BOOL sp = JBBool(@"ModeSplit", NO);
+    BOOL fl = JBBool(@"ModeFloat", YES);
+    BOOL fu = JBBool(@"ModeFull", NO);
+    NSString *cur = JBString(@"DefaultMode", @"float");
+    NSString *pick = nil;
+    if (sp && ![cur isEqualToString:@"split"]) pick = @"split";
+    else if (fl && ![cur isEqualToString:@"float"]) pick = @"float";
+    else if (fu && ![cur isEqualToString:@"full"]) pick = @"full";
+    if (!pick.length) return;
+    JBSetObject(@"DefaultMode", pick);
+    JBSetObject(@"ModeSplit", @([pick isEqualToString:@"split"]));
+    JBSetObject(@"ModeFloat", @([pick isEqualToString:@"float"]));
+    JBSetObject(@"ModeFull", @([pick isEqualToString:@"full"]));
+    JBLog(@"默认模式改成 %@", pick);
 }
 
 - (void)recheckHandle {
@@ -1014,15 +1033,20 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.4.5"]) return;
+    if ([ver isEqualToString:@"0.4.6"]) return;
     BOOL enabled = JBBool(@"Enabled", YES);
     BOOL show = JBBool(@"ShowHandle", YES);
     JBLog(@"自检：Enabled=%@ ShowHandle=%@", enabled ? @"开" : @"关", show ? @"开" : @"关");
-    if (enabled && !show) {
+    if (!enabled) {
+        JBLog(@"自愈：启用开关是关的（这会让短柄完全不出），强制打开");
+        JBSetObject(@"Enabled", @YES);
+        enabled = YES;
+    }
+    if (!show) {
         JBLog(@"自愈：显示短柄被写成关，强制打开");
         JBSetObject(@"ShowHandle", @YES);
     }
-    JBSetObject(@"JBHealVer", @"0.4.5");
+    JBSetObject(@"JBHealVer", @"0.4.6");
     [self applyHandle];
 }
 
@@ -1127,7 +1151,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.4.5 已注入 SpringBoard");
+        JBLog(@"constructor：季伯分屏 0.4.6 已注入 SpringBoard");
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

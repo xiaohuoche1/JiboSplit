@@ -10,7 +10,7 @@
 			<key>footerText</key>
 			<string>短柄：点一下、向内拉一下，或从屏幕边缘向内轻扫，都能呼出面板；上下拖动挪位置；长按换到另一边；长度 / 颜色 / 透明度在下面调。</string>
 			<key>label</key>
-			<string>季伯分屏 · 0.4.5</string>
+			<string>季伯分屏 · 0.4.6</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -72,35 +72,51 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>每次呼出面板时预先选中的模式；在面板里临时点别的卡片只对这一次生效。</string>
+			<string>三个开关同一时间只会亮一个，开哪个就用哪个（面板里临时点别的卡片只对这一次生效）。</string>
 			<key>label</key>
 			<string>打开面板时默认选中</string>
 		</dict>
 		<dict>
-			<key>PostNotification</key>
-			<string>com.jiboteng.split/changed</string>
 			<key>cell</key>
-			<string>PSLinkListCell</string>
-			<key>default</key>
-			<string>float</string>
+			<string>PSSwitchCell</string>
 			<key>defaults</key>
 			<string>com.jiboteng.split</string>
+			<key>PostNotification</key>
+			<string>com.jiboteng.split/changed</string>
 			<key>key</key>
-			<string>DefaultMode</string>
-			<key>validTitles</key>
-			<array>
-				<string>上下分屏</string>
-				<string>悬浮小窗</string>
-				<string>全屏打开</string>
-			</array>
-			<key>validValues</key>
-			<array>
-				<string>split</string>
-				<string>float</string>
-				<string>full</string>
-			</array>
+			<string>ModeSplit</string>
 			<key>label</key>
-			<string>默认模式</string>
+			<string>上下分屏</string>
+			<key>default</key>
+			<false/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>PostNotification</key>
+			<string>com.jiboteng.split/changed</string>
+			<key>key</key>
+			<string>ModeFloat</string>
+			<key>label</key>
+			<string>悬浮小窗</string>
+			<key>default</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>PostNotification</key>
+			<string>com.jiboteng.split/changed</string>
+			<key>key</key>
+			<string>ModeFull</string>
+			<key>label</key>
+			<string>全屏打开</string>
+			<key>default</key>
+			<false/>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -111,34 +127,22 @@
 			<string>面板每行显示几个应用</string>
 		</dict>
 		<dict>
-			<key>PostNotification</key>
-			<string>com.jiboteng.split/changed</string>
 			<key>cell</key>
-			<string>PSLinkListCell</string>
-			<key>default</key>
-			<integer>4</integer>
+			<string>PSSliderCell</string>
 			<key>defaults</key>
 			<string>com.jiboteng.split</string>
+			<key>PostNotification</key>
+			<string>com.jiboteng.split/changed</string>
 			<key>key</key>
 			<string>Columns</string>
-			<key>validTitles</key>
-			<array>
-				<string>每行 1 个（原来的列表）</string>
-				<string>每行 2 个</string>
-				<string>每行 3 个</string>
-				<string>每行 4 个</string>
-				<string>每行 5 个</string>
-			</array>
-			<key>validValues</key>
-			<array>
-				<integer>1</integer>
-				<integer>2</integer>
-				<integer>3</integer>
-				<integer>4</integer>
-				<integer>5</integer>
-			</array>
 			<key>label</key>
 			<string>每行的个数</string>
+			<key>min</key>
+			<integer>1</integer>
+			<key>max</key>
+			<integer>5</integer>
+			<key>default</key>
+			<integer>4</integer>
 		</dict>
 		<dict>
 			<key>cell</key>
