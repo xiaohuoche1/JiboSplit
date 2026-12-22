@@ -16,8 +16,8 @@ JiboSplit_FRAMEWORKS := UIKit QuartzCore CoreGraphics CoreImage IOSurface
 include $(THEOS_MAKE_PATH)/tweak.mk
 
 before-package::
-	python3 tools/build_prefs.py >/dev/null
+	bash tools/build_prefs.sh
 	$(TARGET_CODESIGN) -S $(THEOS_STAGING_DIR)/Library/PreferenceBundles/JiboSplit.bundle/JiboSplit
-	python3 /tmp/gs/tools/objc_isa.py $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib
-	python3 /tmp/gs/tools/pac.py $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib
+	[ -f tools/objc_isa.py ] && python3 tools/objc_isa.py $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib || true
+	[ -f tools/pac.py ] && python3 tools/pac.py $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib || true
 	$(TARGET_CODESIGN) -S $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib

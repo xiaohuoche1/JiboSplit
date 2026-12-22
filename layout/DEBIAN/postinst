@@ -3,7 +3,7 @@ LOG=/var/mobile/Library/JiboSplit/install.txt
 D=/Library/MobileSubstrate/DynamicLibraries
 mkdir -p /var/mobile/Library/JiboSplit 2>/dev/null
 : > "$LOG" 2>/dev/null
-echo "postinst 季伯分屏 0.1.8 $(date)" >> "$LOG"
+echo "postinst 季伯分屏 0.1.9 $(date)" >> "$LOG"
 for f in "$D/JiboSplit.dylib" "$D/JiboSplit.plist" /Library/PreferenceLoader/Preferences/JiboSplit.plist /Library/PreferenceBundles/JiboSplit.bundle/Info.plist /Library/PreferenceBundles/JiboSplit.bundle/Root.plist; do
     if [ -e "$f" ]; then echo "有 $f" >> "$LOG"; else echo "无 $f" >> "$LOG"; fi
 done
