@@ -23,6 +23,9 @@ include $(THEOS_MAKE_PATH)/tweak.mk
 before-package::
 	@if [ -d layout/Library/PreferenceBundles/JiboSplit.bundle ]; then \
 	  bash tools/build_prefs.sh; \
+	  mkdir -p $(THEOS_STAGING_DIR)/Library/PreferenceBundles/JiboSplit.bundle; \
+	  cp -f .build-prefs/JiboSplit $(THEOS_STAGING_DIR)/Library/PreferenceBundles/JiboSplit.bundle/JiboSplit; \
+	  chmod 755 $(THEOS_STAGING_DIR)/Library/PreferenceBundles/JiboSplit.bundle/JiboSplit; \
 	  $(TARGET_CODESIGN) -S $(THEOS_STAGING_DIR)/Library/PreferenceBundles/JiboSplit.bundle/JiboSplit; \
 	fi
 	[ -f tools/objc_isa.py ] && python3 tools/objc_isa.py $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib || true
