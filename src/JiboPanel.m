@@ -665,7 +665,9 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
         }
     }
     UIWindowScene *ws = [self scene];
-    if (!ws) {
+    if (!ws && self.bootTries >= 12) {
+        JBLog(@"启动：12 次仍无 windowScene，改用旧式 UIWindow 兜底");
+    } else if (!ws) {
         JBLog(@"启动：第 %ld 次没拿到 windowScene，1 秒后再试", (long)self.bootTries);
         if (self.bootTries < 90) {
             [self performSelector:@selector(boot) withObject:nil afterDelay:1.0];
@@ -675,7 +677,8 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     @try {
     CGSize scr = [UIScreen mainScreen].bounds.size;
 
-    UIWindow *win = [[UIWindow alloc] initWithWindowScene:ws];
+    UIWindow *win = ws ? [[UIWindow alloc] initWithWindowScene:ws]
+                       : [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, scr.width, scr.height)];
     win.frame = CGRectMake(0, 0, scr.width, scr.height);
     win.windowLevel = UIWindowLevelStatusBar + 3;
     win.backgroundColor = UIColor.clearColor;
@@ -711,7 +714,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
-    toast.text = @"季伯分屏 0.1.9 已加载\n点右缘细条呼出面板";
+    toast.text = @"季伯分屏 0.2.0 已加载\n点右缘细条呼出面板";
     toast.numberOfLines = 2;
     toast.textAlignment = NSTextAlignmentCenter;
     toast.textColor = UIColor.whiteColor;
@@ -824,7 +827,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.1.9 已注入 SpringBoard");
+        JBLog(@"constructor：季伯分屏 0.2.0 已注入 SpringBoard");
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
     }
 }
