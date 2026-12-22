@@ -12,7 +12,10 @@
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #import <stdarg.h>
+#include <signal.h>
+#include <unistd.h>
 #import "grace/GraceSplit.h"
 
 #define JBColorBlue  [UIColor colorWithRed:0.13 green:0.42 blue:1.00 alpha:1]
@@ -154,9 +157,13 @@ static NSArray *JBLoadApps(void) {
 @property (nonatomic, copy) NSString *tab;                        // star / work / life / all
 @property (nonatomic, copy) NSString *filter;
 
+@property (nonatomic) BOOL searchShown;
+@property (nonatomic, strong) UIView *tabBg;
+@property (nonatomic, strong) UILabel *subLabel;
 @property (nonatomic, strong) NSMutableArray *modeCards;
 @property (nonatomic, strong) NSMutableArray *tabButtons;
 @property (nonatomic, strong) UILabel *hint;
+@property (nonatomic, weak) UIWindow *keyRestore;
 @end
 
 @implementation JBPanel
@@ -189,8 +196,8 @@ static NSArray *JBLoadApps(void) {
     self.dim = dim;
 
     CGFloat w = self.bounds.size.width - 16;
-    CGFloat h = MIN(self.bounds.size.height * 0.83, 720);
-    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(8, (self.bounds.size.height - h) / 2, w, h)];
+    CGFloat h = MIN(self.bounds.size.height * 0.86, 780);
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(8, self.bounds.size.height - h, w, h)];
     card.backgroundColor = JBColorBg;
     card.layer.cornerRadius = 28;
     card.layer.cornerCurve = kCACornerCurveContinuous;
@@ -215,6 +222,7 @@ static NSArray *JBLoadApps(void) {
     sub.font = [UIFont systemFontOfSize:14];
     sub.textColor = JBColorSub;
     [card addSubview:sub];
+    self.subLabel = sub;
 
     // 右上三个胶囊按钮
     CGFloat bx = w - 20;
@@ -239,7 +247,7 @@ static NSArray *JBLoadApps(void) {
     }
 
     // 搜索框（默认隐藏）
-    UITextField *tf = [[UITextField alloc] initWithFrame:CGRectMake(20, 92, w - 40, 36)];
+    UITextField *tf = [[UITextField alloc] initWithFrame:CGRectMake(20, 58, w - 40, 36)];
     tf.backgroundColor = [UIColor colorWithWhite:1 alpha:0.95];
     tf.layer.cornerRadius = 12;
     tf.placeholder = @"搜索应用";
@@ -254,7 +262,7 @@ static NSArray *JBLoadApps(void) {
     self.search = tf;
 
     // 三模式
-    CGFloat top = 92;
+    CGFloat top = 108;
     CGFloat gap = 10;
     CGFloat cw = (w - 40 - gap * 2) / 3;
     NSArray *titles = @[@"上下分屏", @"悬浮小窗", @"全屏打开"];
@@ -303,6 +311,7 @@ static NSArray *JBLoadApps(void) {
     tabBg.backgroundColor = [UIColor colorWithWhite:0.90 alpha:1];
     tabBg.layer.cornerRadius = 21;
     [card addSubview:tabBg];
+    self.tabBg = tabBg;
 
     NSArray *tabNames = @[@"常用", @"工作", @"生活", @"全部"];
     NSArray *tabKeys = @[@"star", @"work", @"life", @"all"];
@@ -553,10 +562,46 @@ static NSArray *JBLoadApps(void) {
 }
 
 static NSString *JBPendingSplit = nil;   // 上下分屏：等着配对的第一个应用
+static NSMutableSet *JBOpenSet = nil;    // 我们开过的 App（「结束」要把它们全杀掉）
+
+static void JBRemember(NSString *bid) {
+    if (!bid.length) return;
+    if (!JBOpenSet) JBOpenSet = [NSMutableSet set];
+    [JBOpenSet addObject:bid];
+}
+
+static int JBPidForBundle(NSString *bid) {
+    int pid = 0;
+    @try {
+        Class c = NSClassFromString(@"SBApplicationController");
+        id ctrl = nil;
+        if ([c respondsToSelector:@selector(sharedInstance)])
+            ctrl = ((id (*)(id, SEL))objc_msgSend)(c, @selector(sharedInstance));
+        NSArray *all = nil;
+        if ([ctrl respondsToSelector:@selector(allApplications)])
+            all = ((id (*)(id, SEL))objc_msgSend)(ctrl, @selector(allApplications));
+        for (id app in all) {
+            NSString *b = nil;
+            if ([app respondsToSelector:@selector(bundleIdentifier)])
+                b = ((id (*)(id, SEL))objc_msgSend)(app, @selector(bundleIdentifier));
+            if (![b isEqualToString:bid]) continue;
+            id ps = nil;
+            if ([app respondsToSelector:@selector(processState)])
+                ps = ((id (*)(id, SEL))objc_msgSend)(app, @selector(processState));
+            if (ps) pid = ((int (*)(id, SEL))objc_msgSend)(ps, @selector(pid));
+            break;
+        }
+    } @catch (NSException *e) {
+        JBLog(@"取 pid 异常：%@", e.reason);
+    }
+    if (pid <= 0) pid = gsTouchPidForBundle(bid);
+    return pid;
+}
 
 - (void)openFloatOrReuse:(NSString *)bid done:(void (^)(void))done {
     if (gsItemsByBundle[bid] != nil) {
         JBLog(@"%@ 已经是浮窗，直接用", bid);
+        JBRemember(bid);
         if (done) done();
         return;
     }
@@ -568,6 +613,7 @@ static NSString *JBPendingSplit = nil;   // 上下分屏：等着配对的第一
             return;
         }
         JBLog(@"浮窗成功：%@", bid);
+        JBRemember(bid);
         if (done) done();
     });
 }
@@ -608,6 +654,7 @@ static NSString *JBPendingSplit = nil;   // 上下分屏：等着配对的第一
     if ([self.mode isEqualToString:@"float"]) {
         [self openFloatOrReuse:bid done:nil];
     } else {
+        JBRemember(bid);
         gsOpenApplication(bid);
     }
 }
@@ -650,14 +697,30 @@ static NSString *JBPendingSplit = nil;   // 上下分屏：等着配对的第一
     [self buildRows];
 }
 
+- (void)layoutForSearch {
+    BOOL s = self.searchShown;
+    CGFloat w = self.card.bounds.size.width;
+    CGFloat h = self.card.bounds.size.height;
+    self.search.hidden = !s;
+    self.subLabel.hidden = s;
+    for (UIView *c in self.modeCards) c.hidden = s;
+    self.tabBg.hidden = s;
+    CGFloat listY = s ? 104 : (self.tabBg.frame.origin.y + 42 + 10);
+    self.list.frame = CGRectMake(0, listY, w, h - listY - 40);
+    self.hint.hidden = s;
+    [self buildRows];
+}
+
 - (void)toggleSearch {
-    self.search.hidden = !self.search.hidden;
-    if (self.search.hidden) {
+    self.searchShown = !self.searchShown;
+    if (self.searchShown) {
+        [self layoutForSearch];
+        [self.search becomeFirstResponder];
+    } else {
         self.filter = nil;
         self.search.text = @"";
-        [self buildRows];
-    } else {
-        [self.search becomeFirstResponder];
+        [self.search resignFirstResponder];
+        [self layoutForSearch];
     }
 }
 
@@ -672,15 +735,24 @@ static NSString *JBPendingSplit = nil;   // 上下分屏：等着配对的第一
 }
 
 - (void)endAll {
-    NSArray *keys = [gsItemsByBundle allKeys];
-    JBLog(@"结束全部：%lu 个浮窗", (unsigned long)keys.count);
-    if (!keys.count) { [self dismiss]; return; }
-    for (NSString *bid in keys) gsCloseBundle(bid);
+    NSMutableSet *all = [NSMutableSet setWithArray:[gsItemsByBundle allKeys]];
+    if (JBOpenSet.count) [all addObjectsFromArray:[JBOpenSet allObjects]];
+    JBLog(@"结束全部：%lu 个 App", (unsigned long)all.count);
+    for (NSString *bid in all) {
+        int pid = JBPidForBundle(bid);
+        gsCloseBundle(bid);
+        if (pid > 0) {
+            kill(pid, SIGKILL);
+            JBLog(@"结束：%@ pid=%d", bid, pid);
+        }
+    }
+    [JBOpenSet removeAllObjects];
     [self dismiss];
 }
 
 - (void)dismiss {
     [self.search resignFirstResponder];
+    if (self.keyRestore && !self.keyRestore.hidden) [self.keyRestore makeKeyWindow];
     [UIView animateWithDuration:0.18 animations:^{
         self.alpha = 0;
     } completion:^(BOOL finished) {
@@ -750,6 +822,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 @property (nonatomic, strong) JBHandleView *handle;
 @property (nonatomic, strong) UIScreenEdgePanGestureRecognizer *edgeGesture;
 @property (nonatomic, strong) JBPanel *panel;
+@property (nonatomic, weak) UIWindow *prevKeyWindow;
 @property (nonatomic, copy) NSString *side;
 @property (nonatomic) CGFloat handleRatio;   // 0..1 屏幕高度比例
 @property (nonatomic) CGFloat handleLength;  // 长边像素
@@ -859,7 +932,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
-    toast.text = @"季伯分屏 0.4.0 已加载\n点右缘细条呼出面板";
+    toast.text = @"季伯分屏 0.4.1 已加载\n点右缘细条呼出面板";
     toast.numberOfLines = 2;
     toast.textAlignment = NSTextAlignmentCenter;
     toast.textColor = UIColor.whiteColor;
@@ -973,12 +1046,26 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         return;
     }
     CGRect b = self.window.bounds;
+    // 让面板能吃键盘：先把当前 key 窗口记下来，收起时还回去
+    UIWindow *prev = nil;
+    for (UIWindow *w in self.window.windowScene.windows) {
+        if (w != self.window && w.isKeyWindow) prev = w;
+    }
+    self.prevKeyWindow = prev;
+    if (!self.window.isKeyWindow) [self.window makeKeyWindow];
+
     JBPanel *p = [[JBPanel alloc] initWithFrame:CGRectMake(0, 0, b.size.width, b.size.height)];
+    p.keyRestore = prev;
     p.alpha = 0;
     [p build];
     [self.window.rootViewController.view addSubview:p];
     self.panel = p;
-    [UIView animateWithDuration:0.2 animations:^{ p.alpha = 1; }];
+    CGRect finalCard = p.card.frame;
+    p.card.frame = CGRectOffset(finalCard, 0, 48);
+    [UIView animateWithDuration:0.26 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        p.alpha = 1;
+        p.card.frame = finalCard;
+    } completion:nil];
     JBLog(@"面板：打开");
 }
 
@@ -986,7 +1073,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.4.0 已注入 SpringBoard");
+        JBLog(@"constructor：季伯分屏 0.4.1 已注入 SpringBoard");
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
