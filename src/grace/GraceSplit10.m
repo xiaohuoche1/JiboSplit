@@ -476,9 +476,65 @@ void gsHideLaunchCover(NSString *bundleId) {
     gsLog(@"启动盖布 %@ 撤掉", bundleId ?: @"?");
 }
 
+// 0.8.23：App 自己的截图缓存（关窗时存），下次「全屏打开」直接把这张铺满，最像已经开了
+static NSString *gsAppShotPath(NSString *bundleId) {
+    if (!bundleId.length) return nil;
+    return [NSString stringWithFormat:@"/var/mobile/Library/Caches/hxs-app-shots/%@.jpg", bundleId];
+}
+
+void gsSaveAppShot(NSString *bundleId, UIImage *shot) {
+    if (!bundleId.length || !shot) return;
+    NSString *path = gsAppShotPath(bundleId);
+    if (!path) return;
+    NSData *data = gsJPEGData(shot);
+    if (!data) return;
+    dispatch_async(dispatch_get_global_queue(0x19, 0), ^{
+        [[NSFileManager defaultManager] createDirectoryAtPath:
+            @"/var/mobile/Library/Caches/hxs-app-shots"
+                                  withIntermediateDirectories:YES attributes:nil error:NULL];
+        [data writeToFile:path atomically:YES];
+    });
+}
+
+// 0.8.23：后台预启动。走 FrontBoard 的 openApplication:withOptions:，带上
+// __ActivateSuspended —— 只把进程拉起来，不抢前台、不弹界面。
+void gsPrewarmApp(NSString *bundleId) {
+    if (!bundleId.length) return;
+    Class serviceClass = NSClassFromString(gsShellServiceClassName());
+    Class optionsClass = NSClassFromString(gsShellOptionsClassName());
+    if (!serviceClass || !optionsClass) return;
+    id (*sendId)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    id service = nil;
+    SEL defaultSel = NSSelectorFromString(@"serviceWithDefaultShellEndpoint");
+    if ([serviceClass respondsToSelector:defaultSel]) {
+        service = sendId(serviceClass, defaultSel);
+    }
+    if (!service) {
+        service = ((id (*)(id, SEL))objc_msgSend)((id)serviceClass, NSSelectorFromString(@"new"));
+    }
+    SEL optionsSel = NSSelectorFromString(@"optionsWithDictionary:");
+    id options = [(id)optionsClass respondsToSelector:optionsSel]
+        ? ((id (*)(id, SEL, id))objc_msgSend)((id)optionsClass, optionsSel,
+                                              @{@"__ActivateSuspended": @YES})
+        : nil;
+    SEL openSel = NSSelectorFromString(@"openApplication:withOptions:completion:");
+    if (!service || !options || ![service respondsToSelector:openSel]) {
+        return;
+    }
+    ((void (*)(id, SEL, id, id, id))objc_msgSend)(service, openSel, bundleId, options,
+                                                 ^(id result, NSError *error) {
+        gsLog(@"预启动 %@ %@", bundleId, error ? error.localizedDescription : @"已后台拉起");
+    });
+}
+
 // 盖布优先用我们存的旧截图（分屏快照），没有再用图标——这样看起来更像“App 已经开了”
 static UIImage *gsCoverSnapshotForBundle(NSString *bundleId) {
     if (!bundleId.length) return nil;
+    NSString *own = gsAppShotPath(bundleId);
+    if (own.length) {
+        UIImage *cached = [UIImage imageWithContentsOfFile:own];
+        if (cached) return cached;
+    }
     NSString *dir = @"/var/mobile/Library/Caches/hxs-split-groups";
     NSArray *names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL];
     if (!names.count) return nil;

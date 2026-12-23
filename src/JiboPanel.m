@@ -166,6 +166,7 @@ static NSArray *JBLoadApps(void) {
 @property (nonatomic, strong) NSMutableArray *tabButtons;
 @property (nonatomic, strong) UILabel *hint;
 @property (nonatomic, weak) UIWindow *keyRestore;
+- (void)warmVisibleApps;
 - (void)buildSplitWith:(NSString *)first and:(NSString *)second;
 - (void)finishSplitWith:(NSString *)first and:(NSString *)second startedAt:(CFTimeInterval)t0;
 @property (nonatomic, copy) void (^onDismiss)(void);
@@ -551,6 +552,29 @@ static NSArray *JBLoadApps(void) {
 
 #pragma mark 交互
 
+// 0.8.23：面板停在「全屏打开」时，悄悄把当前列表最靠前的几个 App 先在后台拉起来
+// （__ActivateSuspended，不抢前台）。等用户真点的时候，进程已经在内存里，
+// 只剩一次前台切换——冷启动那 1~2 秒就被提前吃掉了。
+static CFTimeInterval JBLastWarmAt = 0;
+
+- (void)warmVisibleApps {
+    if (![self.mode isEqualToString:@"full"]) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - JBLastWarmAt < 20.0) return;      // 20 秒内不重复预热，别把内存和电耗光
+    JBLastWarmAt = now;
+    NSInteger warmed = 0;
+    for (JBApp *a in self.apps) {
+        if (warmed >= 3) break;
+        NSString *bid = a.bundleId;
+        if (!bid.length) continue;
+        if (gsItemsByBundle[bid] != nil) continue;      // 我们手上已有窗口，不用预热
+        if (JBPidForBundleFast(bid) > 1) continue;      // 已经在跑
+        gsPrewarmApp(bid);
+        warmed++;
+    }
+    if (warmed > 0) JBLog(@"全屏模式：后台预启动 %ld 个 App", (long)warmed);
+}
+
 - (void)modeTapped:(UITapGestureRecognizer *)g {
     NSString *m = objc_getAssociatedObject(g.view, "mode");
     if (!m.length) return;
@@ -558,6 +582,11 @@ static NSArray *JBLoadApps(void) {
     if (![m isEqualToString:@"split"]) self.splitFirst = nil;
     [self refreshModeCards];
     [self buildRows];
+    if ([m isEqualToString:@"full"]) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ [weakSelf warmVisibleApps]; });
+    }
 }
 
 - (void)refreshModeCards {
@@ -726,6 +755,15 @@ static void JBOpenFullscreen(NSString *bid) {
     // 0.8.20：这个 App 手上没有窗口，只能等系统把它拉起来（冷启动 1～3 秒）。
     // 先把整屏盖布盖上——用户看到的是“已经全屏了”，启动在盖布后面进行。
     if (pid <= 1) gsShowLaunchCover(bid);
+    // 0.8.23：进程已经在后台挂着的，直接激活最快（只需一次前台切换，不用重新启动）
+    if (pid > 1) {
+        JBLaunchViaSBS(bid);
+        gsActivateApp(bid);
+        JBLog(@"全屏打开 %@ 已在后台 pid=%d，直接激活（%.1fms）", bid, pid,
+              (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
+        JBWatchCover(bid, 30);
+        return;
+    }
     // 0.8.21：走 SpringBoard 自己的启动接口（SBSLaunchApplicationWithIdentifier），
     // 也就是点桌面图标时走的那条路——系统会立刻把 App 的启动快照铺满屏，观感跟点图标一致。
     JBLaunchViaSBS(bid);
@@ -2366,14 +2404,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.22 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.23 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.22");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.23");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

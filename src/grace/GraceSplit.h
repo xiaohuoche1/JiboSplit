@@ -324,6 +324,10 @@ void gsToggleDirectFullscreen(NSString *bundleId);
 void gsExitDirectFullscreen(void);
 // 0.8.20：拉起盖布——App 还没被我们持有时，先盖一张整屏占位（图标+名字），
 // 等它真到前台再淡出，把冷启动那几秒藏起来
+// 0.8.23：预启动——用 __ActivateSuspended 把 App 进程先在后台拉起来（不切前台），
+// 用户真点的时候只剩一次前台切换，冷启动时间就被提前吃掉了
+void gsPrewarmApp(NSString *bundleId);
+void gsSaveAppShot(NSString *bundleId, UIImage *shot);
 void gsShowLaunchCover(NSString *bundleId);
 void gsHideLaunchCover(NSString *bundleId);
 void gsCloseItem(_G573996df *item, BOOL background);

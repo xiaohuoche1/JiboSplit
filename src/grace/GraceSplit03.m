@@ -591,6 +591,14 @@ void gsCloseItemForBundle(NSString *bundleId) {
 }
 
 void gsCloseItem(_G573996df *item, BOOL background) {
+    // 0.8.23：关之前先留一张截图，下次「全屏打开」这张直接铺满整屏，看起来就像已经开着
+    if (item.window && item.bundleId.length && !item.minimized) {
+        @try {
+            UIImage *shot = gsSnapshotItem(item);
+            if (shot) gsSaveAppShot(item.bundleId, shot);
+        } @catch (NSException *e) {
+        }
+    }
     if (item.bundleId.length && gsFullscreenBundle &&
         [gsFullscreenBundle isEqualToString:item.bundleId]) {
         gsFullscreenBundle = nil;
