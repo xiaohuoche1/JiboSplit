@@ -165,7 +165,8 @@ static NSArray *JBLoadApps(void) {
 @property (nonatomic, strong) NSMutableArray *tabButtons;
 @property (nonatomic, strong) UILabel *hint;
 @property (nonatomic, weak) UIWindow *keyRestore;
-@property (nonatomic, copy) void (^onDismiss)(void);   // 面板收完立刻让短柄回来，别等看门狗
+@property (nonatomic, copy) void (^onDismiss)(void);
+@property (nonatomic, copy) NSString *splitFirst;   // 上下分屏：已选中的第一个 App（等第二个）   // 面板收完立刻让短柄回来，别等看门狗
 @end
 
 @implementation JBPanel
@@ -199,7 +200,7 @@ static NSArray *JBLoadApps(void) {
     self.dim = dim;
 
     CGFloat w = self.bounds.size.width - 16;
-    // 0.7.14：卡片整体下移到屏幕下半部分，顶边贴着屏幕中线
+    // 0.7.15：卡片整体下移到屏幕下半部分，顶边贴着屏幕中线
     CGFloat h = self.bounds.size.height * 0.5;
     UIView *card = [[UIView alloc] initWithFrame:CGRectMake(8, self.bounds.size.height - h, w, h)];
     card.backgroundColor = JBColorBg;
@@ -422,6 +423,11 @@ static NSArray *JBLoadApps(void) {
         row.layer.cornerRadius = 18;
         row.layer.cornerCurve = kCACornerCurveContinuous;
         row.tag = 900 + idx;
+        if ([self.mode isEqualToString:@"split"] && [self.splitFirst isEqualToString:a.bundleId]) {
+            row.backgroundColor = [UIColor colorWithRed:0.87 green:0.93 blue:1 alpha:1];
+            row.layer.borderWidth = 2;
+            row.layer.borderColor = JBColorBlue.CGColor;
+        }
         [row addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rowTapped:)]];
         objc_setAssociatedObject(row, "bid", a.bundleId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
@@ -472,6 +478,12 @@ static NSArray *JBLoadApps(void) {
         cell.backgroundColor = [UIColor clearColor];
         [cell addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rowTapped:)]];
         objc_setAssociatedObject(cell, "bid", a.bundleId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if ([self.mode isEqualToString:@"split"] && [self.splitFirst isEqualToString:a.bundleId]) {
+            cell.backgroundColor = [UIColor colorWithRed:0.87 green:0.93 blue:1 alpha:1];
+            cell.layer.cornerRadius = 14;
+            cell.layer.borderWidth = 2;
+            cell.layer.borderColor = JBColorBlue.CGColor;
+        }
 
         CGFloat ix = (cw - iconSide) / 2;
         UIImageView *icon = [[UIImageView alloc] initWithImage:a.icon];
@@ -523,7 +535,9 @@ static NSArray *JBLoadApps(void) {
     NSString *m = objc_getAssociatedObject(g.view, "mode");
     if (!m.length) return;
     self.mode = m;
+    if (![m isEqualToString:@"split"]) self.splitFirst = nil;
     [self refreshModeCards];
+    [self buildRows];
 }
 
 - (void)refreshModeCards {
@@ -537,9 +551,7 @@ static NSArray *JBLoadApps(void) {
         UIImageView *iv = [c viewWithTag:401];
         iv.tintColor = on ? JBColorBlue : JBColorText;
     }
-    self.hint.text = [self.mode isEqualToString:@"split"] ? @"选两个应用做上下分屏 · 右上角小星归类"
-                    : [self.mode isEqualToString:@"full"] ? @"点应用直接开始 · 以整屏方式打开"
-                    : @"点应用直接开始 · 点四周收起";
+    [self updateHint];
 }
 
 - (void)tabTapped:(UIButton *)b {
@@ -629,6 +641,64 @@ static int JBPidForBundle(NSString *bid) {
     });
 }
 
+- (void)updateHint {
+    NSString *t;
+    if ([self.mode isEqualToString:@"split"]) {
+        if (self.splitFirst.length) {
+            NSString *nm = self.splitFirst;
+            for (JBApp *a in self.apps) {
+                if ([a.bundleId isEqualToString:self.splitFirst]) { nm = a.name; break; }
+            }
+            t = [NSString stringWithFormat:@"已选「%@」· 再点一个放下半屏（点它自己再取消）", nm];
+        } else {
+            t = @"上下分屏：先点一个当上半屏，再点一个当下半屏";
+        }
+    } else if ([self.mode isEqualToString:@"full"]) {
+        t = @"点应用直接开始 · 以整屏方式打开";
+    } else {
+        t = @"点应用直接开始 · 点四周收起";
+    }
+    self.hint.text = t;
+}
+
+// 上下分屏：点第一个只做选中，点第二个才真正生成分屏
+- (void)splitPicked:(NSString *)bid {
+    if (!bid.length) return;
+    if (!self.splitFirst.length) {
+        self.splitFirst = bid;
+        [self buildRows];
+        [self updateHint];
+        return;
+    }
+    if ([self.splitFirst isEqualToString:bid]) {
+        self.splitFirst = nil;             // 再点自己一次就取消选择
+        [self buildRows];
+        [self updateHint];
+        return;
+    }
+    NSString *a = self.splitFirst;
+    self.splitFirst = nil;
+    JBPendingSplit = nil;
+    JBLog(@"上下分屏：%@ + %@", a, bid);
+    JBRemember(a);
+    JBRemember(bid);
+    [self dismiss];
+    __weak typeof(self) ws = self;
+    [self openFloatOrReuse:a done:^{
+        JBPanel *strong = ws;
+        if (!strong) return;
+        [strong openFloatOrReuse:bid done:^{
+            NSString *err = gsStartSplit(a, bid);
+            if (err.length) {
+                JBLog(@"上下分屏失败：%@", err);
+                gsShowToast(err, 0, 2);
+            } else {
+                gsShowToast(@"上下分屏已开", 0, 2);
+            }
+        }];
+    }];
+}
+
 - (void)startSplitWith:(NSString *)bid {
     NSString *pending = JBPendingSplit;
     BOOL hasFirst = pending.length && ![pending isEqualToString:bid] && gsItemsByBundle[pending] != nil;
@@ -658,7 +728,7 @@ static int JBPidForBundle(NSString *bid) {
     if (!bid.length) return;
     JBLog(@"开始 %@ 模式=%@", bid, self.mode);
     if ([self.mode isEqualToString:@"split"]) {
-        [self startSplitWith:bid];
+        [self splitPicked:bid];
         return;
     }
     BOOL full = ![self.mode isEqualToString:@"float"];
@@ -877,6 +947,7 @@ static int JBPidForBundle(NSString *bid) {
 }
 
 - (void)dismiss {
+    self.splitFirst = nil;
     [self.search resignFirstResponder];
     if (self.keyRestore && !self.keyRestore.hidden) [self.keyRestore makeKeyWindow];
     [UIView animateWithDuration:0.18 animations:^{
@@ -1154,7 +1225,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
     BOOL vis = (self.hotView && !self.hotView.hidden && self.hotView.superview != nil);
-    toast.text = [NSString stringWithFormat:@"季伯分屏 0.7.14 已加载\n短柄%@ %@",
+    toast.text = [NSString stringWithFormat:@"季伯分屏 0.7.15 已加载\n短柄%@ %@",
                   vis ? @"已显示" : @"未显示",
                   self.hotView ? NSStringFromCGRect(self.hotView.frame) : @"无短柄"];
     toast.numberOfLines = 3;
@@ -1253,10 +1324,10 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.7.14"]) return;
+    if ([ver isEqualToString:@"0.7.15"]) return;
     if (!JBBool(@"Enabled", YES)) { JBLog(@"自愈：启用被关掉，强制打开"); JBSetObject(@"Enabled", @YES); }
     if (!JBBool(@"ShowHandle", YES)) { JBLog(@"自愈：显示短柄被关掉，强制打开"); JBSetObject(@"ShowHandle", @YES); }
-    JBSetObject(@"JBHealVer", @"0.7.14");
+    JBSetObject(@"JBHealVer", @"0.7.15");
     [self refreshHandle];
 }
 
@@ -1363,7 +1434,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
     CGFloat barW = clampd(JBStringFloat(@"HandleBarW") > 0.5 ? JBStringFloat(@"HandleBarW") : 7.0, 6.0, 8.0);
     CGFloat barH = clampd(JBStringFloat(@"HandleBarH") > 0.5 ? JBStringFloat(@"HandleBarH") : 48.0, 44.0, 52.0);
-    CGFloat hotW = MAX(24.0, 26.0 * scale);   // 0.7.14：热区从 46.8 收到 26，别再压住右侧屏幕
+    CGFloat hotW = MAX(24.0, 26.0 * scale);   // 0.7.15：热区从 46.8 收到 26，别再压住右侧屏幕
     CGFloat hotH = MAX(MAX(96.0, barH + 44.0), self.handleLength * scale);
 
     CGFloat cy = [self jbClampCenterY:self.handleCenterY height:screen.size.height safe:safe hotH:hotH];
@@ -1414,7 +1485,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 // 兜底镜像：主窗口那条万一不显示，这条挂在系统窗口上一定压在 App 之上
 - (void)jbSyncBackupBar {
-    // 0.7.14：备用镜像条已删除。
+    // 0.7.15：备用镜像条已删除。
     // 它把整块热区（46.8x96）原样画成实心黑块并挂到系统窗口上，视觉上就是右缘一条大黑边，
     // 还把那一带的触摸挡住。主窗口那条短柄现在能正常显示，不需要镜像兜底了。
     if (self.backupBar) { [self.backupBar removeFromSuperview]; self.backupBar = nil; }
@@ -1850,14 +1921,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.7.14 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.7.15 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.7.14");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.7.15");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
