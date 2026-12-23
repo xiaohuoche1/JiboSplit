@@ -1538,6 +1538,18 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     if (!self.hotView) { [self refreshHandle]; return; }
     self.hotView.hidden = NO;
     if (!self.remounted) { [self jbRemountHandle]; return; }
+    // 兜底：面板已经不在屏幕上，窗口却还以为自己在弹窗状态 —— 那会整屏吞触摸（全屏打开/退出分屏后卡死就是这个）
+    if (!self.panel.superview && !self.quick) {
+        if ([self.window isKindOfClass:[JBWindow class]] && ((JBWindow *)self.window).modalOpen) {
+            [self jbSyncModal];
+            JBLog(@"看门狗：窗口 modal 状态残留，已清");
+        }
+        if (self.window.isKeyWindow) {
+            for (UIWindow *w in self.window.windowScene.windows) {
+                if (w != self.window && !w.hidden) { [w makeKeyWindow]; break; }
+            }
+        }
+    }
     [self layoutHandle];
     JBLog(@"短柄：面板收完已归位");
 }
