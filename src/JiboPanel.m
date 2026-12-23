@@ -164,6 +164,7 @@ static NSArray *JBLoadApps(void) {
 @property (nonatomic, strong) NSMutableArray *tabButtons;
 @property (nonatomic, strong) UILabel *hint;
 @property (nonatomic, weak) UIWindow *keyRestore;
+@property (nonatomic, copy) void (^onDismiss)(void);   // 面板收完立刻让短柄回来，别等看门狗
 @end
 
 @implementation JBPanel
@@ -397,7 +398,7 @@ static NSArray *JBLoadApps(void) {
     }
     if (!apps.count) {
         UILabel *empty = [[UILabel alloc] initWithFrame:CGRectMake(20, 30, w - 40, 60)];
-        empty.text = ([self.tab isEqualToString:@"all"] ? @"没有可列出的应用" : @"这个分类还没有应用\n长按列表里的应用可以归类");
+        empty.text = ([self.tab isEqualToString:@"all"] ? @"没有可列出的应用" : @"这个分类还没有应用\n点应用右上角的小星可以归类");
         empty.numberOfLines = 2;
         empty.textAlignment = NSTextAlignmentCenter;
         empty.font = [UIFont systemFontOfSize:13];
@@ -418,9 +419,6 @@ static NSArray *JBLoadApps(void) {
         row.layer.cornerCurve = kCACornerCurveContinuous;
         row.tag = 900 + idx;
         [row addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rowTapped:)]];
-        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(rowLongPressed:)];
-        lp.minimumPressDuration = 0.5;
-        [row addGestureRecognizer:lp];
         objc_setAssociatedObject(row, "bid", a.bundleId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
         UIImageView *icon = [[UIImageView alloc] initWithImage:a.icon];
@@ -469,9 +467,6 @@ static NSArray *JBLoadApps(void) {
         UIView *cell = [[UIView alloc] initWithFrame:f];
         cell.backgroundColor = [UIColor clearColor];
         [cell addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rowTapped:)]];
-        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(rowLongPressed:)];
-        lp.minimumPressDuration = 0.5;
-        [cell addGestureRecognizer:lp];
         objc_setAssociatedObject(cell, "bid", a.bundleId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
         CGFloat ix = (cw - iconSide) / 2;
@@ -538,7 +533,7 @@ static NSArray *JBLoadApps(void) {
         UIImageView *iv = [c viewWithTag:401];
         iv.tintColor = on ? JBColorBlue : JBColorText;
     }
-    self.hint.text = [self.mode isEqualToString:@"split"] ? @"选两个应用做上下分屏 · 右上角小星收藏"
+    self.hint.text = [self.mode isEqualToString:@"split"] ? @"选两个应用做上下分屏 · 右上角小星归类"
                     : [self.mode isEqualToString:@"full"] ? @"点应用直接开始 · 以整屏方式打开"
                     : @"点应用直接开始 · 点四周收起";
 }
@@ -691,10 +686,129 @@ static int JBPidForBundle(NSString *bid) {
 - (void)starTapped:(UIButton *)b {
     NSString *bid = objc_getAssociatedObject(b, "bid");
     if (!bid.length) return;
-    if ([self.starred containsObject:bid]) [self.starred removeObject:bid];
-    else [self.starred addObject:bid];
+    [self showCategoryPickerFor:bid];
+}
+
+// 卡内弹出的归类选择（不用 UIAlertController，避免被卡片压在下层）
+- (void)showCategoryPickerFor:(NSString *)bid {
+    UIView *old = [self viewWithTag:951];
+    if (old) [old removeFromSuperview];
+    if ([self viewWithTag:950]) return;      // 已经开着一个
+
+    NSString *name = bid;
+    for (JBApp *a in self.apps) if ([a.bundleId isEqualToString:bid]) { name = a.name; break; }
+
+    UIControl *mask = [[UIControl alloc] initWithFrame:self.bounds];
+    mask.tag = 950;
+    mask.backgroundColor = [UIColor colorWithWhite:0 alpha:0.18];
+    [mask addTarget:self action:@selector(hideCategoryPicker) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:mask];
+
+    CGFloat w = MIN(self.bounds.size.width - 56, 320);
+    NSArray *titles = @[@"常用（收藏）", @"工作", @"生活"];
+    NSArray *keys = @[@"star", @"work", @"life"];
+    CGFloat rowH = 50;
+    CGFloat pad = 16;
+    CGFloat h = pad + 46 + rowH * 3 + 52 + 12;
+    UIView *box = [[UIView alloc] initWithFrame:CGRectMake((self.bounds.size.width - w) / 2,
+                                                          (self.bounds.size.height - h) / 2, w, h)];
+    box.tag = 951;
+    box.backgroundColor = [UIColor colorWithWhite:1 alpha:0.99];
+    box.layer.cornerRadius = 22;
+    box.layer.cornerCurve = kCACornerCurveContinuous;
+    [self addSubview:box];
+
+    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(pad, pad - 4, w - pad * 2, 20)];
+    t.text = [NSString stringWithFormat:@"把「%@」放到", name];
+    t.font = [UIFont systemFontOfSize:13];
+    t.textColor = JBColorSub;
+    t.textAlignment = NSTextAlignmentCenter;
+    t.lineBreakMode = NSLineBreakByTruncatingTail;
+    [box addSubview:t];
+
+    NSString *cur = [self.categories[bid] isKindOfClass:[NSString class]] ? self.categories[bid] : nil;
+    for (NSInteger i = 0; i < 3; i++) {
+        NSString *k = keys[i];
+        BOOL on = [k isEqualToString:@"star"] ? [self.starred containsObject:bid] : [cur isEqualToString:k];
+        UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
+        btn.frame = CGRectMake(pad, pad + 40 + i * rowH, w - pad * 2, rowH - 6);
+        btn.backgroundColor = on ? [JBColorBlue colorWithAlphaComponent:0.12] : [UIColor colorWithWhite:0.96 alpha:1];
+        btn.layer.cornerRadius = 14;
+        btn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        btn.titleEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 0);
+        [btn setTitle:titles[i] forState:UIControlStateNormal];
+        [btn setTitleColor:(on ? JBColorBlue : JBColorText) forState:UIControlStateNormal];
+        btn.titleLabel.font = [UIFont systemFontOfSize:16 weight:on ? UIFontWeightSemibold : UIFontWeightRegular];
+        objc_setAssociatedObject(btn, "bid", bid, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(btn, "cat", k, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [btn addTarget:self action:@selector(categoryPicked:) forControlEvents:UIControlEventTouchUpInside];
+        [box addSubview:btn];
+
+        if (on) {
+            UILabel *check = [[UILabel alloc] initWithFrame:CGRectMake(w - pad - 40, 0, 30, btn.bounds.size.height)];
+            check.text = @"✓";
+            check.textAlignment = NSTextAlignmentRight;
+            check.textColor = JBColorBlue;
+            check.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+            check.userInteractionEnabled = NO;
+            [btn addSubview:check];
+        }
+    }
+
+    UIButton *clr = [UIButton buttonWithType:UIButtonTypeSystem];
+    clr.frame = CGRectMake(pad, pad + 40 + rowH * 3 + 4, w - pad * 2, 40);
+    [clr setTitle:@"清除归类" forState:UIControlStateNormal];
+    [clr setTitleColor:JBColorSub forState:UIControlStateNormal];
+    clr.titleLabel.font = [UIFont systemFontOfSize:14];
+    objc_setAssociatedObject(clr, "bid", bid, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [clr addTarget:self action:@selector(categoryCleared:) forControlEvents:UIControlEventTouchUpInside];
+    [box addSubview:clr];
+
+    box.alpha = 0;
+    box.transform = CGAffineTransformMakeScale(0.94, 0.94);
+    [UIView animateWithDuration:0.16 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        box.alpha = 1;
+        box.transform = CGAffineTransformIdentity;
+    } completion:nil];
+}
+
+- (void)hideCategoryPicker {
+    UIView *mask = [self viewWithTag:950];
+    UIView *box = [self viewWithTag:951];
+    [mask removeFromSuperview];
+    [UIView animateWithDuration:0.13 animations:^{
+        box.alpha = 0;
+    } completion:^(BOOL finished) {
+        [box removeFromSuperview];
+    }];
+}
+
+- (void)categoryPicked:(UIButton *)b {
+    NSString *bid = objc_getAssociatedObject(b, "bid");
+    NSString *k = objc_getAssociatedObject(b, "cat");
+    if (!bid.length || !k.length) return;
+    if ([k isEqualToString:@"star"]) {
+        [self.starred addObject:bid];
+        [self.categories removeObjectForKey:bid];
+    } else {
+        self.categories[bid] = k;
+        [self.starred removeObject:bid];
+    }
     JBSetObject(@"Starred", [[self.starred allObjects] componentsJoinedByString:@","]);
-    [self buildRows];
+    [self saveCategories];
+    [self hideCategoryPicker];
+    UIImpactFeedbackGenerator *fb = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [fb impactOccurred];
+}
+
+- (void)categoryCleared:(UIButton *)b {
+    NSString *bid = objc_getAssociatedObject(b, "bid");
+    if (!bid.length) return;
+    [self.starred removeObject:bid];
+    [self.categories removeObjectForKey:bid];
+    JBSetObject(@"Starred", [[self.starred allObjects] componentsJoinedByString:@","]);
+    [self saveCategories];
+    [self hideCategoryPicker];
 }
 
 - (void)layoutForSearch {
@@ -757,6 +871,8 @@ static int JBPidForBundle(NSString *bid) {
         self.alpha = 0;
     } completion:^(BOOL finished) {
         [self removeFromSuperview];
+        void (^cb)(void) = self.onDismiss;
+        if (cb) cb();
     }];
 }
 
@@ -1024,7 +1140,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
     BOOL vis = (self.handleWindow && !self.handleWindow.hidden && self.hotView != nil);
-    toast.text = [NSString stringWithFormat:@"季伯分屏 0.6.11 已加载\n短柄%@ %@",
+    toast.text = [NSString stringWithFormat:@"季伯分屏 0.7.0 已加载\n短柄%@ %@",
                   vis ? @"已显示" : @"未显示",
                   self.handleWindow ? NSStringFromCGRect(self.handleWindow.frame) : @"无窗口"];
     toast.numberOfLines = 3;
@@ -1125,10 +1241,10 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.6.11"]) return;
+    if ([ver isEqualToString:@"0.7.0"]) return;
     if (!JBBool(@"Enabled", YES)) { JBLog(@"自愈：启用被关掉，强制打开"); JBSetObject(@"Enabled", @YES); }
     if (!JBBool(@"ShowHandle", YES)) { JBLog(@"自愈：显示短柄被关掉，强制打开"); JBSetObject(@"ShowHandle", @YES); }
-    JBSetObject(@"JBHealVer", @"0.6.11");
+    JBSetObject(@"JBHealVer", @"0.7.0");
     [self refreshHandle];
 }
 
@@ -1190,9 +1306,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
             self.centerLoaded = YES;
         }
 
-        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTapped:)];
-        tap.cancelsTouchesInView = NO;
-        [hot addGestureRecognizer:tap];
+        // 只留「向内侧轻扫呼出」：不再注册点击，避免误触
         UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePanned:)];
         pan.cancelsTouchesInView = NO;
         [hot addGestureRecognizer:pan];
@@ -1328,6 +1442,15 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     }
 }
 
+// 面板收起后立刻恢复短柄（不重建窗口，避免“消失一会再出现”）
+- (void)jbRestoreHandleNow {
+    if (!JBBool(@"Enabled", YES) || !JBBool(@"ShowHandle", YES)) return;
+    if (!self.handleWindow) { [self refreshHandle]; return; }
+    self.handleWindow.hidden = NO;
+    [self layoutHandle];
+    JBLog(@"短柄：面板收完已归位");
+}
+
 - (void)applyHandle {
     if (!self.window) return;
     [self refreshHandle];
@@ -1360,13 +1483,16 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     [self performSelector:@selector(applyHandle) withObject:nil afterDelay:0.35];
 }
 
-#pragma mark - 手势
+#pragma mark - 触感
 
-- (void)handleTapped:(UITapGestureRecognizer *)g {
-    if (g.state != UIGestureRecognizerStateEnded) return;
-    if (self.sweepOpened) return;         // 内扫已经呼出面板时，同一次触摸不再当点按
-    [self togglePanel];
+- (void)jbHaptic:(NSInteger)style {
+    UIImpactFeedbackGenerator *fb = [[UIImpactFeedbackGenerator alloc] initWithStyle:(UIImpactFeedbackStyle)style];
+    [fb prepare];
+    [fb impactOccurred];
+    [fb prepare];
 }
+
+#pragma mark - 手势
 
 - (void)handlePanned:(UIPanGestureRecognizer *)g {
     if (!self.handleWindow || !self.hotView) return;
@@ -1395,6 +1521,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
             self.handleDragging = NO;
             self.dragStartLoaded = NO;
             [self layoutHandle];
+            [self jbHaptic:UIImpactFeedbackStyleMedium];
             if (!self.panel.superview) [self togglePanel];
             JBLog(@"短柄：内滑 %.0fpt → 面板", fabs(t.x));
             return;
@@ -1452,8 +1579,8 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         [self.panel dismiss];
         self.panel = nil;
         [self jbSyncModal];
-        if (JBBool(@"ShowHandle", YES)) self.handleWindow.hidden = NO;
-        [self layoutHandle];
+        [self jbHaptic:UIImpactFeedbackStyleLight];
+        [self jbRestoreHandleNow];
         JBLog(@"面板：收起");
         return;
     }
@@ -1468,6 +1595,8 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
     JBPanel *p = [[JBPanel alloc] initWithFrame:CGRectMake(0, 0, b.size.width, b.size.height)];
     p.keyRestore = prev;
+    __weak typeof(self) weakSelf = self;
+    p.onDismiss = ^{ [weakSelf jbRestoreHandleNow]; };   // 面板刚收完就让短柄回来，不等看门狗
     p.alpha = 0;
     [p build];
     [self.window.rootViewController.view addSubview:p];
@@ -1710,8 +1839,8 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.6.11 已注入 SpringBoard");
-        JBSetObject(@"JBVer", @"0.6.11");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBLog(@"constructor：季伯分屏 0.7.0 已注入 SpringBoard");
+        JBSetObject(@"JBVer", @"0.7.0");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

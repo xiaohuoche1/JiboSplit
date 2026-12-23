@@ -176,7 +176,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>可见宽度 6–8、高度 44–52；热区比可见胶囊大一圈，轻点呼出面板、上下拖调位置、长按换边。颜色填 6 位十六进制（不带 #），透明度 0.15–1，改完立刻生效。</string>
+			<string>可见宽度 6–8、高度 44–52；热区比可见胶囊大一圈，向内侧轻扫呼出面板、上下拖调位置、长按换边。颜色填 6 位十六进制（不带 #），透明度 0.15–1，改完立刻生效。</string>
 			<key>label</key>
 			<string>短柄外观</string>
 		</dict>
