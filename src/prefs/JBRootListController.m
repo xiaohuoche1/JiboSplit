@@ -1,6 +1,6 @@
 //
 //  JBRootListController.m
-//  季伯分屏 · PreferenceBundle 主控制器（0.4.7）
+//  季伯分屏 · PreferenceBundle 主控制器（0.4.8）
 //
 //  这一版把「单选」从 PSRadioGroupSpecifier / PSLinkListCell 换成
 //  PSButtonCell 行 + ✓ 标记：点哪行就把该值写进偏好域并刷新，天然互斥，
@@ -35,11 +35,14 @@
 - (id)readPreferenceValue:(PSSpecifier *)specifier;
 @end
 
-extern NSString *const PSGroupCell;
-extern NSString *const PSSwitchCell;
-extern NSString *const PSButtonCell;
-extern NSString *const PSSliderCell;
-extern NSString *const PSEditTextCell;
+// 注意：PSGroupCell / PSButtonCell 这些「cell 常量」在 Preferences 里不是导出符号，
+// 直接 extern 引用会在 dlopen 时报 symbol not found in flat namespace。这里用同值字符串，
+// 宿主按字符串值匹配 cell 类。
+static NSString *const kCellGroup  = @"PSGroupCell";
+static NSString *const kCellSwitch = @"PSSwitchCell";
+static NSString *const kCellButton = @"PSButtonCell";
+static NSString *const kCellSlider = @"PSSliderCell";
+static NSString *const kCellText   = @"PSEditTextCell";
 
 static NSString *const kDom = @"com.jiboteng.split";
 static NSString *const kLogPath = @"/var/mobile/Library/JiboSplit/trace.log";
@@ -82,7 +85,7 @@ static NSString *JBString(NSString *key, NSString *def) {
 
 - (PSSpecifier *)jbGroup:(NSString *)title footer:(NSString *)footer {
     PSSpecifier *g = [PSSpecifier preferenceSpecifierNamed:title target:nil set:nil get:nil
-                                                    detail:nil cell:PSGroupCell edit:nil];
+                                                    detail:nil cell:kCellGroup edit:nil];
     if (footer.length) [g setProperty:footer forKey:@"footerText"];
     return g;
 }
@@ -91,7 +94,7 @@ static NSString *JBString(NSString *key, NSString *def) {
     PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self
                                                        set:@selector(setPreferenceValue:specifier:)
                                                        get:@selector(readPreferenceValue:)
-                                                    detail:nil cell:PSSwitchCell edit:nil];
+                                                    detail:nil cell:kCellSwitch edit:nil];
     [s setProperty:key forKey:@"key"];
     [s setProperty:kDom forKey:@"defaults"];
     [s setProperty:@(def) forKey:@"default"];
@@ -102,7 +105,7 @@ static NSString *JBString(NSString *key, NSString *def) {
     PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self
                                                        set:@selector(setPreferenceValue:specifier:)
                                                        get:@selector(readPreferenceValue:)
-                                                    detail:nil cell:PSSliderCell edit:nil];
+                                                    detail:nil cell:kCellSlider edit:nil];
     [s setProperty:key forKey:@"key"];
     [s setProperty:kDom forKey:@"defaults"];
     [s setProperty:@(def) forKey:@"default"];
@@ -115,7 +118,7 @@ static NSString *JBString(NSString *key, NSString *def) {
     PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self
                                                        set:@selector(setPreferenceValue:specifier:)
                                                        get:@selector(readPreferenceValue:)
-                                                    detail:nil cell:PSEditTextCell edit:nil];
+                                                    detail:nil cell:kCellText edit:nil];
     [s setProperty:key forKey:@"key"];
     [s setProperty:kDom forKey:@"defaults"];
     [s setProperty:def forKey:@"default"];
@@ -125,8 +128,9 @@ static NSString *JBString(NSString *key, NSString *def) {
 // 选择行：整行就是按钮，点一下即选中，选中的行前面带 ✓
 - (PSSpecifier *)jbChoice:(NSString *)name value:(NSString *)value action:(SEL)action {
     PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self set:nil get:nil
-                                                    detail:nil cell:PSButtonCell edit:nil];
-    [s setButtonAction:action];
+                                                    detail:nil cell:kCellButton edit:nil];
+    if ([s respondsToSelector:@selector(setButtonAction:)]) [s setButtonAction:action];
+    else [s setProperty:NSStringFromSelector(action) forKey:@"action"];
     [s setProperty:@YES forKey:@"enabled"];
     [s setProperty:value forKey:@"jbValue"];
     [s setProperty:name forKey:@"jbBaseName"];
@@ -135,8 +139,9 @@ static NSString *JBString(NSString *key, NSString *def) {
 
 - (PSSpecifier *)jbButton:(NSString *)name action:(SEL)action {
     PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self set:nil get:nil
-                                                    detail:nil cell:PSButtonCell edit:nil];
-    [s setButtonAction:action];
+                                                    detail:nil cell:kCellButton edit:nil];
+    if ([s respondsToSelector:@selector(setButtonAction:)]) [s setButtonAction:action];
+    else [s setProperty:NSStringFromSelector(action) forKey:@"action"];
     [s setProperty:@YES forKey:@"enabled"];
     return s;
 }
@@ -146,7 +151,7 @@ static NSString *JBString(NSString *key, NSString *def) {
     PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self
                                                        set:@selector(setPreferenceValue:specifier:)
                                                        get:@selector(readPreferenceValue:)
-                                                    detail:nil cell:PSSwitchCell edit:nil];
+                                                    detail:nil cell:kCellSwitch edit:nil];
     [s setProperty:key forKey:@"key"];
     [s setProperty:kDom forKey:@"defaults"];
     [s setProperty:@NO forKey:@"default"];
@@ -173,7 +178,7 @@ static NSString *JBString(NSString *key, NSString *def) {
 - (NSArray *)jbBuildSpecifiers {
     NSMutableArray *arr = [NSMutableArray array];
 
-    [arr addObject:[self jbGroup:@"季伯分屏 · 0.4.7" footer:nil]];
+    [arr addObject:[self jbGroup:@"季伯分屏 · 0.4.8" footer:nil]];
     [arr addObject:[self jbSwitch:@"启用" key:@"Enabled" def:YES]];
     [arr addObject:[self jbSwitch:@"显示边缘短柄" key:@"ShowHandle" def:YES]];
     [arr addObject:[self jbSwitch:@"边缘向内轻扫呼出" key:@"SweepEdge" def:YES]];
