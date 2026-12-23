@@ -1,55 +1,40 @@
 #!/bin/sh
-# 季伯分屏 postinst（0.7.31）
-# 毫秒级，不做全盘 find（会被 Sileo 打断、卡成半装）。
+# 季伯分屏 postinst（0.8.1）
 #
-# 0.7.31 修的坑：之前 SRC 是「第一个已经存在的 dylib」——
-# 而 <jbroot>/usr/lib/TweakInject 里还躺着上一版的旧文件，它排在候选列表前面，
-# 于是 postinst 拿旧文件当源，把刚解包的新文件又覆盖回旧版本，
-# 表现就是「装了 0.7.28/0.7.30，重启后桌面侧还是 0.7.27，文件时间戳却是新的」。
-# 现在 SRC 只认 dpkg 刚解包出来的那份（payload 目录），TweakInject 只当目标，绝不当源。
+# 0.8.1 修的真正病根：隐根(roothide) 下 dpkg/postinst 是跑在 jbroot 里的 chroot 环境，
+# 里面的 “/” 就是 jbroot。以前用 "$JBROOT/usr/lib/TweakInject" 这种绝对路径去 cp，
+# 在 chroot 里根本不存在，于是 cp 全部静默失败——日志只剩一行 “已写入 /Library/TweakInject”，
+# 那个 /Library/TweakInject 是 chroot 内的目录（= jbroot/Library/TweakInject），注入器并不读它。
+# 现在一律用 chroot 内的相对根路径（/usr/lib/TweakInject 等），rootless 再额外补 /var/jb 前缀。
 LOG=/var/mobile/Media/JiboSplit-install.txt
-JBROOT="$(ls -d /private/var/containers/Bundle/Application/.jbroot-* 2>/dev/null | head -1)"
-[ -n "$JBROOT" ] || JBROOT="$(ls -d /var/containers/Bundle/Application/.jbroot-* 2>/dev/null | head -1)"
 
-# 唯一可信来源：dpkg 这次解包落地的文件（隐根根 = jbroot，无根根 = /var/jb）
 SRC=""
-for d in "$JBROOT/Library/MobileSubstrate/DynamicLibraries" \
-         /var/jb/Library/MobileSubstrate/DynamicLibraries \
-         /Library/MobileSubstrate/DynamicLibraries ; do
+for d in /Library/MobileSubstrate/DynamicLibraries /var/jb/Library/MobileSubstrate/DynamicLibraries; do
     if [ -f "$d/JiboSplitCore.dylib" ]; then SRC="$d"; break; fi
 done
 
-DIRS="/Library/MobileSubstrate/DynamicLibraries /usr/lib/TweakInject /Library/TweakInject /var/jb/Library/MobileSubstrate/DynamicLibraries /var/jb/usr/lib/TweakInject"
-[ -n "$JBROOT" ] && DIRS="$DIRS $JBROOT/usr/lib/TweakInject $JBROOT/Library/MobileSubstrate/DynamicLibraries"
+DIRS="/usr/lib/TweakInject /Library/MobileSubstrate/DynamicLibraries /Library/TweakInject /var/jb/usr/lib/TweakInject /var/jb/Library/MobileSubstrate/DynamicLibraries /var/jb/Library/TweakInject"
 
 {
-echo "===== postinst 季伯分屏 0.7.31 $(date) ====="
-echo "jbroot：${JBROOT:-未发现}"
-echo "源目录：${SRC:-没找到刚解包的 dylib（注入目录未改动）}"
+echo "===== postinst 季伯分屏 0.8.1 $(date) ====="
+echo "源目录：${SRC:-没找到刚解包的 JiboSplitCore.dylib}"
 [ -n "$SRC" ] && echo "源文件：$(ls -l "$SRC/JiboSplitCore.dylib" 2>/dev/null | awk '{print $5}') 字节"
 
 if [ -n "$SRC" ]; then
     for d in $DIRS; do
-        [ -d "$d" ] || mkdir -p "$d" 2>/dev/null
-        [ -d "$d" ] || continue
         [ "$d" = "$SRC" ] && continue
+        if [ ! -d "$d" ]; then mkdir -p "$d" 2>/dev/null; fi
+        if [ ! -d "$d" ]; then echo "跳过 $d（建不了目录）"; continue; fi
         if cp -f "$SRC/JiboSplitCore.dylib" "$d/JiboSplitCore.dylib" 2>/dev/null; then
+            chmod 755 "$d/JiboSplitCore.dylib" 2>/dev/null
             echo "已写入 $d/JiboSplitCore.dylib $(ls -l "$d/JiboSplitCore.dylib" 2>/dev/null | awk '{print $5}') 字节"
+        else
+            echo "写入失败 $d"
         fi
-        [ -f "$SRC/JiboSplitCore.plist" ] && cp -f "$SRC/JiboSplitCore.plist" "$d/JiboSplitCore.plist" 2>/dev/null
-        if [ -f "$d/JiboSplitProbe.dylib" ] && [ -f "$SRC/JiboSplitProbe.dylib" ]; then
-            cp -f "$SRC/JiboSplitProbe.dylib" "$d/JiboSplitProbe.dylib" 2>/dev/null && echo "已写入 $d/JiboSplitProbe.dylib"
-        fi
+        [ -f "$SRC/JiboSplitCore.plist" ] && cp -f "$SRC/JiboSplitCore.plist" "$d/JiboSplitCore.plist" 2>/dev/null \
+            && chmod 644 "$d/JiboSplitCore.plist" 2>/dev/null
     done
 fi
-
-for d in $DIRS; do
-    [ -f "$d/JiboSplitCore.dylib" ] || continue
-    chmod 755 "$d/JiboSplitCore.dylib" 2>/dev/null
-    [ -f "$d/JiboSplitProbe.dylib" ] && chmod 755 "$d/JiboSplitProbe.dylib" 2>/dev/null
-    [ -f "$d/JiboSplitCore.plist" ] && chmod 644 "$d/JiboSplitCore.plist" 2>/dev/null
-    [ -f "$d/JiboSplitProbe.plist" ] && chmod 644 "$d/JiboSplitProbe.plist" 2>/dev/null
-done
 echo "未自动注销，装完拨设置页「重启桌面」或用终端 killall -9 SpringBoard"
 } > "$LOG" 2>/dev/null
 chmod 644 "$LOG" 2>/dev/null
