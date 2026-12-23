@@ -634,6 +634,31 @@ static void gsPostTouchMessage(NSDictionary *message) {
 
 @implementation _G0d5e4b2e
 
+// 0.8.29：自己铺满整屏（直接全屏）时，这扇窗口盖在 SpringBoard 上面，
+// 底部「上滑回桌面 / 上滑停住进多任务」的触区会被整块吃掉，App 里能点、
+// 但上滑唤不出任务管理。这里把底部手势条那一带让出去：
+// 打在这条带子里、且命中的是 App 画面本身时，hitTest 返回 nil，
+// 事件就落到下面 SpringBoard 的窗口上，系统手势照常工作。
+// 插件自己的浮层按钮（不在 App 画面子树里）照旧能点。
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *view = [super hitTest:point withEvent:event];
+    if (!view) return nil;
+    if (view == self) return nil;
+    NSString *fb = gsFullscreenBundle;
+    if (fb.length && gsIsDirectFullscreen(fb)) {
+        _G573996df *it = gsItemsByBundle[fb];
+        if (it && it.window == self) {
+            CGFloat strip = self.safeAreaInsets.bottom + 8.0;
+            if (strip < 34.0) strip = 34.0;
+            if (point.y >= self.bounds.size.height - strip) {
+                UIView *sv = it.sceneView;
+                if (sv && [view isDescendantOfView:sv]) return nil;
+            }
+        }
+    }
+    return view;
+}
+
 - (void)sendEvent:(UIEvent *)event {
     if (event.type == UIEventTypeTouches && self.onTouchDown) {
         for (UITouch *touch in [event touchesForWindow:self]) {
@@ -652,11 +677,6 @@ static void gsPostTouchMessage(NSDictionary *message) {
             }
         }
     }
-}
-
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *view = [super hitTest:point withEvent:event];
-    return view == self ? nil : view;
 }
 
 - (void)setHidden:(BOOL)hidden {
