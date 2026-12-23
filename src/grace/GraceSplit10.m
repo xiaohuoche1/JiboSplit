@@ -402,6 +402,7 @@ void gsExitDirectFullscreen(void) {
     }
     item.wantScale = scale;
     item.spot = spot;
+    if (item.window) item.window.windowLevel = UIWindowLevelStatusBar + 20.0;   // 收回全屏层级
     gsLayoutFloatWindow(item);          // 圆角、阴影、四键条一起回来
     gsSetControlsVisible(item, NO);
     gsLog(@"退出全屏 %@ → 小窗 scale=%.2f", bundleId, item.scale);
@@ -444,7 +445,11 @@ void gsEnterDirectFullscreen(NSString *bundleId) {
     gsUpdateSceneSettings(item);
     gsHandOffItem = item;               // 让布局回调别把它弹回小窗
     gsFillItemToScreen(item);
-    gsLog(@"全屏 %@ 铺满用时=%.1fms", bundleId, (CACurrentMediaTime() - h0) * 1000.0);
+    // 0.8.30：全屏时把这扇窗降到状态栏下面（999），状态栏回来、短柄（1003）回到最上层，
+    // 任何时候都能从短柄呼出面板退出全屏。
+    if (item.window) item.window.windowLevel = UIWindowLevelStatusBar - 1.0;
+    gsLog(@"全屏 %@ 铺满用时=%.1fms 层=%.0f", bundleId, (CACurrentMediaTime() - h0) * 1000.0,
+          item.window ? item.window.windowLevel : -1.0);
 }
 
 void gsToggleDirectFullscreen(NSString *bundleId) {

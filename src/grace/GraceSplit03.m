@@ -908,6 +908,16 @@ void gsUpdateWindowLevels(void) {
             continue;
         }
         double level;
+        // 0.8.30：直接全屏的那扇窗要压到状态栏下面一层——
+        // 压在上面会把系统状态栏整条盖掉（时间/电量看不见），
+        // 顺带把短柄（层 1003）也盖住，人就没有出口了。
+        if (item.splitRole == 0 && gsFullscreenBundle.length &&
+            [item.bundleId isEqualToString:gsFullscreenBundle]) {
+            if (item.window.windowLevel != UIWindowLevelStatusBar - 1.0)
+                item.window.windowLevel = UIWindowLevelStatusBar - 1.0;
+            index++;
+            continue;
+        }
         if (item.splitRole == 0) {
             level = UIWindowLevelStatusBar + 20.0 + 0.01 * index++;
         } else {
