@@ -1143,21 +1143,29 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
 }
 
 - (void)endAll {
-    NSMutableSet *all = [NSMutableSet setWithArray:[gsItemsByBundle allKeys]];
-    if (JBOpenSet.count) [all addObjectsFromArray:[JBOpenSet allObjects]];
-    JBLog(@"结束全部：%lu 个 App", (unsigned long)all.count);
-    for (NSString *bid in all) {
+    // 0.8.14：按作者要求，「结束」只结束上下分屏里那两个应用，
+    // 浮窗、全屏打开的这些一律不动（以前是把我们开过的所有 App 全杀掉）。
+    NSMutableArray *targets = [NSMutableArray array];
+    if (gsSplitTopBundleId.length) [targets addObject:gsSplitTopBundleId];
+    if (gsSplitBottomBundleId.length && ![targets containsObject:gsSplitBottomBundleId])
+        [targets addObject:gsSplitBottomBundleId];
+    JBLog(@"结束分屏应用：%lu 个（%@ / %@），其它应用不动",
+          (unsigned long)targets.count, gsSplitTopBundleId ?: @"无", gsSplitBottomBundleId ?: @"无");
+    for (NSString *bid in targets) {
         int pid = JBPidForBundle(bid);
         gsCloseBundle(bid);
         if (pid > 0) {
             kill(pid, SIGKILL);
-            JBLog(@"结束：%@ pid=%d", bid, pid);
+            JBLog(@"结束分屏：%@ pid=%d", bid, pid);
         }
+        [JBOpenSet removeObject:bid];
     }
-    NSUInteger n = all.count;
-    [JBOpenSet removeAllObjects];
-    if (n == 0) gsShowToast(@"没有我们开着的应用，无需结束", 0, 2);
-    else gsShowToast([NSString stringWithFormat:@"已结束 %lu 个应用", (unsigned long)n], 0, 2);
+    if (targets.count == 0) {
+        gsShowToast(@"当前没有上下分屏在跑，无需结束", 0, 2);
+    } else {
+        gsShowToast([NSString stringWithFormat:@"已结束 %lu 个分屏应用",
+                     (unsigned long)targets.count], 0, 2);
+    }
     [self dismiss];
 }
 
@@ -2216,14 +2224,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.13 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.14 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.13");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.14");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
