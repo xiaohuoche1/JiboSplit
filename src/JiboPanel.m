@@ -2132,6 +2132,17 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 }
 
 - (void)handlePanned:(UIPanGestureRecognizer *)g {
+    @try {
+        [self jbHandlePannedInner:g];
+    } @catch (NSException *e) {
+        JBLog(@"短柄：手势异常 %@ - %@", e.name, e.reason);
+        self.handleDragging = NO;
+        self.sweepOpened = NO;
+        @try { [self layoutHandle]; } @catch (NSException *e2) { (void)e2; }
+    }
+}
+
+- (void)jbHandlePannedInner:(UIPanGestureRecognizer *)g {
     if (!self.window || !self.hotView) return;
     CGPoint t = [g translationInView:self.window];
     CGRect screen = self.window.bounds;
@@ -2159,8 +2170,8 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
             self.dragStartLoaded = NO;
             [self layoutHandle];
             [self jbHaptic:UIImpactFeedbackStyleMedium];
-            if (!self.panel.superview) [self togglePanel];
             JBLog(@"短柄：内滑 %.0fpt → 面板", fabs(t.x));
+            if (!self.panel.superview) [self togglePanel];
             return;
         }
         if (self.sweepOpened) return;
@@ -2211,7 +2222,30 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     JBLog(@"短柄：长按换到 %@", self.side);
 }
 
+// 0.8.26：呼出面板整段套 @try/@catch——以前只要构建面板时抛一个异常，
+// SpringBoard 就直接没了，表现就是「短柄刚要呼出就自动注销」。现在异常只写日志、不带走桌面。
 - (void)togglePanel {
+    @try {
+        [self jbTogglePanelInner];
+    } @catch (NSException *e) {
+        JBLog(@"面板：构建异常 %@ - %@", e.name, e.reason);
+        [self jbPanelEmergencyCleanup];
+    }
+}
+
+- (void)jbPanelEmergencyCleanup {
+    @try {
+        [self.panel removeFromSuperview];
+        self.panel = nil;
+        self.window.windowLevel = UIWindowLevelStatusBar + 3;
+        [self jbRestoreHandleNow];
+        [self jbSyncModal];
+    } @catch (NSException *e) {
+        JBLog(@"面板：急救清理也出错 %@", e.reason);
+    }
+}
+
+- (void)jbTogglePanelInner {
     if (self.panel.superview) {
         [self.panel dismiss];
         self.panel = nil;
@@ -2233,6 +2267,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     // 不透明卡片整块盖住（搜出来的键盘“不显示”就是这么来的）。收起时还原。
     self.window.windowLevel = UIWindowLevelStatusBar - 1;
 
+    JBLog(@"面板：开始构建 屏=%.0fx%.0f", b.size.width, b.size.height);
     JBPanel *p = [[JBPanel alloc] initWithFrame:CGRectMake(0, 0, b.size.width, b.size.height)];
     p.keyRestore = prev;
     __weak typeof(self) weakSelf = self;
@@ -2242,7 +2277,13 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         [weakSelf jbSyncModal];                          // 关键：把窗口的 modal 状态清掉，否则整屏吞触摸
     };
     p.alpha = 0;
-    [p build];
+    @try {
+        [p build];
+    } @catch (NSException *e) {
+        JBLog(@"面板：build 抛异常 %@ - %@", e.name, e.reason);
+        @throw;
+    }
+    JBLog(@"面板：构建完成");
     [self.window.rootViewController.view addSubview:p];
     self.panel = p;
     self.hotView.hidden = YES;           // 面板开着时收起短柄，免得压住卡片边
@@ -2511,14 +2552,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.25 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.26 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.25");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.26");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
