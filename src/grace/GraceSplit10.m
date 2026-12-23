@@ -474,13 +474,18 @@ void gsEnterDirectFullscreen(NSString *bundleId) {
 // 交还系统后一切原生：手势、多任务、状态栏、锁屏都正常，也不再需要我们打补丁。
 void gsOpenNativeFullscreen(NSString *bundleId) {
     if (!bundleId.length) return;
+    CFTimeInterval t0 = CACurrentMediaTime();
     if (gsIsDirectFullscreen(bundleId)) gsExitDirectFullscreen();
-    if (gsItemsByBundle[bundleId]) {
-        gsLog(@"全屏 %@ 先收掉托管窗", bundleId);
-        gsCloseItemForBundle(bundleId);
+    _G573996df *item = gsItemsByBundle[bundleId];
+    if (item) {
+        // 0.8.39：收窗时不要 background 场景（gsCloseItem 的第二个参数传 NO），
+        // 场景还在，紧接着的前台切换就是“切一下”，不用重新起场景。
+        gsLog(@"全屏 %@ 先收掉托管窗（保留场景）", bundleId);
+        gsCloseItem(item, NO);
     }
     gsOpenApplication(bundleId);
-    gsLog(@"全屏 %@ 已交还系统前台（原生全屏）", bundleId);
+    gsLog(@"全屏 %@ 已交还系统前台（原生全屏）耗时=%.0fms", bundleId,
+          (CACurrentMediaTime() - t0) * 1000.0);
 }
 
 void gsToggleDirectFullscreen(NSString *bundleId) {

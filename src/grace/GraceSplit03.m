@@ -655,8 +655,43 @@ BOOL gsRecentlyClosed(NSString *bundleId) {
     }
 }
 
+// 0.8.39：App 进程还在后台时，别再走 LaunchServices 整条启动链（LS→FB→起场景），
+// 直接让 SpringBoard 把已有进程切到前台，省掉几百毫秒。
+static BOOL gsActivateRunningApplication(NSString *bundleId) {
+    if (!bundleId.length) return NO;
+    @try {
+        id controller = [NSClassFromString(gsApplicationControllerClassName()) sharedInstance];
+        if (!controller) return NO;
+        id app = [controller applicationWithBundleIdentifier:bundleId];
+        if (!app) return NO;
+        id ps = [app respondsToSelector:@selector(processState)] ? [app processState] : nil;
+        int pid = (ps && [ps respondsToSelector:@selector(pid)]) ? (int)[ps pid] : 0;
+        if (pid <= 1) return NO;
+        char name2[15];
+        const unsigned char bytes2[] = {0x36, 0x6e, 0xa6, 0xf3, 0xc2, 0x27, 0x61,
+                                        0xa2, 0xef, 0x0b, 0x47, 0x9e, 0xdc, 0xf2};
+        for (NSInteger i = 0; i < 14; i++) {
+            name2[i] = (char)(bytes2[i] ^ (i * -0x39 + 0x65));
+        }
+        name2[14] = 0;
+        NSString *className2 = [NSString stringWithUTF8String:name2];
+        memset(name2, 0, 15);
+        id manager = [NSClassFromString(className2) sharedInstance];
+        if (manager && [manager respondsToSelector:@selector(activateApplication:)]) {
+            [manager activateApplication:app];
+            return YES;
+        }
+    } @catch (NSException *e) {
+    }
+    return NO;
+}
+
 void gsOpenApplication(NSString *bundleId) {
     if (!bundleId.length) {
+        return;
+    }
+    if (gsActivateRunningApplication(bundleId)) {
+        gsLog(@"前台切换 %@（进程已在后台，直接激活）", bundleId);
         return;
     }
     char name[23];

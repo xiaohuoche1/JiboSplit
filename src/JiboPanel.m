@@ -712,11 +712,13 @@ static CFTimeInterval JBLastWarmAt = 0;
 - (void)warmVisibleApps {
     if (![self.mode isEqualToString:@"full"]) return;
     CFTimeInterval now = CACurrentMediaTime();
-    if (now - JBLastWarmAt < 20.0) return;      // 20 秒内不重复预热，别把内存和电耗光
+    if (now - JBLastWarmAt < 8.0) return;       // 8 秒内不重复预热（0.8.39：从 20 秒收紧，换 tab 也能预热）
     JBLastWarmAt = now;
     NSInteger warmed = 0;
-    for (JBApp *a in self.apps) {
-        if (warmed >= 3) break;
+    // 0.8.39：只预热当前这个分页里真的看得见的 App（以前是按 bundleId 全表随机抓三个，白预热）
+    NSArray *list = [self visibleApps];
+    for (JBApp *a in list) {
+        if (warmed >= 6) break;                  // 0.8.39：3 → 6，多备几块，「点了立刻开」几率更高
         NSString *bid = a.bundleId;
         if (!bid.length) continue;
         if (gsItemsByBundle[bid] != nil) continue;      // 我们手上已有窗口，不用预热
@@ -891,9 +893,18 @@ static void JBWatchLaunch(NSString *bid, int left) {
 // 0.8.20：盖布一直盖到 App 真的到前台（或 4 秒超时）再淡出
 static void JBWatchCover(NSString *bid, int left) {
     if (!bid.length) return;
+    static NSMutableDictionary *starts = nil;
+    if (!starts) starts = [NSMutableDictionary dictionary];
+    if (left >= 25) starts[bid] = @(CACurrentMediaTime());
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         if (gsAppIsForeground(bid) || left <= 1) {
+            NSNumber *st = starts[bid];
+            if (st) {
+                JBLog(@"全屏 %@ 到前台用时=%.0fms（撤盖布）", bid,
+                      (CACurrentMediaTime() - st.doubleValue) * 1000.0);
+                [starts removeObjectForKey:bid];
+            }
             gsHideLaunchCover(bid);
             return;
         }
@@ -926,11 +937,14 @@ static void JBOpenFullscreen(NSString *bid) {
     }
     if (gsIsDirectFullscreen(bid)) gsExitDirectFullscreen();
     double t0 = CFAbsoluteTimeGetCurrent();
-    gsShowLaunchCover(bid);
+    // 0.8.39：进程已经在后台就别盖盖布了——前台切换只要一两百毫秒，
+    // 盖布反而多一次「闪一下再淡出」，看着更慢。
+    BOOL warm = JBPidForBundleFast(bid) > 1;
+    if (!warm) gsShowLaunchCover(bid);
     gsOpenNativeFullscreen(bid);
-    JBWatchCover(bid, 25);           // 到前台（或 2.5 秒）再撤盖布
-    JBLog(@"全屏打开 %@ 走系统前台通道（%.0fms 发出）", bid,
-          (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
+    if (!warm) JBWatchCover(bid, 25);        // 冷启动：到前台（或 2.5 秒）再撤盖布
+    JBLog(@"全屏打开 %@ 走系统前台通道（%@，%.0fms 发出）", bid,
+          warm ? @"热启动" : @"冷启动", (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
 }
 
 static NSString *JBPendingSplit = nil;   // 上下分屏：等着配对的第一个应用
@@ -2675,14 +2689,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.38 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.39 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.38");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.39");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
