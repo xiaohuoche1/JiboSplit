@@ -1039,49 +1039,11 @@ BOOL gsSyncSplitWebClip(void) {
             gsSplitWatchdog();
         }];
     }
-    NSString *pair = gsPairKey(gsSplitTopBundleId, gsSplitBottomBundleId);
-    NSString *clipId = gsEnsureSplitWebClip(pair);
-    if (!clipId) {
-        gsSplitHostActive = NO;
-        if (pair && !gsHostRecoveryLaunching) {
-            gsHostRecoveryBegin(pair, 1, 0.6, YES);
-        }
-        return NO;
-    }
-    if ([gsForegroundWebClipId() isEqualToString:clipId]) {
-        gsSplitHostSynced = YES;
-        gsSplitHostActive = YES;
-        gsPendingSplitPairId = nil;
-        gsHostEstablishedPair = [pair copy];
-        gsHostRecoverySuppressedPair = nil;
-        gsHostRecoveryClearEpisode();
-        return YES;
-    }
-    gsSplitHostActive = NO;
-    if ([gsPendingSplitPair() isEqualToString:pair]) {
-        if (!gsHostRecoveryLaunching) {
-            gsHostRecoveryBegin(pair, 1, 0.6, YES);
-        }
-        return YES;
-    }
-    gsSetPendingSplitPair(pair);
-    if (!gsHostRecoveryLaunching) {
-        gsHostRecoveryBegin(pair, 1, 0.6, YES);
-    }
-    id service = gsValueForKeySafe([UIApplication sharedApplication], @"webClipService");
-    static const uint8_t cipher[] = {209, 175, 170, 158, 98, 122, 116, 81, 39, 21,
-        11, 17, 249, 205, 194, 200, 165, 151, 139, 101, 127, 86, 90, 34, 60, 3, 5,
-        178, 246, 216, 210, 171, 180, 128, 197};
-    SEL sel = NSSelectorFromString(gsDecodeObfuscated(cipher, 35, 0x11, 0xbd));
-    BOOL launched = NO;
-    @try {
-        if ([service respondsToSelector:sel]) {
-            ((void (*)(id, SEL, id, id))objc_msgSend)(service, sel, clipId, nil);
-            launched = YES;
-        }
-    } @catch (NSException *exception) {
-    }
-    return launched;
+    // 0.7.33：真正不再创建「A | B」那个主屏幕图标。
+    // 0.7.20 只把这里的注释改了，下面仍会 gsEnsureSplitWebClip(pair) 造一个 webclip，
+    // 于是每开一次上下分屏桌面就多一个图标。现在彻底不造、也不去激活剪辑：
+    // 分屏由两个浮窗承载，状态标记为已同步即可。
+    return YES;
 }
 
 static BOOL gsRelaunchSplitHost(void) {
