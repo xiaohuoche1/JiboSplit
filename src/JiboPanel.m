@@ -739,8 +739,7 @@ static void JBWatchCover(NSString *bid, int left) {
 static void JBOpenFullscreen(NSString *bid) {
     if (!bid.length) return;
     JBRemember(bid);
-    // 0.8.19：已经在我们手里（浮窗/分屏）的 App，直接把这扇窗口铺满整屏，
-    // 不再交回系统 —— 点了就是全屏，没有等待。再点一次收回小窗。
+    // 已经在我们手里（浮窗/分屏）的 App：把这扇窗口铺满整屏，点了就全屏；再点收回小窗。
     if (gsIsDirectFullscreen(bid)) {
         gsExitDirectFullscreen();
         gsShowToast(@"已收回小窗", 0, 2);
@@ -750,29 +749,36 @@ static void JBOpenFullscreen(NSString *bid) {
         @try { gsToggleDirectFullscreen(bid); } @catch (NSException *e) {}
         return;
     }
-    int pid = JBPidForBundleFast(bid);
-    CFTimeInterval t0 = CFAbsoluteTimeGetCurrent();
-    // 0.8.20：这个 App 手上没有窗口，只能等系统把它拉起来（冷启动 1～3 秒）。
-    // 先把整屏盖布盖上——用户看到的是“已经全屏了”，启动在盖布后面进行。
-    if (pid <= 1) gsShowLaunchCover(bid);
-    // 0.8.23：进程已经在后台挂着的，直接激活最快（只需一次前台切换，不用重新启动）
-    if (pid > 1) {
-        JBLaunchViaSBS(bid);
-        gsActivateApp(bid);
-        JBLog(@"全屏打开 %@ 已在后台 pid=%d，直接激活（%.1fms）", bid, pid,
+    // 0.8.24：换回“自己开窗”的路子——不再请系统去开全屏。
+    // 系统全屏启动要先经 LaunchServices、再由 SpringBoard 起场景、切前台、再交屏幕，
+    // 这条链天生就是 1~3 秒；我们自己的托管通道（浮窗用的那条）只起一个场景，
+    // 起来就当帧铺满整屏，跟桌面点图标是同一个量级，甚至更快。
+    double t0 = CFAbsoluteTimeGetCurrent();
+    gsShowLaunchCover(bid);          // 先盖一张（App 旧截图或图标），起窗期间不空屏
+    CGRect bounds = [UIScreen mainScreen].bounds;
+    CGPoint spot = CGPointMake(0.5, 0.42);
+    JBLog(@"全屏打开 %@ 走托管通道（图谱：不请系统开全屏）", bid);
+    gsOpenFloatWindow(CGPointMake(bounds.size.width * spot.x, bounds.size.height * spot.y),
+                      bid, ^(NSString *error) {
+        if (error.length) {
+            JBLog(@"全屏打开 %@ 起窗失败：%@（%.0fms）", bid, error,
+                  (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
+            gsHideLaunchCover(bid);
+            gsShowToast(error, 0, 2);
+            // 兜底：起窗失败再退回系统启动，至少能把 App 打开
+            JBLaunchViaSBS(bid);
+            gsOpenApplication(bid);
+            return;
+        }
+        JBLog(@"全屏打开 %@ 起窗成功（%.0fms）→ 铺满整屏", bid,
               (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
-        JBWatchCover(bid, 30);
-        return;
-    }
-    // 0.8.21：走 SpringBoard 自己的启动接口（SBSLaunchApplicationWithIdentifier），
-    // 也就是点桌面图标时走的那条路——系统会立刻把 App 的启动快照铺满屏，观感跟点图标一致。
-    JBLaunchViaSBS(bid);
-    // 0.8.6：异步拉起/前置，立刻返回，不再阻塞主线程。
-    gsOpenApplication(bid);
-    JBLog(@"全屏打开 %@ 进程=%d 发令耗时=%.1fms 盖布=%d", bid, pid,
-          (CFAbsoluteTimeGetCurrent() - t0) * 1000.0, (int)(pid <= 1));
-    JBWatchLaunch(bid, 8);
-    JBWatchCover(bid, 40);
+        gsEnterDirectFullscreen(bid);
+        // 铺满之后给场景一两帧渲染时间，再撤盖布，避免闪一下旧画面
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            gsHideLaunchCover(bid);
+        });
+    });
 }
 
 static NSString *JBPendingSplit = nil;   // 上下分屏：等着配对的第一个应用
@@ -2404,14 +2410,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.23 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.24 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.23");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.24");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
