@@ -1023,7 +1023,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
     BOOL vis = (self.handleWindow && !self.handleWindow.hidden && self.hotView != nil);
-    toast.text = [NSString stringWithFormat:@"季伯分屏 0.6.9 已加载\n短柄%@ %@",
+    toast.text = [NSString stringWithFormat:@"季伯分屏 0.6.10 已加载\n短柄%@ %@",
                   vis ? @"已显示" : @"未显示",
                   self.handleWindow ? NSStringFromCGRect(self.handleWindow.frame) : @"无窗口"];
     toast.numberOfLines = 3;
@@ -1120,10 +1120,10 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.6.9"]) return;
+    if ([ver isEqualToString:@"0.6.10"]) return;
     if (!JBBool(@"Enabled", YES)) { JBLog(@"自愈：启用被关掉，强制打开"); JBSetObject(@"Enabled", @YES); }
     if (!JBBool(@"ShowHandle", YES)) { JBLog(@"自愈：显示短柄被关掉，强制打开"); JBSetObject(@"ShowHandle", @YES); }
-    JBSetObject(@"JBHealVer", @"0.6.9");
+    JBSetObject(@"JBHealVer", @"0.6.10");
     [self refreshHandle];
 }
 
@@ -1142,7 +1142,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         [self teardownHandle];                       // 先拆干净再建，不要“改”旧窗口
 
         JBHotWindow *w = [[JBHotWindow alloc] initWithWindowScene:scene];
-        w.windowLevel = UIWindowLevelNormal + 100.0;  // 和 0.3.0 一致：层=100
+        w.windowLevel = 1040.0;   // 必须高于引擎的浮窗(~999.7)、快照遮盖(1030)和主窗口(1003)
         w.backgroundColor = UIColor.clearColor;
         w.hidden = NO;
         UIViewController *vc = [UIViewController new];
@@ -1256,6 +1256,15 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         w.frame = CGRectMake(edgeX, cy - hotH * 0.5, hotW, hotH);
         self.hotView.frame = CGRectMake(0, 0, hotW, hotH);
     }
+
+    // 动态层级：永远压在同一场景里其它窗口之上（引擎会临时插 1030 的快照遮盖，
+    // 浮窗约 999.7，主窗口 1003；低于它们时短柄就被盖住，看起来像“不见了”）
+    CGFloat top = 1040.0;
+    for (UIWindow *other in w.windowScene.windows) {
+        if (other == w || other == self.window) continue;
+        top = MAX(top, other.windowLevel + 1.0);
+    }
+    w.windowLevel = MIN(top, 1500.0);
 
     self.handleBar.frame = CGRectMake(right ? hotW - barW - 3.0 : 3.0, (hotH - barH) * 0.5, barW, barH);
     self.handleBar.layer.cornerRadius = barW * 0.5;
@@ -1394,6 +1403,8 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         [self.panel dismiss];
         self.panel = nil;
         [self jbSyncModal];
+        [self layoutHandle];
+        self.handleWindow.hidden = NO;
         JBLog(@"面板：收起");
         return;
     }
@@ -1412,6 +1423,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     [p build];
     [self.window.rootViewController.view addSubview:p];
     self.panel = p;
+    self.handleWindow.hidden = YES;      // 面板开着时收起短柄，免得压住卡片边
     CGRect finalCard = p.card.frame;
     p.card.frame = CGRectOffset(finalCard, 0, 48);
     [UIView animateWithDuration:0.26 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
@@ -1647,7 +1659,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.6.9 已注入 SpringBoard");
+        JBLog(@"constructor：季伯分屏 0.6.10 已注入 SpringBoard");
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
