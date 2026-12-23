@@ -1118,7 +1118,10 @@ NSString *gsStartSplit(NSString *top, NSString *bottom) {
 
 
 void gsSaveSplitToHome(NSString *top, NSString *bottom) {
+    // 0.7.20：作者要求主屏幕不要出现「分屏记录」图标，保存到桌面这条路径整体停掉
     if (top == nil || bottom == nil) return;
+    gsShowToast(@"分屏不生成桌面记录", 0, 2);
+    return;
     if (gsIsSwitcherVisible() || gsSplitGestureArmed) {
         gsHostRecoverySuppressPair(top, bottom);
     }

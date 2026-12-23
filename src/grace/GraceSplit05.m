@@ -1020,9 +1020,17 @@ static BOOL gsRegisterHostBookmarkIcon(NSString *clipId) {
 }
 
 BOOL gsSyncSplitWebClip(void) {
-    gsSplitHostSynced = NO;
+    // 0.7.20：分屏不再创建主屏幕「分屏记录」webclip（就是桌面上那个「A | B」图标）。
+    // 上下分屏本来由两个浮窗承载，这里只标记状态已同步，避免看门狗反复去拉起剪辑。
+    gsSplitHostSynced = YES;
+    gsSplitHostActive = YES;
     gsSplitHostSyncPending = NO;
     gsSplitHostSyncAt = CACurrentMediaTime();
+    gsPendingSplitPairId = nil;
+    if (gsSplitTopBundleId && gsSplitBottomBundleId) {
+        gsHostEstablishedPair = [gsPairKey(gsSplitTopBundleId, gsSplitBottomBundleId) copy];
+        gsHostRecoveryClearEpisode();
+    }
     if (!gsSplitWatchdogStarted) {
         gsSplitWatchdogStarted = YES;
         gsSplitWindowCount = 1;

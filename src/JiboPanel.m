@@ -575,6 +575,37 @@ static NSArray *JBLoadApps(void) {
 
 // 全屏打开：走 SpringBoard 自己的激活接口，比 LSApplicationWorkspace 快一个量级；
 // 0.6 秒后进程还没起来，再退到 LS 兜底一次，避免个别 App 激活不认。
+// 清理以前版本在桌面留下的「分屏记录」网页剪辑（只认指向本机 18094 /hxssplit 的那些）
+static void JBCleanSplitRecords(void) {
+    NSString *dir = @"/var/mobile/Library/WebClips";
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *items = [fm contentsOfDirectoryAtPath:dir error:NULL];
+    NSInteger removed = 0;
+    for (NSString *name in items) {
+        if (![name hasSuffix:@".webclip"]) continue;
+        NSString *path = [dir stringByAppendingPathComponent:name];
+        NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:
+                              [path stringByAppendingPathComponent:@"Info.plist"]];
+        BOOL ours = NO;
+        for (id v in dict.allValues) {
+            if ([v isKindOfClass:[NSString class]] && [v rangeOfString:@"hxssplit"].location != NSNotFound) {
+                ours = YES;
+                break;
+            }
+            if ([v isKindOfClass:[NSURL class]]) {
+                NSString *sv = [(NSURL *)v absoluteString];
+                if ([sv rangeOfString:@"hxssplit"].location != NSNotFound) { ours = YES; break; }
+            }
+        }
+        if (!ours) continue;
+        if ([fm removeItemAtPath:path error:NULL]) removed++;
+    }
+    if (removed > 0) {
+        gsNoteInstalledWebClipsChanged();
+        JBLog(@"已清理桌面分屏记录 %ld 个", (long)removed);
+    }
+}
+
 static int JBPidForBundle(NSString *bid);
 static void JBOpenFullscreen(NSString *bid) {
     if (!bid.length) return;
@@ -1271,6 +1302,10 @@ toast.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     [NSTimer scheduledTimerWithTimeInterval:4.0 target:self selector:@selector(jbWatchdog)
                                    userInfo:nil repeats:YES];
     [self jbStartSplitBarTimer];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        JBCleanSplitRecords();
+    });
 
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(jbRelayout)
                                                  name:UIDeviceOrientationDidChangeNotification object:nil];
