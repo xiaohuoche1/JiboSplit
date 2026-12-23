@@ -455,6 +455,86 @@ void gsToggleDirectFullscreen(NSString *bundleId) {
     gsEnterDirectFullscreen(bundleId);
 }
 
+// 0.8.20：冷启动那几秒没法消除，但可以看不见——点「全屏打开」的瞬间先盖一张
+// 整屏占位（App 图标 + 名字 + 同背景色），App 真到前台再 0.18 秒淡出。
+// 这样观感是“点了就全屏”，实际启动在盖布后面悄悄进行。
+static UIWindow *gsCoverWindow = nil;
+static NSString *gsCoverBundle = nil;
+
+void gsHideLaunchCover(NSString *bundleId) {
+    if (!gsCoverWindow) return;
+    if (bundleId.length && gsCoverBundle.length && ![gsCoverBundle isEqualToString:bundleId]) return;
+    UIWindow *window = gsCoverWindow;
+    gsCoverWindow = nil;
+    gsCoverBundle = nil;
+    [UIView animateWithDuration:0.18 animations:^{
+        window.alpha = 0;
+    } completion:^(BOOL finished) {
+        window.hidden = YES;
+        window.rootViewController = nil;
+    }];
+    gsLog(@"启动盖布 %@ 撤掉", bundleId ?: @"?");
+}
+
+void gsShowLaunchCover(NSString *bundleId) {
+    if (!bundleId.length) return;
+    if (gsCoverWindow && [gsCoverBundle isEqualToString:bundleId]) return;
+    gsHideLaunchCover(nil);
+    UIWindow *window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    window.windowLevel = UIWindowLevelStatusBar + 2;
+    window.backgroundColor = [UIColor systemBackgroundColor];
+    UIViewController *host = [UIViewController new];
+    window.rootViewController = host;
+    UIView *root = host.view;
+    root.backgroundColor = [UIColor systemBackgroundColor];
+
+    UIImage *icon = gsAppIcon(bundleId);
+    UIImageView *iconView = [[UIImageView alloc] initWithImage:icon];
+    iconView.contentMode = UIViewContentModeScaleAspectFit;
+    iconView.layer.cornerRadius = 22;
+    iconView.layer.cornerCurve = kCACornerCurveContinuous;
+    iconView.clipsToBounds = YES;
+    CGFloat side = 96.0;
+    CGRect bounds = root.bounds;
+    iconView.frame = CGRectMake(round((bounds.size.width - side) * 0.5),
+                                round(bounds.size.height * 0.5 - side * 0.85), side, side);
+    iconView.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
+                                UIViewAutoresizingFlexibleRightMargin |
+                                UIViewAutoresizingFlexibleTopMargin |
+                                UIViewAutoresizingFlexibleBottomMargin;
+    [root addSubview:iconView];
+
+    NSString *name = nil;
+    @try {
+        Class cls = NSClassFromString(@"SBApplicationController");
+        id ctrl = [cls sharedInstance];
+        id app = [ctrl applicationWithBundleIdentifier:bundleId];
+        if ([app respondsToSelector:@selector(displayName)]) {
+            name = [app displayName];
+        }
+    } @catch (NSException *e) {
+    }
+    UILabel *label = [UILabel new];
+    label.text = name.length ? name : bundleId;
+    label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    label.textColor = [UIColor secondaryLabelColor];
+    label.textAlignment = NSTextAlignmentCenter;
+    label.frame = CGRectMake(20, CGRectGetMaxY(iconView.frame) + 14, bounds.size.width - 40, 22);
+    label.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+                             UIViewAutoresizingFlexibleTopMargin |
+                             UIViewAutoresizingFlexibleBottomMargin;
+    [root addSubview:label];
+
+    window.alpha = 0;
+    window.hidden = NO;      // 只要显示，不抢 key（抢 key 会打断正在起前台的 App）
+    [UIView animateWithDuration:0.1 animations:^{
+        window.alpha = 1;
+    }];
+    gsCoverWindow = window;
+    gsCoverBundle = [bundleId copy];
+    gsLog(@"启动盖布 %@ 已盖上", bundleId);
+}
+
 // 老入口继续保留，内部改走直接全屏
 void gsHandOffToFullscreen(NSString *bundleId) {
     gsEnterDirectFullscreen(bundleId);

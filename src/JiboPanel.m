@@ -692,6 +692,19 @@ static void JBWatchLaunch(NSString *bid, int left) {
     });
 }
 
+// 0.8.20：盖布一直盖到 App 真的到前台（或 4 秒超时）再淡出
+static void JBWatchCover(NSString *bid, int left) {
+    if (!bid.length) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (gsAppIsForeground(bid) || left <= 1) {
+            gsHideLaunchCover(bid);
+            return;
+        }
+        JBWatchCover(bid, left - 1);
+    });
+}
+
 static void JBOpenFullscreen(NSString *bid) {
     if (!bid.length) return;
     JBRemember(bid);
@@ -708,11 +721,15 @@ static void JBOpenFullscreen(NSString *bid) {
     }
     int pid = JBPidForBundleFast(bid);
     CFTimeInterval t0 = CFAbsoluteTimeGetCurrent();
+    // 0.8.20：这个 App 手上没有窗口，只能等系统把它拉起来（冷启动 1～3 秒）。
+    // 先把整屏盖布盖上——用户看到的是“已经全屏了”，启动在盖布后面进行。
+    if (pid <= 1) gsShowLaunchCover(bid);
     // 0.8.6：异步拉起/前置，立刻返回，不再阻塞主线程。
     gsOpenApplication(bid);
-    JBLog(@"全屏打开 %@ 进程=%d 发令耗时=%.1fms", bid, pid,
-          (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
+    JBLog(@"全屏打开 %@ 进程=%d 发令耗时=%.1fms 盖布=%d", bid, pid,
+          (CFAbsoluteTimeGetCurrent() - t0) * 1000.0, (int)(pid <= 1));
     JBWatchLaunch(bid, 8);
+    JBWatchCover(bid, 40);
 }
 
 static NSString *JBPendingSplit = nil;   // 上下分屏：等着配对的第一个应用
@@ -1204,34 +1221,32 @@ static void JBAssassinate(NSString *bid, NSInteger attempt, void (^done)(BOOL ki
 }
 
 - (void)endAll {
-    // 0.8.14：只结束上下分屏那两个 App，浮窗/全屏打开的不动。
-    // 0.8.18：目标不再只看 gsSplitTopBundleId/gsSplitBottomBundleId（分屏被收掉、
-    // 或那两个 App 已经切到后台时它们是 nil，点了等于没点），改成三路合并：
-    // 当前分屏 id、我们持有的 splitRole 项、以及分屏开过的那两个 App 的记账。
+    // 0.8.20：按作者要求，「结束」= 杀掉我们开过的所有 App 的进程
+    // （浮窗、上下分屏、全屏，全都算），不再只挑分屏那两个。
     NSMutableArray *targets = [NSMutableArray array];
     void (^add)(NSString *) = ^(NSString *bid) {
         if (bid.length && ![targets containsObject:bid]) [targets addObject:bid];
     };
-    add(gsSplitTopBundleId);
-    add(gsSplitBottomBundleId);
     for (NSString *bid in gsItemsByBundle.allKeys) {
         _G573996df *item = gsItemsByBundle[bid];
-        if (item && item.splitRole != 0) add(item.bundleId ?: bid);
+        add(item.bundleId ?: bid);
     }
+    for (NSString *bid in JBOpenSet) add(bid);
     for (NSString *bid in JBSplitSet) add(bid);
-    JBLog(@"结束分屏应用：%lu 个（%@ / %@）分屏记账=%@",
-          (unsigned long)targets.count, gsSplitTopBundleId ?: @"无",
-          gsSplitBottomBundleId ?: @"无", JBSplitSet ?: @[]);
+    add(gsSplitTopBundleId);
+    add(gsSplitBottomBundleId);
+    if (gsFullscreenBundle.length) add(gsFullscreenBundle);
+    JBLog(@"结束：共 %lu 个目标 = %@", (unsigned long)targets.count, targets);
     if (targets.count == 0) {
-        gsShowToast(@"当前没有上下分屏在跑，无需结束", 0, 2);
+        gsShowToast(@"当前没有我们开着的应用，无需结束", 0, 2);
         [self dismiss];
         return;
     }
-    // 先把我们自己的窗口收掉（窗口挂在已死场景上会黑屏/卡桌面），再杀进程
+    // 先把我们的窗口全收掉（窗口挂在已死的场景上会黑屏/卡桌面），再逐个杀进程
     for (NSString *bid in targets) {
         gsCloseBundle(bid);
-        [JBOpenSet removeObject:bid];
     }
+    [JBOpenSet removeAllObjects];
     [JBSplitSet removeAllObjects];
     NSUInteger total = targets.count;
     __block NSUInteger failed = 0;
@@ -1240,10 +1255,10 @@ static void JBAssassinate(NSString *bid, NSInteger attempt, void (^done)(BOOL ki
             if (!ok) failed++;
         });
     }
-    gsShowToast([NSString stringWithFormat:@"已结束 %lu 个分屏应用", (unsigned long)total], 0, 2);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)),
+    gsShowToast([NSString stringWithFormat:@"已结束 %lu 个应用", (unsigned long)total], 0, 2);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.8 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        JBLog(@"结束分屏完成：共 %lu 个，失败 %lu 个", (unsigned long)total, (unsigned long)failed);
+        JBLog(@"结束完成：共 %lu 个，失败 %lu 个", (unsigned long)total, (unsigned long)failed);
     });
     [self dismiss];
 }
@@ -2303,14 +2318,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.19 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.20 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.19");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.20");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

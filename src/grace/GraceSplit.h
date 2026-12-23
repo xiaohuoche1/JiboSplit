@@ -322,6 +322,10 @@ void gsHandOffSplitToFullscreen(NSString *bundleId);
 BOOL gsIsDirectFullscreen(NSString *bundleId);
 void gsToggleDirectFullscreen(NSString *bundleId);
 void gsExitDirectFullscreen(void);
+// 0.8.20：拉起盖布——App 还没被我们持有时，先盖一张整屏占位（图标+名字），
+// 等它真到前台再淡出，把冷启动那几秒藏起来
+void gsShowLaunchCover(NSString *bundleId);
+void gsHideLaunchCover(NSString *bundleId);
 void gsCloseItem(_G573996df *item, BOOL background);
 void gsCloseItemForBundle(NSString *bundleId);
 void gsCloseScreen(NSString *bundleId);
