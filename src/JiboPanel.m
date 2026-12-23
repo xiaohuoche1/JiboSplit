@@ -356,7 +356,7 @@ static NSArray *JBLoadApps(void) {
         c.layer.cornerCurve = kCACornerCurveContinuous;
         c.layer.borderWidth = 1;
         c.layer.borderColor = [UIColor colorWithWhite:0.92 alpha:1].CGColor;
-        c.tag = 400 + i;
+        c.tag = 700 + i;   // 只给卡片自己用；内容控件用 6xx，绝不和卡片号撞
         [c addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
                                                                        action:@selector(modeTapped:)]];
         [card addSubview:c];
@@ -375,7 +375,7 @@ static NSArray *JBLoadApps(void) {
         }
         iv.tintColor = JBColorText;
         iv.contentMode = UIViewContentModeScaleAspectFit;
-        iv.tag = 401;
+        iv.tag = 601;
         iv.userInteractionEnabled = NO;
         [c addSubview:iv];
 
@@ -385,7 +385,7 @@ static NSArray *JBLoadApps(void) {
         t.font = [UIFont systemFontOfSize:round(w * 0.040) weight:UIFontWeightSemibold];
         t.textAlignment = NSTextAlignmentCenter;
         t.textColor = JBColorText;
-        t.tag = 402;
+        t.tag = 602;
         [c addSubview:t];
 
         UILabel *d = [[UILabel alloc] initWithFrame:CGRectMake(0, round(cardH * 0.795),
@@ -394,7 +394,7 @@ static NSArray *JBLoadApps(void) {
         d.font = [UIFont systemFontOfSize:round(w * 0.029) weight:UIFontWeightRegular];
         d.textAlignment = NSTextAlignmentCenter;
         d.textColor = [UIColor colorWithWhite:0.55 alpha:1];
-        d.tag = 403;
+        d.tag = 603;
         [c addSubview:d];
 
         objc_setAssociatedObject(c, "mode", modes[i], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -714,13 +714,16 @@ static CFTimeInterval JBLastWarmAt = 0;
         c.layer.borderWidth = on ? 2.5 : 1;
         c.layer.borderColor = (on ? JBColorBlue
                                   : [UIColor colorWithWhite:0.92 alpha:1]).CGColor;
-        UIImageView *iv = [c viewWithTag:401];
-        iv.tintColor = on ? JBColorBlue : JBColorText;
-        UILabel *t = [c viewWithTag:402];
-        t.textColor = on ? JBColorBlue : JBColorText;
-        UILabel *d = [c viewWithTag:403];
-        d.textColor = on ? [UIColor colorWithRed:0.42 green:0.53 blue:0.75 alpha:1]
-                         : [UIColor colorWithWhite:0.55 alpha:1];
+        UIView *iv0 = [c viewWithTag:601];
+        if ([iv0 isKindOfClass:[UIImageView class]])
+            ((UIImageView *)iv0).tintColor = on ? JBColorBlue : JBColorText;
+        UIView *t0 = [c viewWithTag:602];
+        if ([t0 isKindOfClass:[UILabel class]])
+            ((UILabel *)t0).textColor = on ? JBColorBlue : JBColorText;
+        UIView *d0 = [c viewWithTag:603];
+        if ([d0 isKindOfClass:[UILabel class]])
+            ((UILabel *)d0).textColor = on ? [UIColor colorWithRed:0.42 green:0.53 blue:0.75 alpha:1]
+                                           : [UIColor colorWithWhite:0.55 alpha:1];
     }
     [self updateHint];
 }
@@ -2590,14 +2593,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.27 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.28 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.27");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.28");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
