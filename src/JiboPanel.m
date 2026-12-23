@@ -249,6 +249,7 @@ static NSArray *JBLoadApps(void) {
     CGFloat cardRadius = round(w * 0.048);
     CGFloat tabH = round(w * 0.077);
 
+    JBLog(@"面板：阶段1 头部");
     // 顶部小横条
     UIView *grab = [[UIView alloc] initWithFrame:CGRectMake((w - round(w * 0.085)) / 2,
                                                             round(w * 0.017),
@@ -280,14 +281,38 @@ static NSArray *JBLoadApps(void) {
     NSArray *btnColors  = @[JBColorBlue,
                             [UIColor colorWithRed:0.93 green:0.31 blue:0.29 alpha:1],
                             [UIColor colorWithWhite:0.55 alpha:1]];
+    JBLog(@"面板：阶段2 胶囊");
     CGFloat bx = w - pad;
     NSMutableArray *pills = [NSMutableArray array];
+    UIFont *pillFont = [UIFont systemFontOfSize:btnSize weight:UIFontWeightMedium];
     for (NSInteger i = 2; i >= 0; i--) {
-        UIControl *pill = [self jbPillWithSymbol:btnSymbols[i]
-                                           title:btnTitles[i]
-                                           color:btnColors[i]
-                                            font:[UIFont systemFontOfSize:btnSize weight:UIFontWeightMedium]
-                                          height:btnH];
+        UIControl *pill = nil;
+        @try {
+            pill = [self jbPillWithSymbol:btnSymbols[i]
+                                    title:btnTitles[i]
+                                    color:btnColors[i]
+                                     font:pillFont
+                                   height:btnH];
+        } @catch (NSException *e) {
+            // 图标做不出来就退化成纯文字胶囊，绝不连累整个面板
+            JBLog(@"面板：胶囊图标失败 %@ - %@", e.name, e.reason);
+            pill = [[UIControl alloc] initWithFrame:CGRectZero];
+        }
+        if (!pill) pill = [[UIControl alloc] initWithFrame:CGRectZero];
+        if (pill.subviews.count == 0) {
+            pill.backgroundColor = [UIColor colorWithWhite:1 alpha:0.92];
+            pill.layer.cornerRadius = btnH * 0.5;
+            UILabel *pl = [UILabel new];
+            pl.text = btnTitles[i];
+            pl.font = pillFont;
+            pl.textColor = btnColors[i];
+            pl.userInteractionEnabled = NO;
+            CGSize ts = [btnTitles[i] sizeWithAttributes:@{NSFontAttributeName: pillFont}];
+            pill.frame = CGRectMake(0, 0, ceil(ts.width) + btnH * 0.9, btnH);
+            pl.frame = CGRectMake(0, 0, pill.bounds.size.width, btnH);
+            pl.textAlignment = NSTextAlignmentCenter;
+            [pill addSubview:pl];
+        }
         CGRect pf = pill.frame;
         pf.origin = CGPointMake(bx - pf.size.width, round(w * 0.030));
         pill.frame = pf;
@@ -315,6 +340,7 @@ static NSArray *JBLoadApps(void) {
     [card addSubview:tf];
     self.search = tf;
 
+    JBLog(@"面板：阶段3 模式卡");
     // 三模式大卡
     NSArray *titles = @[@"上下分屏", @"悬浮小窗", @"全屏打开"];
     NSArray *descs = @[@"两边对照", @"随手打开", @"整个屏幕"];
@@ -338,10 +364,15 @@ static NSArray *JBLoadApps(void) {
         UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake((cw - iconSide) / 2,
                                                                        round(cardH * 0.17),
                                                                        iconSide, iconSide)];
-        UIImageSymbolConfiguration *cfg =
-            [UIImageSymbolConfiguration configurationWithPointSize:iconSide weight:UIImageSymbolWeightRegular];
-        iv.image = [UIImage systemImageNamed:icons[i]];
-        iv.preferredSymbolConfiguration = cfg;
+        @try {
+            UIImageSymbolConfiguration *cfg =
+                [UIImageSymbolConfiguration configurationWithPointSize:iconSide
+                                                                weight:UIImageSymbolWeightRegular];
+            iv.image = [UIImage systemImageNamed:icons[i]];
+            iv.preferredSymbolConfiguration = cfg;
+        } @catch (NSException *e) {
+            JBLog(@"面板：模式卡图标失败 %@ - %@", e.name, e.reason);
+        }
         iv.tintColor = JBColorText;
         iv.contentMode = UIViewContentModeScaleAspectFit;
         iv.tag = 401;
@@ -370,6 +401,7 @@ static NSArray *JBLoadApps(void) {
         [self.modeCards addObject:c];
     }
 
+    JBLog(@"面板：阶段4 分类");
     // 底部分类四项
     CGFloat tabY = cardsTop + cardH + round(w * 0.045);
     UIView *tabBg = [[UIView alloc] initWithFrame:CGRectMake(pad, tabY, w - pad * 2, tabH)];
@@ -397,6 +429,7 @@ static NSArray *JBLoadApps(void) {
         [self.tabButtons addObject:b];
     }
 
+    JBLog(@"面板：阶段5 列表");
     // 列表
     CGFloat listY = tabY + tabH + round(w * 0.024);
     UIScrollView *list = [[UIScrollView alloc] initWithFrame:CGRectMake(0, listY, w, h - listY - round(w * 0.03))];
@@ -2229,6 +2262,8 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         [self jbTogglePanelInner];
     } @catch (NSException *e) {
         JBLog(@"面板：构建异常 %@ - %@", e.name, e.reason);
+        NSArray *cs = e.callStackSymbols;
+        for (NSUInteger i = 0; i < MIN(cs.count, 8); i++) JBLog(@"面板：  栈%d %@", (int)i, cs[i]);
         [self jbPanelEmergencyCleanup];
     }
 }
@@ -2246,6 +2281,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 }
 
 - (void)jbTogglePanelInner {
+    JBLog(@"面板：进入 toggle（当前面板=%@）", self.panel.superview ? @"开着" : @"无");
     if (self.panel.superview) {
         [self.panel dismiss];
         self.panel = nil;
@@ -2281,6 +2317,8 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         [p build];
     } @catch (NSException *e) {
         JBLog(@"面板：build 抛异常 %@ - %@", e.name, e.reason);
+        NSArray *cs2 = e.callStackSymbols;
+        for (NSUInteger i = 0; i < MIN(cs2.count, 8); i++) JBLog(@"面板：  栈%d %@", (int)i, cs2[i]);
         @throw;
     }
     JBLog(@"面板：构建完成");
@@ -2552,14 +2590,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.26 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.27 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.26");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.27");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
