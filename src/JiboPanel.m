@@ -11,6 +11,7 @@
 //   gsItemsByBundle                             → 当前所有浮窗
 
 #import <UIKit/UIKit.h>
+#import <mach-o/dyld.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <stdarg.h>
@@ -1137,7 +1138,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
     BOOL vis = (self.hotView && !self.hotView.hidden && self.hotView.superview != nil);
-    toast.text = [NSString stringWithFormat:@"季伯分屏 0.7.6 已加载\n短柄%@ %@",
+    toast.text = [NSString stringWithFormat:@"季伯分屏 0.7.7 已加载\n短柄%@ %@",
                   vis ? @"已显示" : @"未显示",
                   self.hotView ? NSStringFromCGRect(self.hotView.frame) : @"无短柄"];
     toast.numberOfLines = 3;
@@ -1236,10 +1237,10 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.7.6"]) return;
+    if ([ver isEqualToString:@"0.7.7"]) return;
     if (!JBBool(@"Enabled", YES)) { JBLog(@"自愈：启用被关掉，强制打开"); JBSetObject(@"Enabled", @YES); }
     if (!JBBool(@"ShowHandle", YES)) { JBLog(@"自愈：显示短柄被关掉，强制打开"); JBSetObject(@"ShowHandle", @YES); }
-    JBSetObject(@"JBHealVer", @"0.7.6");
+    JBSetObject(@"JBHealVer", @"0.7.7");
     [self refreshHandle];
 }
 
@@ -1842,8 +1843,22 @@ __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
         NSDateFormatter *df = [NSDateFormatter new];
         df.dateFormat = @"MM-dd HH:mm:ss";
-        JBLog(@"constructor：季伯分屏 0.7.6 已注入 SpringBoard @%@", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.7.6");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        // 记录「到底是哪个文件被加载了」，用来区分“没重启”和“文件没被替换”
+        NSString *imgPath = @"?";
+        for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+            const char *n = _dyld_get_image_name(i);
+            if (n && strstr(n, "JiboSplit.dylib")) { imgPath = @(n); break; }
+        }
+        NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
+        NSDate *imt = ia[NSFileModificationDate];
+        JBLog(@"constructor：季伯分屏 0.7.7 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+              [df stringFromDate:[NSDate date]], imgPath,
+              imt ? [df stringFromDate:imt] : @"?",
+              (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
+        JBSetObject(@"JBDylibPath", imgPath);
+        JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
+        JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
+        JBSetObject(@"JBVer", @"0.7.7");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

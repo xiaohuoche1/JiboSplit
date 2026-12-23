@@ -176,6 +176,25 @@ static NSString *JBString(NSString *key, NSString *def) {
     } else {
         [bits addObject:@"日志更新=读不到 trace.log"];
     }
+    NSString *dyl = JBRead(@"JBDylibPath");
+    if ([dyl isKindOfClass:[NSString class]] && dyl.length) {
+        NSString *dt = JBRead(@"JBDylibTime");
+        NSString *now = nil;
+        NSDictionary *a = [[NSFileManager defaultManager] attributesOfItemAtPath:dyl error:NULL];
+        NSDate *m = a[NSFileModificationDate];
+        if (m) {
+            NSDateFormatter *df = [NSDateFormatter new];
+            df.dateFormat = @"MM-dd HH:mm:ss";
+            now = [df stringFromDate:m];
+        }
+        [bits addObject:[NSString stringWithFormat:@"桌面侧dylib=%@ 运行中文件修改=%@ 盘上现在=%@%@",
+                         [dyl lastPathComponent],
+                         ([dt isKindOfClass:[NSString class]] ? dt : @"?"),
+                         (now ?: @"读不到"),
+                         (now && ![now isEqualToString:dt]) ? @"  ← 盘上比运行中新，说明没重启" : @""]];
+    } else {
+        [bits addObject:@"桌面侧dylib=没记录（桌面侧没跑过 0.7.7+）"];
+    }
     NSString *rl = JBRead(@"JBRespringLog");
     if ([rl isKindOfClass:[NSString class]] && rl.length) {
         [bits addObject:[NSString stringWithFormat:@"上次注销：%@", rl]];
