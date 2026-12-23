@@ -869,7 +869,9 @@ void gsLayoutSplitDivider(void) {
         buttons.axis = landscape ? UILayoutConstraintAxisVertical
                                  : UILayoutConstraintAxisHorizontal;
         UIButton *swapButton = buttons.arrangedSubviews[1];
-        [swapButton setImage:gsSwapIcon(20, landscape) forState:UIControlStateNormal];
+        // 0.8.8：这里以前每次布局都给中间那颗塞一个双箭头图标，结果变成「图标 + 中文」并存；
+        // 分隔条现在全部走文字（关闭 / 换位 / 添加），这里只同步标题，不再设图。
+        [swapButton setTitle:@"换位" forState:UIControlStateNormal];
         swapButton.accessibilityLabel = landscape ? @"左右互换" : @"上下互换";
     }
 }

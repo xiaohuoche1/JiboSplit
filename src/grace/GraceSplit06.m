@@ -738,7 +738,7 @@ UIColor *gsSplitPillColor(UITraitCollection *traits) {
 }
 
 UIButton *gsSplitBarButton(NSString *imageName, NSString *label, id target) {
-    // 0.7.34：分隔条上那三个按钮不再画图标，直接写中文（关闭 / 交换 / 添加），
+    // 0.7.34：分隔条上那三个按钮不再画图标，直接写中文（关闭 / 切换 / 添加），
     // 图标对中文用户不直观，认字最快。宽度按字数自适应，高度仍是 30 的胶囊。
     (void)imageName;
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -1043,7 +1043,7 @@ NSString *gsStartSplit(NSString *top, NSString *bottom) {
             initWithTarget:tapTarget action:@selector(fire:)]];
         UIStackView *buttons = [[UIStackView alloc] initWithArrangedSubviews:@[
             gsSplitBarButton(nil, @"关闭", closeTarget),
-            gsSplitBarButton(nil, @"交换", swapTarget),
+            gsSplitBarButton(nil, @"换位", swapTarget),
             gsSplitBarButton(nil, @"添加", saveTarget),
         ]];
         [(UIButton *)buttons.arrangedSubviews[0]
