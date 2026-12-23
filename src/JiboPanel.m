@@ -247,7 +247,7 @@ static NSArray *JBLoadApps(void) {
     CGFloat subSize = round(w * 0.034);
     CGFloat btnH = round(w * 0.076);
     CGFloat btnSize = round(w * 0.034);
-    CGFloat cardsTop = round(w * 0.196);
+    CGFloat cardsTop = round(w * 0.205);
     // 0.8.36：模式卡高度 = 原高度 − 半个 App 图标高度（用户按截图逐像素要求）
     CGFloat gridEdge = 16, gridGap = 10;
     CGFloat tileW = floor((w - gridEdge * 2 - gridGap * 4) / 5.0);
