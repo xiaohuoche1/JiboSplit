@@ -214,7 +214,7 @@ static NSArray *JBLoadApps(void) {
 
     // 0.7.29：左右留 10pt，面板基本贴满屏宽，高度按屏幕 0.62 更协调
     CGFloat w = self.bounds.size.width - 20;
-    CGFloat h = self.bounds.size.height * 0.56;   // 0.8.32：比 0.62 收一点，别留一大片空白
+    CGFloat h = self.bounds.size.height * 0.76;   // 0.8.33：按参考图做成大面板
     UIView *card = [[UIView alloc] initWithFrame:CGRectMake(10, self.bounds.size.height - h, w, h)];
     card.backgroundColor = JBColorBg;
     card.layer.cornerRadius = 30;
@@ -246,7 +246,7 @@ static NSArray *JBLoadApps(void) {
     CGFloat cardH = round(w * 0.240);
     CGFloat gap = round(w * 0.021);
     CGFloat cw = floor((w - pad * 2 - gap * 2) / 3.0);
-    CGFloat cardRadius = round(w * 0.042);
+    CGFloat cardRadius = round(w * 0.036);
     CGFloat tabH = round(w * 0.100);
 
     JBLog(@"面板：阶段1 头部");
@@ -449,7 +449,7 @@ static NSArray *JBLoadApps(void) {
     self.list = list;
 
     UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(0, h - round(w * 0.052), w, round(w * 0.036))];
-    hint.text = @"点应用直接开始 · 点四周收起";
+    hint.text = @"点应用直接开始 · 点空白处收起";
     hint.font = [UIFont systemFontOfSize:10.5];
     hint.textColor = [UIColor colorWithWhite:0.62 alpha:1];
     hint.textAlignment = NSTextAlignmentCenter;
@@ -490,7 +490,7 @@ static NSArray *JBLoadApps(void) {
 }
 
 - (NSInteger)columns {
-    NSInteger c = JBInt(@"Columns", 4);
+    NSInteger c = JBInt(@"Columns", 5);
     if (c < 1) c = 1;
     if (c > 5) c = 5;
     return c;
@@ -568,59 +568,67 @@ static NSArray *JBLoadApps(void) {
 }
 
 - (void)buildGridRows:(NSArray *)apps width:(CGFloat)w cols:(NSInteger)cols {
+    // 0.8.33：按参考图改成「白底圆角方砖 + 右上角星 + 砖下方名字」的五列网格
+    CGFloat side = 16;
     CGFloat gap = 10;
-    CGFloat side = 14;
-    CGFloat cw = (w - side * 2 - gap * (cols - 1)) / cols;
-    CGFloat iconSide = MIN(cw - 22, cols >= 5 ? 42 : (cols == 4 ? 46 : 52));
-    CGFloat cellH = iconSide + 34;
-    CGFloat rowGap = 12;
+    CGFloat cw = floor((w - side * 2 - gap * (cols - 1)) / cols);
+    CGFloat tile = cw;
+    CGFloat rowGap = 16;
+    CGFloat cellH = tile + 26;
+    CGFloat iconSide = floor(tile * 0.56);
     NSInteger idx = 0;
     for (JBApp *a in apps) {
         NSInteger col = idx % cols;
         NSInteger row = idx / cols;
-        CGRect f = CGRectMake(side + col * (cw + gap), 4 + row * (cellH + rowGap), cw, cellH);
+        CGRect f = CGRectMake(side + col * (cw + gap), 2 + row * (cellH + rowGap), cw, cellH);
         UIView *cell = [[UIView alloc] initWithFrame:f];
-        cell.backgroundColor = [UIColor clearColor];
-        [cell addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rowTapped:)]];
+        cell.backgroundColor = UIColor.clearColor;
+        [cell addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                       action:@selector(rowTapped:)]];
         objc_setAssociatedObject(cell, "bid", a.bundleId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        if ([self.mode isEqualToString:@"split"] && [self.splitFirst isEqualToString:a.bundleId]) {
-            cell.backgroundColor = [UIColor colorWithRed:0.87 green:0.93 blue:1 alpha:1];
-            cell.layer.cornerRadius = 14;
-            cell.layer.borderWidth = 2;
-            cell.layer.borderColor = JBColorBlue.CGColor;
-        }
 
-        CGFloat ix = (cw - iconSide) / 2;
+        BOOL picked = [self.mode isEqualToString:@"split"] &&
+                      [self.splitFirst isEqualToString:a.bundleId];
+        UIView *tileView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tile, tile)];
+        tileView.userInteractionEnabled = NO;
+        tileView.backgroundColor = [UIColor whiteColor];
+        tileView.layer.cornerRadius = round(tile * 0.22);
+        tileView.layer.cornerCurve = kCACornerCurveContinuous;
+        tileView.layer.borderWidth = picked ? 2 : 0.5;
+        tileView.layer.borderColor = (picked ? JBColorBlue
+                                             : [UIColor colorWithWhite:0.92 alpha:1]).CGColor;
+        if (picked) tileView.backgroundColor = [UIColor colorWithRed:0.906 green:0.945 blue:1 alpha:1];
+        [cell addSubview:tileView];
+
         UIImageView *icon = [[UIImageView alloc] initWithImage:a.icon];
-        icon.frame = CGRectMake(ix, 4, iconSide, iconSide);
-        CGFloat r = iconSide * 0.225;
-        icon.layer.cornerRadius = r;
+        icon.frame = CGRectMake(round((tile - iconSide) / 2), round((tile - iconSide) / 2),
+                                iconSide, iconSide);
+        icon.layer.cornerRadius = iconSide * 0.225;
         icon.layer.cornerCurve = kCACornerCurveContinuous;
         icon.clipsToBounds = YES;
         icon.userInteractionEnabled = NO;
-        [cell addSubview:icon];
+        [tileView addSubview:icon];
 
-        // 右上角小星：收藏
+        // 右上角小星（点一下归类），浮在砖的角上
         BOOL on = [self.starred containsObject:a.bundleId];
+        CGFloat ss = MAX(20.0, round(tile * 0.30));
         UIButton *star = [UIButton buttonWithType:UIButtonTypeCustom];
-        CGFloat ss = cols >= 5 ? 20 : 24;
-        star.frame = CGRectMake(ix + iconSide - ss * 0.75, 4 - ss * 0.15, ss, ss);
-        star.backgroundColor = [UIColor colorWithWhite:1 alpha:0.94];
-        star.layer.cornerRadius = ss / 2;
+        star.frame = CGRectMake(tile - ss + 4, -4, ss, ss);
         [star setImage:[UIImage systemImageNamed:on ? @"star.fill" : @"star"]
               forState:UIControlStateNormal];
-        star.tintColor = on ? JBColorBlue : [UIColor colorWithWhite:0.72 alpha:1];
-        star.imageEdgeInsets = UIEdgeInsetsMake(ss * 0.22, ss * 0.22, ss * 0.22, ss * 0.22);
+        star.tintColor = on ? [UIColor colorWithRed:1.0 green:0.72 blue:0.10 alpha:1]
+                            : [UIColor colorWithWhite:0.80 alpha:1];
+        star.imageEdgeInsets = UIEdgeInsetsMake(2, 2, 2, 2);
         [star addTarget:self action:@selector(starTapped:) forControlEvents:UIControlEventTouchUpInside];
         objc_setAssociatedObject(star, "bid", a.bundleId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [cell addSubview:star];
 
-        UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(-6, iconSide + 8, cw + 12, cols >= 5 ? 26 : 22)];
+        UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(-3, tile + 4, cw + 6, 18)];
         name.text = a.name;
-        name.font = [UIFont systemFontOfSize:(cols >= 5 ? 10.5 : (cols == 4 ? 11.5 : 12.5))];
+        name.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular];
         name.textColor = JBColorText;
         name.textAlignment = NSTextAlignmentCenter;
-        name.numberOfLines = cols >= 5 ? 2 : 1;
+        name.numberOfLines = 1;
         name.lineBreakMode = NSLineBreakByTruncatingTail;
         name.userInteractionEnabled = NO;
         [cell addSubview:name];
@@ -629,7 +637,7 @@ static NSArray *JBLoadApps(void) {
         idx++;
     }
     NSInteger rows = (apps.count + cols - 1) / cols;
-    CGFloat total = 4 + rows * (cellH + rowGap) + 8;
+    CGFloat total = 2 + rows * (cellH + rowGap) + 6;
     self.list.contentSize = CGSizeMake(w, MAX(total, self.list.bounds.size.height));
 }
 
@@ -2624,14 +2632,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.32 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.33 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.32");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.33");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
