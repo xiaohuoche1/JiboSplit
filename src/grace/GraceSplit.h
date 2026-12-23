@@ -483,6 +483,7 @@ UIColor *gsLightenedColor(UIColor *color);
 void gsLoadPreferences(void);
 NSString *gsLockScreenManagerClassName(void);
 void gsLogNaNLayer(NSString *message, CALayer *layer);
+void gsLog(NSString *fmt, ...);
 void gsLongPressDrag(_G573996df *item, UIGestureRecognizer *gesture);
 CGAffineTransform gsLookTransform(CGFloat width, CGFloat height, _G573996df *item, CGAffineTransform transform);
 id gsMainSwitcherModel(void);

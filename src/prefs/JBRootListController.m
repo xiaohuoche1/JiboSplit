@@ -293,6 +293,7 @@ static NSString *JBString(NSString *key, NSString *def) {
 - (void)joinQQGroup;
 - (void)sponsorTapped:(id)sender;
 - (void)joinQQTapped:(id)sender;
+- (void)jbDismissModal;
 @end
 
 @interface JBRootListController (JBInternal)
@@ -303,6 +304,7 @@ static NSString *JBString(NSString *key, NSString *def) {
 - (void)joinQQGroup;
 - (void)sponsorTapped:(id)sender;
 - (void)joinQQTapped:(id)sender;
+- (void)jbDismissModal;
 @end
 
 @implementation JBRootListController
@@ -708,6 +710,10 @@ static NSString *const JBUsageText =
 "7. 装了没反应\n"
 "确认插件已启用并注销过桌面（respring）。仍旧不生效，就在设置页最下面进 QQ 群反馈。";
 
+- (void)jbDismissModal {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
 - (void)sponsorTapped:(id)sender { [self showSponsor]; }
 - (void)joinQQTapped:(id)sender { [self joinQQGroup]; }
 
@@ -718,7 +724,7 @@ static NSString *const JBUsageText =
 
     UIControl *backdrop = [[UIControl alloc] initWithFrame:vc.view.bounds];
     backdrop.backgroundColor = [UIColor clearColor];
-    [backdrop addTarget:vc action:@selector(dismissViewControllerAnimated:completion:)
+    [backdrop addTarget:self action:@selector(jbDismissModal)
        forControlEvents:UIControlEventTouchUpInside];
     backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [vc.view addSubview:backdrop];
@@ -752,7 +758,7 @@ static NSString *const JBUsageText =
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
     [close setTitle:@"知道了" forState:UIControlStateNormal];
     close.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-    [close addTarget:vc action:@selector(dismissViewControllerAnimated:completion:)
+    [close addTarget:self action:@selector(jbDismissModal)
     forControlEvents:UIControlEventTouchUpInside];
     close.translatesAutoresizingMaskIntoConstraints = NO;
     [card addSubview:close];
@@ -788,7 +794,7 @@ static NSString *const JBUsageText =
 
     UIControl *backdrop = [[UIControl alloc] initWithFrame:vc.view.bounds];
     backdrop.backgroundColor = [UIColor clearColor];
-    [backdrop addTarget:vc action:@selector(dismissViewControllerAnimated:completion:)
+    [backdrop addTarget:self action:@selector(jbDismissModal)
        forControlEvents:UIControlEventTouchUpInside];
     backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [vc.view addSubview:backdrop];
@@ -830,7 +836,7 @@ static NSString *const JBUsageText =
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
     [close setTitle:@"关闭" forState:UIControlStateNormal];
     close.titleLabel.font = [UIFont systemFontOfSize:15];
-    [close addTarget:vc action:@selector(dismissViewControllerAnimated:completion:)
+    [close addTarget:self action:@selector(jbDismissModal)
     forControlEvents:UIControlEventTouchUpInside];
     close.translatesAutoresizingMaskIntoConstraints = NO;
     [card addSubview:close];

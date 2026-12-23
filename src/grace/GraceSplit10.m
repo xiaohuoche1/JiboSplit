@@ -289,7 +289,7 @@ void gsCloseBundle(NSString *bundleId) {
 // 0.8.16：这里原来直接调 JBLog，那是 JiboPanel.m 里的 static 函数，别的文件用不了
 // （隐式声明能编过，但链接期找不到符号，真机可能直接崩）。改成自带的小日志，
 // 写同一个 trace.log，格式跟桌面侧一致。
-static void gsLog(NSString *fmt, ...) {
+void gsLog(NSString *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
@@ -448,6 +448,22 @@ void gsEnterDirectFullscreen(NSString *bundleId) {
     // 0.8.30：全屏时把这扇窗降到状态栏下面（999），状态栏回来、短柄（1003）回到最上层，
     // 任何时候都能从短柄呼出面板退出全屏。
     if (item.window) item.window.windowLevel = UIWindowLevelStatusBar - 1.0;
+    // 0.8.37：装一个底部边缘上滑手势，自己实现「上滑回桌面」（系统手势认不到托管窗）
+    if (item.window && [item.window respondsToSelector:@selector(addGestureRecognizer:)]) {
+        BOOL has = NO;
+        for (UIGestureRecognizer *gr in item.window.gestureRecognizers) {
+            if ([gr.name isEqualToString:@"gsEscape"]) { has = YES; break; }
+        }
+        if (!has && [item.window respondsToSelector:@selector(gsEscapePan:)]) {
+            UIScreenEdgePanGestureRecognizer *edge = [[UIScreenEdgePanGestureRecognizer alloc]
+                initWithTarget:item.window action:@selector(gsEscapePan:)];
+            edge.edges = UIRectEdgeBottom;
+            edge.name = @"gsEscape";
+            edge.cancelsTouchesInView = NO;
+            edge.delaysTouchesBegan = NO;
+            [item.window addGestureRecognizer:edge];
+        }
+    }
     gsLog(@"全屏 %@ 铺满用时=%.1fms 层=%.0f", bundleId, (CACurrentMediaTime() - h0) * 1000.0,
           item.window ? item.window.windowLevel : -1.0);
 }

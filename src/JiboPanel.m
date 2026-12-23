@@ -901,9 +901,20 @@ static void JBWatchCover(NSString *bid, int left) {
     });
 }
 
+// 0.8.37：换 App 前先把上一个「托管全屏」收掉。否则它那扇窗（层 999）会一直压在
+// 新打开的 App 上面，看着就像整屏冻住了、切不出去。
+static void JBExitFullscreenIfOther(NSString *bid) {
+    NSString *fb = gsFullscreenBundle;
+    if (!fb.length) return;
+    if (bid.length && [fb isEqualToString:bid]) return;
+    JBLog(@"切到 %@：先收掉全屏 %@", bid.length ? bid : @"(无)", fb);
+    gsCloseItemForBundle(fb);
+}
+
 static void JBOpenFullscreen(NSString *bid) {
     if (!bid.length) return;
     JBRemember(bid);
+    JBExitFullscreenIfOther(bid);
     // 已经在我们手里（浮窗/分屏）的 App：把这扇窗口铺满整屏，点了就全屏；再点收回小窗。
     if (gsIsDirectFullscreen(bid)) {
         gsExitDirectFullscreen();
@@ -997,6 +1008,7 @@ static int JBPidForBundle(NSString *bid) {
 }
 
 - (void)openFloatOrReuse:(NSString *)bid done:(void (^)(void))done {
+    JBExitFullscreenIfOther(bid);
     if (gsItemsByBundle[bid] != nil) {
         JBLog(@"%@ 已经是浮窗，直接用", bid);
         JBRemember(bid);
@@ -1062,6 +1074,7 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
 // 另外失败会重试一轮（常见失败是「该 App 正在主屏前台」或场景 7.5 秒没起来）。
 - (void)buildSplitWith:(NSString *)first and:(NSString *)second {
     if (!first.length || !second.length) return;
+    JBExitFullscreenIfOther(first);
     CFTimeInterval t0 = CACurrentMediaTime();
     __block NSString *errA = nil;
     __block NSString *errB = nil;
@@ -2679,14 +2692,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.36 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.37 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.36");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.37");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
