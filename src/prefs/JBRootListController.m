@@ -20,6 +20,7 @@
 #include <signal.h>
 #include <string.h>
 #include <stdlib.h>
+#include <sys/sysctl.h>
 
 extern char **environ;
 
@@ -50,23 +51,59 @@ static int JBSpringBoardPid(void) {
     static list_fn sList = NULL;
     static name_fn sName = NULL;
     if (!sList) {
-        void *h = dlopen("/usr/lib/libproc.dylib", RTLD_LAZY);
-        sList = (list_fn)dlsym(h ? h : RTLD_DEFAULT, "proc_listallpids");
-        sName = (name_fn)dlsym(h ? h : RTLD_DEFAULT, "proc_name");
+        // 隐根设备上 libproc 在 <jbroot>/usr/lib 里，标准路径可能被沙盒挡住
+        NSMutableArray *libs = [NSMutableArray arrayWithArray:@[@"/usr/lib/libproc.dylib",
+                                                               @"/usr/lib/system/libproc.dylib"]];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        for (NSString *base in @[@"/private/var/containers/Bundle/Application",
+                                 @"/var/containers/Bundle/Application"]) {
+            for (NSString *n in [fm contentsOfDirectoryAtPath:base error:NULL]) {
+                if (![n hasPrefix:@".jbroot-"]) continue;
+                [libs addObject:[NSString stringWithFormat:@"%@/%@/usr/lib/libproc.dylib", base, n]];
+            }
+        }
+        for (NSString *p in libs) {
+            if (![fm fileExistsAtPath:p]) continue;
+            void *h = dlopen(p.UTF8String, RTLD_LAZY);
+            if (!h) continue;
+            sList = (list_fn)dlsym(h, "proc_listallpids");
+            sName = (name_fn)dlsym(h, "proc_name");
+            if (sList && sName) break;
+            sList = NULL; sName = NULL;
+        }
     }
-    if (!sList || !sName) return -1;
-    int cap = 2048;
-    int *pids = calloc((size_t)cap, sizeof(int));
-    if (!pids) return -1;
-    int n = sList(pids, cap * (int)sizeof(int));
+    if (sList && sName) {
+        int cap = 4096;
+        int *pids = calloc((size_t)cap, sizeof(int));
+        if (!pids) return -1;
+        int n = sList(pids, cap * (int)sizeof(int));
+        int found = -1;
+        for (int i = 0; i < n && i < cap; i++) {
+            if (pids[i] <= 0) continue;
+            char nm[64] = {0};
+            sName(pids[i], nm, sizeof(nm) - 1);
+            if (nm[0] && strcmp(nm, "SpringBoard") == 0) { found = pids[i]; break; }
+        }
+        free(pids);
+        if (found > 0) return found;
+    }
+    // libproc 拿不到（沙盒禁 proc_info）时退到 sysctl 扫 p_comm
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    size_t sz = 0;
+    if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0 || sz == 0) return -1;
+    struct kinfo_proc *kp = malloc(sz);
+    if (!kp) return -1;
     int found = -1;
-    for (int i = 0; i < n && i < cap; i++) {
-        if (pids[i] <= 0) continue;
-        char nm[64] = {0};
-        sName(pids[i], nm, sizeof(nm) - 1);
-        if (nm[0] && strcmp(nm, "SpringBoard") == 0) { found = pids[i]; break; }
+    if (sysctl(mib, 4, kp, &sz, NULL, 0) == 0) {
+        size_t cnt = sz / sizeof(struct kinfo_proc);
+        for (size_t i = 0; i < cnt; i++) {
+            if (strcmp(kp[i].kp_proc.p_comm, "SpringBoard") == 0) {
+                found = kp[i].kp_proc.p_pid;
+                break;
+            }
+        }
     }
-    free(pids);
+    free(kp);
     return found;
 }
 
@@ -99,11 +136,19 @@ static NSDateFormatter *JBStamp(void) {
     return df;
 }
 
+static id JBRead(NSString *key);
+
 // 诊断：把每个候选目录里 dylib 的存在情况写出来
 static NSString *JBDiagText(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSDateFormatter *df = JBStamp();
     NSMutableString *out = [NSMutableString string];
+    id ver = JBRead(@"JBVer");
+    id boot = JBRead(@"JBDylibBoot");
+    id dpath = JBRead(@"JBDylibPath");
+    id pidv = JBRead(@"JBBootPid");
+    [out appendFormat:@"桌面侧报告：版本=%@ 启动=%@ pid=%@\n加载文件=%@\n\n",
+     ver ?: @"（还没注入过）", boot ?: @"?", pidv ?: @"?", dpath ?: @"?"];
     for (NSString *d in JBCandidateDirs()) {
         NSString *f = [d stringByAppendingPathComponent:@"JiboSplit.dylib"];
         NSDictionary *a = [fm attributesOfItemAtPath:f error:NULL];
@@ -521,9 +566,20 @@ static NSString *JBString(NSString *key, NSString *def) {
     // 注销桌面：拨一下执行一次，然后自己弹回关
     if ([key isEqualToString:@"JBRespring"]) {
         if ([value boolValue]) {
+            // 关键：先写看门狗开关。桌面侧（0.7.15 起每个版本都有）每 4 秒读一次
+            // JBWantRespring，读到就 kill(getpid()) 自杀重启 —— 这条不依赖设置页权限，
+            // 是唯一稳定生效的路径。之前的版本只在这里 kill，设置页沙盒 kill 不出去，
+            // 于是「拨了没用」。
+            JBWrite(@"JBWantRespring", @YES);
+            JBChanged();
             NSString *res = JBRespringNow();
             JBWrite(@"JBRespringLog", res);
             JBWrite(@"JBRespring", @NO);
+            [self jbShowText:@"重启桌面"
+                        body:[NSString stringWithFormat:
+                              @"已写入重启请求：桌面侧看门狗会在 4 秒内自动重启（这条一定能生效）。\n\n"
+                              @"同时直连尝试的结果：\n%@\n\n"
+                              @"桌面回来后回到这一页，footer 应显示「桌面侧 0.7.27」。", res]];
             [self jbReloadNext];
         }
         return;
