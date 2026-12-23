@@ -731,7 +731,19 @@ static int JBPidForBundle(NSString *bid) {
     self.hint.text = t;
 }
 
-// 上下分屏：点第一个只做选中，点第二个才真正生成分屏
+// 上下分屏：点第一个只做选中，点第二个直接把两个 App 铺成上下分屏。
+// 用 gsLaunchSplitPartner 静默起窗（窗口建好但先藏起来），不弹悬浮小窗、不跳一次浮窗再切分屏。
+static void JBForceShowSplitWindows(NSString *a, NSString *b) {
+    for (NSString *bundleId in @[a, b]) {
+        id item = gsItemsByBundle[bundleId];
+        UIView *w = [item valueForKey:@"window"];
+        if (![w isKindOfClass:[UIView class]]) continue;
+        [w.layer removeAllAnimations];
+        w.alpha = 1;
+        w.hidden = NO;
+    }
+}
+
 - (void)splitPicked:(NSString *)bid {
     if (!bid.length) return;
     if (!self.splitFirst.length) {
@@ -753,44 +765,47 @@ static int JBPidForBundle(NSString *bid) {
     JBRemember(a);
     JBRemember(bid);
     [self dismiss];
-    __weak typeof(self) ws = self;
-    [self openFloatOrReuse:a done:^{
-        JBPanel *strong = ws;
-        if (!strong) return;
-        [strong openFloatOrReuse:bid done:^{
+    gsShowToast(@"正在生成上下分屏…", 0, 1);
+    gsLaunchSplitPartner(a, ^(NSString *e1) {
+        if (e1.length) { JBLog(@"上半屏起窗失败：%@", e1); gsShowToast(e1, 0, 2); return; }
+        gsLaunchSplitPartner(bid, ^(NSString *e2) {
+            if (e2.length) { JBLog(@"下半屏起窗失败：%@", e2); gsShowToast(e2, 0, 2); return; }
             NSString *err = gsStartSplit(a, bid);
             if (err.length) {
                 JBLog(@"上下分屏失败：%@", err);
                 gsShowToast(err, 0, 2);
-            } else {
-                gsShowToast(@"上下分屏已开", 0, 2);
+                return;
             }
-        }];
-    }];
+            JBForceShowSplitWindows(a, bid);
+            gsLayoutSplitWindows();
+            gsShowToast(@"上下分屏已开", 0, 2);
+        });
+    });
 }
 
 - (void)startSplitWith:(NSString *)bid {
     NSString *pending = JBPendingSplit;
-    BOOL hasFirst = pending.length && ![pending isEqualToString:bid] && gsItemsByBundle[pending] != nil;
+    BOOL hasFirst = pending.length && ![pending isEqualToString:bid];
     [self dismiss];
-    if (hasFirst) {
-        [self openFloatOrReuse:bid done:^{
-            NSString *err = gsStartSplit(pending, bid);
-            if (err.length) {
-                JBLog(@"上下分屏失败：%@", err);
-                gsShowToast(err, 0, 2);
-            } else {
-                JBPendingSplit = nil;
-                JBLog(@"上下分屏：%@ 上 / %@ 下", pending, bid);
-                gsShowToast(@"上下分屏已开", 0, 2);
-            }
-        }];
+    if (!hasFirst) {
+        JBPendingSplit = bid;
+        gsShowToast(@"已选上半屏，再点一个应用放下半屏", 0, 2);
         return;
     }
-    [self openFloatOrReuse:bid done:^{
-        JBPendingSplit = bid;
-        gsShowToast(@"先放上半屏，再选一个应用放下半屏", 0, 2);
-    }];
+    gsShowToast(@"正在生成上下分屏…", 0, 1);
+    gsLaunchSplitPartner(pending, ^(NSString *e1) {
+        if (e1.length) { gsShowToast(e1, 0, 2); return; }
+        gsLaunchSplitPartner(bid, ^(NSString *e2) {
+            if (e2.length) { gsShowToast(e2, 0, 2); return; }
+            NSString *err = gsStartSplit(pending, bid);
+            if (err.length) { JBLog(@"上下分屏失败：%@", err); gsShowToast(err, 0, 2); return; }
+            JBPendingSplit = nil;
+            JBLog(@"上下分屏：%@ 上 / %@ 下", pending, bid);
+            JBForceShowSplitWindows(pending, bid);
+            gsLayoutSplitWindows();
+            gsShowToast(@"上下分屏已开", 0, 2);
+        });
+    });
 }
 
 - (void)rowTapped:(UITapGestureRecognizer *)g {
@@ -1715,8 +1730,6 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(splitBarPanned:)];
     pan.cancelsTouchesInView = NO;
     [bar addGestureRecognizer:pan];
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(splitBarTapped:)];
-    [bar addGestureRecognizer:tap];
 
     [host addSubview:bar];
     self.splitBar = bar;
@@ -1757,44 +1770,9 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     }
 }
 
+// 分隔条只负责拖动：点一下不再弹任何菜单
 - (void)splitBarTapped:(UITapGestureRecognizer *)g {
-    if (self.splitMenu) { [self.splitMenu removeFromSuperview]; self.splitMenu = nil; return; }
-    if (!self.splitBar) return;
-    UIView *host = self.window.rootViewController.view ?: self.window;
-    CGRect screen = self.window.bounds;
-
-    UIView *menu = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 250, 132)];
-    menu.backgroundColor = [UIColor colorWithWhite:0.13 alpha:0.95];
-    menu.layer.cornerRadius = 16;
-    menu.layer.cornerCurve = kCACornerCurveContinuous;
-    menu.tag = 870;
-
-    NSArray *names = @[@"交换上下", @"各占一半", @"关闭分屏"];
-    NSArray *icons = @[@"arrow.up.arrow.down", @"equal", @"xmark"];
-    NSArray *sels = @[@"splitMenuSwap", @"splitMenuEven", @"splitMenuClose"];
-    for (NSInteger i = 0; i < 3; i++) {
-        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-        b.frame = CGRectMake(10, 10 + i * 38, 230, 34);
-        b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.09];
-        b.layer.cornerRadius = 11;
-        [b setImage:[UIImage systemImageNamed:icons[i]] forState:UIControlStateNormal];
-        b.tintColor = (i == 2 ? [UIColor colorWithRed:1 green:0.42 blue:0.38 alpha:1] : UIColor.whiteColor);
-        [b setTitle:names[i] forState:UIControlStateNormal];
-        [b setTitleColor:(i == 2 ? [UIColor colorWithRed:1 green:0.42 blue:0.38 alpha:1] : UIColor.whiteColor)
-                forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
-        b.titleEdgeInsets = UIEdgeInsetsMake(0, 8, 0, -8);
-        b.imageEdgeInsets = UIEdgeInsetsMake(0, -4, 0, 4);
-        [b addTarget:self action:NSSelectorFromString(sels[i]) forControlEvents:UIControlEventTouchUpInside];
-        [menu addSubview:b];
-    }
-
-    CGFloat y = clampd(gsSplitRatioCurrent, 0.18, 0.82) * screen.size.height;
-    CGFloat my = y + 26;
-    if (my + 132 > screen.size.height - 40) my = y - 26 - 132;
-    menu.frame = CGRectMake((screen.size.width - 250) / 2, my, 250, 132);
-    [host addSubview:menu];
-    self.splitMenu = menu;
+    if (self.splitMenu) { [self.splitMenu removeFromSuperview]; self.splitMenu = nil; }
 }
 
 - (void)splitMenuSwap {
@@ -2146,31 +2124,27 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         return;
     }
     if ([mode isEqualToString:@"split"]) {
+        // 环里点应用：只记「上半屏是谁」，不先开浮窗；第二个点下去才静默起窗直接铺成分屏
         NSString *pending = JBPendingSplit;
-        BOOL hasFirst = pending.length && ![pending isEqualToString:bid] && gsItemsByBundle[pending] != nil;
-        if (inFloat) {
-            if (hasFirst) {
-                NSString *err = gsStartSplit(pending, bid);
-                if (err.length) gsShowToast(err, 0, 2);
-                else { JBPendingSplit = nil; gsShowToast(@"上下分屏已开", 0, 2); }
-            } else {
-                JBPendingSplit = bid;
-                gsShowToast(@"先放上半屏，再选一个应用放下半屏", 0, 2);
-            }
+        if (pending.length && ![pending isEqualToString:bid]) {
+            gsShowToast(@"正在生成上下分屏…", 0, 1);
+            gsLaunchSplitPartner(pending, ^(NSString *e1) {
+                if (e1.length) { gsShowToast(e1, 0, 2); return; }
+                gsLaunchSplitPartner(bid, ^(NSString *e2) {
+                    if (e2.length) { gsShowToast(e2, 0, 2); return; }
+                    NSString *err = gsStartSplit(pending, bid);
+                    if (err.length) { JBLog(@"上下分屏失败：%@", err); gsShowToast(err, 0, 2); return; }
+                    JBPendingSplit = nil;
+                    JBRemember(bid);
+                    JBForceShowSplitWindows(pending, bid);
+                    gsLayoutSplitWindows();
+                    gsShowToast(@"上下分屏已开", 0, 2);
+                });
+            });
             return;
         }
-        gsOpenFloatWindow(spot, bid, ^(NSString *error) {
-            if (error.length) { gsShowToast(error, 0, 2); return; }
-            JBRemember(bid);
-            if (hasFirst) {
-                NSString *err = gsStartSplit(pending, bid);
-                if (err.length) gsShowToast(err, 0, 2);
-                else { JBPendingSplit = nil; gsShowToast(@"上下分屏已开", 0, 2); }
-            } else {
-                JBPendingSplit = bid;
-                gsShowToast(@"先放上半屏，再选一个应用放下半屏", 0, 2);
-            }
-        });
+        JBPendingSplit = bid;
+        gsShowToast(@"已选上半屏，再点一个应用放下半屏", 0, 2);
         return;
     }
 
@@ -2217,14 +2191,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.7.27 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.7.28 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.7.27");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.7.28");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
