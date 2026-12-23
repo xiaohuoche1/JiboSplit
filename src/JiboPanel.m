@@ -653,15 +653,25 @@ static int JBPidForBundleFast(NSString *bid) {
     return 0;
 }
 
+// 0.8.6：全屏打开卡顿的真正来源不是“枚举应用”，是 gsActivateApp 走的
+// SBUIController -activateApplication: —— App 没在跑时它要等场景就绪才返回，
+// 等于把 SpringBoard 主线程按住，表现就是“点了之后僵一下才进 App”。
+// 现在启动/前置一律先走 LaunchServices 的 openApplicationWithBundleID:（异步、立即返回），
+// 只有 1.2 秒还拉不起来时才用老接口兜底一次。
 static void JBWatchLaunch(NSString *bid, int left) {
     if (!bid.length || left <= 0) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        if (JBPidForBundleFast(bid) > 0) {
-            gsActivateApp(bid);        // 进程起来了：补一次前置，然后收工
+        int pid = JBPidForBundleFast(bid);
+        if (pid > 0) {
+            if (left == 8) gsOpenApplication(bid);   // 进程已起：再补一次前置（异步）
             return;
         }
-        if (left == 5) gsOpenApplication(bid);   // 0.6 秒仍无进程：兜底发一次启动
+        if (left == 1) {
+            JBLog(@"全屏打开 %@ 1.2s 无进程，改用老接口兜底", bid);
+            gsActivateApp(bid);
+            return;
+        }
         JBWatchLaunch(bid, left - 1);
     });
 }
@@ -674,10 +684,12 @@ static void JBOpenFullscreen(NSString *bid) {
     }
     JBRemember(bid);
     int pid = JBPidForBundleFast(bid);
-    JBLog(@"全屏打开 %@ 进程=%d", bid, pid);
-    // SpringBoard 自己的激活接口一条路走到底：进程在跑就是前置，没在跑就是拉起。
-    gsActivateApp(bid);
-    JBWatchLaunch(bid, 5);
+    CFTimeInterval t0 = CFAbsoluteTimeGetCurrent();
+    // 0.8.6：异步拉起/前置，立刻返回，不再阻塞主线程。
+    gsOpenApplication(bid);
+    JBLog(@"全屏打开 %@ 进程=%d 发令耗时=%.1fms", bid, pid,
+          (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
+    JBWatchLaunch(bid, 8);
 }
 
 static NSString *JBPendingSplit = nil;   // 上下分屏：等着配对的第一个应用
@@ -2119,14 +2131,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.5 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.6 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.5");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.6");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
