@@ -1,9 +1,9 @@
 //
 //  JBRootListController.m
-//  季伯分屏 · PreferenceBundle 主控制器（0.4.9）
+//  季伯分屏 · PreferenceBundle 主控制器（0.5.0）
 //
 //  教训：用代码造 PSSpecifier 时 cell 类型在这个宿主里解析不出来，整页退化成纯文字行
-//  （0.4.7/0.4.9 就是这样），PSButtonCell 连符号都没有。所以这版回到
+//  （0.4.7/0.5.0 就是这样），PSButtonCell 连符号都没有。所以这版回到
 //  「Root.plist 描述 + 控制器只做逻辑」：cell 全部由 plist 声明（已验证能渲染），
 //  控制器只管三件 plist 表达不了的事：
 //    1) 多选一互斥（默认模式三行、每行个数五行）；
@@ -153,9 +153,17 @@ static NSString *JBString(NSString *key, NSString *def) {
 
     // 一次动作：拨一下就重置短柄，然后自己弹回关
     if ([key isEqualToString:@"JBReset"]) {
-        [super setPreferenceValue:@NO specifier:spec];
-        if ([value boolValue]) [self jbDoResetHandle];
-        [self reloadSpecifiers];
+        if (![value boolValue]) return;                 // 自己落回去的那次不处理
+        JBWrite(@"JBReset", @YES);
+        [super setPreferenceValue:@YES specifier:spec];
+        [self jbDoResetHandle];
+        // 停 1.2 秒让人看见它确实拨开了，再自己弹回关
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            JBWrite(@"JBReset", @NO);
+            [weakSelf reloadSpecifiers];
+        });
         return;
     }
 

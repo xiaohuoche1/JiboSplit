@@ -8,7 +8,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
-			<string>季伯分屏 · 0.4.9</string>
+			<string>季伯分屏 · 0.5.0</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -222,7 +222,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>把下面这行打开（它会自己弹回关）：位置挪回屏幕中间、透明度提到 0.9、开关全部打开，SpringBoard 立刻重建短柄。</string>
+			<string>拨开下面这行：位置挪回屏幕中间、透明度提到 0.9、开关全部打开，SpringBoard 立刻重建短柄；它会停 1 秒再自己弹回关，属正常。</string>
 			<key>label</key>
 			<string>短柄看不见时</string>
 		</dict>
@@ -236,7 +236,7 @@
 			<key>key</key>
 			<string>JBReset</string>
 			<key>label</key>
-			<string>重置短柄（拨一下即重置）</string>
+			<string>重置短柄（拨一下，1 秒后自动弹回）</string>
 		</dict>
 		<dict>
 			<key>cell</key>
