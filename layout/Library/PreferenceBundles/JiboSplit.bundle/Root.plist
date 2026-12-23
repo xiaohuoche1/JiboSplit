@@ -44,6 +44,18 @@
 			<key>defaults</key>
 			<string>com.jiboteng.split</string>
 			<key>key</key>
+			<string>SweepEdge</string>
+			<key>label</key>
+			<string>边缘向内轻扫呼出面板</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>key</key>
 			<string>HandleRight</string>
 			<key>label</key>
 			<string>短柄放在右边缘（长按短柄也能切）</string>

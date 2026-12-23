@@ -134,8 +134,8 @@ void gsAnimateSplitClose(NSString *bundleId, void (^completion)(void)) {
     [UIView animateWithDuration:0.2 animations:^{
         gsBar.window.alpha = 0;
     }];
-    [UIView animateWithDuration:0.4 delay:0 usingSpringWithDamping:0.9
-          initialSpringVelocity:0 options:0 animations:^{
+    [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.92
+          initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
         gsApplySplitFrame(CGRectMake(0, 0, first, second), item);
         item.content.layer.cornerRadius = gsDisplayCornerRadius();
         otherWindow.alpha = 0;
@@ -233,7 +233,8 @@ NSString *gsForegroundBundleId(void) {
 }
 
 void gsWarmBundleAsync(NSString *bundleId) {
-    dispatch_async(dispatch_get_global_queue(25, 0), ^{
+    // 用默认 QOS 的主线程下一轮拉起；后台 QOS(25) 会被系统延后，表现为“点全屏卡一会”
+    dispatch_async(dispatch_get_main_queue(), ^{
         gsOpenApplication(bundleId);
     });
 }

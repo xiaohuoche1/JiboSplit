@@ -884,6 +884,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 @property (nonatomic, strong) JBPanel *panel;
 @property (nonatomic, strong) UIWindow *handleWindow;   // 短柄专用窄窗口（0.3.0 就是用独立窗口才显示出来）
 @property (nonatomic) BOOL handleDragging;                  // 拖动时窗口扩成整条边缘，手指滑出去也不丢触摸
+@property (nonatomic) BOOL sweepOpened;                     // 一次手势只允许触发一次内扫
 @property (nonatomic) BOOL handlePositioned;                 // 用户是否真的拖过位置（决定用存下的比例还是中线）
 @property (nonatomic, strong) UIView *quick;      // 环形快捷菜单
 @property (nonatomic) CGFloat dragStartMidY;
@@ -1016,7 +1017,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
     BOOL vis = (self.handleWindow && !self.handleWindow.hidden && self.handle && !self.handle.hidden);
-    toast.text = [NSString stringWithFormat:@"季伯分屏 0.6.5 已加载\n短柄%@ %@",
+    toast.text = [NSString stringWithFormat:@"季伯分屏 0.6.6 已加载\n短柄%@ %@",
                   vis ? @"已显示" : @"未显示",
                   self.handleWindow ? NSStringFromCGRect(self.handleWindow.frame) : @"无窗口"];
     toast.numberOfLines = 3;
@@ -1127,7 +1128,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.6.5"]) return;
+    if ([ver isEqualToString:@"0.6.6"]) return;
     BOOL enabled = JBBool(@"Enabled", YES);
     BOOL show = JBBool(@"ShowHandle", YES);
     JBLog(@"自检：Enabled=%@ ShowHandle=%@", enabled ? @"开" : @"关", show ? @"开" : @"关");
@@ -1140,7 +1141,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         JBLog(@"自愈：显示短柄被写成关，强制打开");
         JBSetObject(@"ShowHandle", @YES);
     }
-    JBSetObject(@"JBHealVer", @"0.6.5");
+    JBSetObject(@"JBHealVer", @"0.6.6");
     [self applyHandle];
 }
 
@@ -1322,6 +1323,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     if (g.state == UIGestureRecognizerStateBegan) {
         self.dragStartMidY = CGRectGetMidY(self.handleWindow.frame);
         self.dragInward = 0;
+        self.sweepOpened = NO;
         // 窗口扩成整条边缘，手指纵向滑出去也不会丢触摸
         self.handleDragging = YES;
         [self applyHandle];
@@ -1329,7 +1331,18 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     }
 
     if (g.state == UIGestureRecognizerStateChanged) {
-        if (inwardDir && mostlyHorizontal) return;      // 横向不再做任何事，只留纵向拖动
+        // 向内侧滑够 48pt 直接呼出面板（和轻点同一个页面，不是环形菜单）
+        if (inwardDir && mostlyHorizontal && inward >= 48.0) {
+            if (!self.sweepOpened && JBBool(@"SweepEdge", YES) && !self.panel.superview) {
+                self.sweepOpened = YES;
+                self.handleDragging = NO;
+                [self applyHandle];
+                [self togglePanel];
+                JBLog(@"短柄：内滑 %.0fpt → 面板", inward);
+            }
+            return;
+        }
+        if (inwardDir && mostlyHorizontal) return;      // 横向但不够 48pt，什么都不做
         // 主要纵向 → 上下挪短柄（2pt 起就动，跟手）
         if (fabs(t.y) > fabs(t.x)) {
             CGFloat midY = MIN(MAX(self.dragStartMidY + t.y, topY + touchH / 2.0), botY - touchH / 2.0);
@@ -1344,6 +1357,8 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         g.state == UIGestureRecognizerStateFailed) {
         self.handleDragging = NO;
         self.dragInward = 0;
+        BOOL swept = self.sweepOpened;
+        self.sweepOpened = NO;
         // 手指基本没动（<8pt）就当成轻点：比纯 tap 手势宽容，呼出更灵
         BOOL tapped = (fabs(t.x) < 8.0 && fabs(t.y) < 8.0);
         if (self.handlePositioned) {
@@ -1351,7 +1366,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
             JBSetObject(@"HandleYSet", @YES);
         }
         [UIView animateWithDuration:0.22 animations:^{ [self applyHandle]; }];
-        if (tapped) [self togglePanel];
+        if (tapped && !swept) [self togglePanel];
     }
 }
 
@@ -1631,7 +1646,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.6.5 已注入 SpringBoard");
+        JBLog(@"constructor：季伯分屏 0.6.6 已注入 SpringBoard");
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

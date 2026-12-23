@@ -476,8 +476,8 @@ void gsLaunchOtherSplitApp(NSString *bundleId) {
     if (gsPrefBreakOnClose) {
         gsCloseSplitPartner(bundleId);
     } else if (bundleId && !gsSplitGestureArmed && gsSplitTopBundleId && gsSplitBottomBundleId) {
+        gsWarmBundleAsync(bundleId);            // 先让系统开始拉起，收拢动画同时进行
         gsAnimateSplitClose(bundleId, ^{
-            gsWarmBundleAsync(bundleId);
         });
     }
 }

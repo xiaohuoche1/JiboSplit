@@ -1300,7 +1300,7 @@ void gsBuildFloatWindow(CGPoint spot, _G573996df *item) {
     focusTarget.block = ^{
         // 全屏：先关掉浮窗，再按正常方式整屏打开这个 App
         gsCloseBundle(bundleId);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
                            gsOpenApplication(bundleId);
                        });

@@ -206,7 +206,8 @@ static NSString *JBString(NSString *key, NSString *def) {
 
     // 其它项原样下发即可（SpringBoard 侧监听偏好域变更）
     if ([key isEqualToString:@"Enabled"] || [key isEqualToString:@"ShowHandle"] ||
-        [key isEqualToString:@"HandleRight"] || [key isEqualToString:@"HandleColor"] ||
+        [key isEqualToString:@"SweepEdge"] || [key isEqualToString:@"HandleRight"] ||
+        [key isEqualToString:@"HandleColor"] ||
         [key isEqualToString:@"HandleAlpha"] || [key isEqualToString:@"HandleBarW"] ||
         [key isEqualToString:@"HandleBarH"]) {
         JBChanged();          // 短柄外观改完立刻生效

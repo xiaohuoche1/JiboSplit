@@ -693,7 +693,8 @@ void gsCloseAndRelaunch(NSString *bundleId) {
         gsClosedDates[bundleId] = [NSDate date];
     }
     gsCloseItem(item, NO);
-    dispatch_async(dispatch_get_global_queue(25, 0), ^{
+    // 别再排到后台队列（QOS 25）去等，直接在主线程下一轮就拉起，切全屏才不“卡一会”
+    dispatch_async(dispatch_get_main_queue(), ^{
         gsOpenApplication(bundleId);
     });
 }
