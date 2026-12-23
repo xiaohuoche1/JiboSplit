@@ -16,6 +16,10 @@
 #include <notify.h>
 #include <spawn.h>
 #include <errno.h>
+#include <dlfcn.h>
+#include <signal.h>
+#include <string.h>
+#include <stdlib.h>
 
 extern char **environ;
 
@@ -37,7 +41,36 @@ extern char **environ;
 static NSString *const kDom = @"com.jiboteng.split";
 static NSString *const kLogPath = @"/var/mobile/Library/JiboSplit/trace.log";
 
-// 从设置页里直接注销桌面：先试 sbreload，再退到 killall SpringBoard
+// 隐根里没有任何可执行文件（sbreload/killall 全不存在），但设置页进程和 SpringBoard
+// 都是 mobile 用户，可以直接找到 SpringBoard 的 pid 发 SIGKILL —— launchd 会自动把它拉回来，
+// 效果就等于注销桌面。
+static int JBSpringBoardPid(void) {
+    typedef int (*list_fn)(void *, int);
+    typedef int (*name_fn)(int, void *, uint32_t);
+    static list_fn sList = NULL;
+    static name_fn sName = NULL;
+    if (!sList) {
+        void *h = dlopen("/usr/lib/libproc.dylib", RTLD_LAZY);
+        sList = (list_fn)dlsym(h ? h : RTLD_DEFAULT, "proc_listallpids");
+        sName = (name_fn)dlsym(h ? h : RTLD_DEFAULT, "proc_name");
+    }
+    if (!sList || !sName) return -1;
+    int cap = 2048;
+    int *pids = calloc((size_t)cap, sizeof(int));
+    if (!pids) return -1;
+    int n = sList(pids, cap * (int)sizeof(int));
+    int found = -1;
+    for (int i = 0; i < n && i < cap; i++) {
+        if (pids[i] <= 0) continue;
+        char nm[64] = {0};
+        sName(pids[i], nm, sizeof(nm) - 1);
+        if (nm[0] && strcmp(nm, "SpringBoard") == 0) { found = pids[i]; break; }
+    }
+    free(pids);
+    return found;
+}
+
+// 从设置页里直接注销桌面：先试可执行文件，再直接给 SpringBoard 发信号
 static NSString *JBRespringNow(void) {
     NSArray *tries = @[@[@"/var/jb/usr/bin/sbreload", @[]],
                        @[@"/usr/bin/sbreload", @[]],
@@ -63,6 +96,17 @@ static NSString *JBRespringNow(void) {
         }
         [log appendFormat:@"%@ 失败(%d)；", path, rc];
     }
+    int sb = JBSpringBoardPid();
+    if (sb > 0) {
+        if (kill(sb, SIGKILL) == 0) {
+            [log appendFormat:@"已向 SpringBoard(pid %d) 发 SIGKILL，桌面会自己回来", sb];
+            return log;
+        }
+        [log appendFormat:@"发信号失败(errno %d)；", errno];
+    } else {
+        [log appendString:@"也拿不到 SpringBoard 的 pid；"];
+    }
+    [log appendString:@"都没成功，请重启手机"];
     return log;
 }
 
@@ -186,6 +230,10 @@ static NSString *JBString(NSString *key, NSString *def) {
             NSDateFormatter *df = [NSDateFormatter new];
             df.dateFormat = @"MM-dd HH:mm:ss";
             now = [df stringFromDate:m];
+        }
+        NSString *boot = JBRead(@"JBDylibBoot");
+        if ([boot isKindOfClass:[NSString class]] && boot.length) {
+            [bits addObject:[NSString stringWithFormat:@"桌面侧加载于=%@（这之后没变 → 桌面没重启过）", boot]];
         }
         [bits addObject:[NSString stringWithFormat:@"桌面侧dylib=%@ 运行中文件修改=%@ 盘上现在=%@%@",
                          [dyl lastPathComponent],

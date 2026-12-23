@@ -1,50 +1,79 @@
 #!/bin/sh
-# 季伯分屏 postinst：隐根(rootHide)/无根(rootless) 都能用
-# 思路：全场找 JiboSplit.dylib 的所有副本，拿「最新那份」覆盖掉其余的旧副本。
-# 隐根把越狱根藏起来了，路径不固定，所以不写死目录，直接按文件名找。
+# 季伯分屏 postinst（0.7.10）
+# 隐根(rootHide)没有 /var/jb；旧版 find / -xdev 只搜根分区，/var 是独立挂载点会被整个跳过，
+# 所以「覆盖旧副本」从来没真正执行过。这版分别搜 / 和 /var，并把每一步写进日志。
+# 日志两处：/var/mobile/Library/JiboSplit/install.txt
+#           /var/mobile/Media/JiboSplit-install.txt（Filza 根目录可见）
 LOG=/var/mobile/Library/JiboSplit/install.txt
+LOG2=/var/mobile/Media/JiboSplit-install.txt
 mkdir -p /var/mobile/Library/JiboSplit 2>/dev/null
-: > "$LOG" 2>/dev/null
-echo "postinst 季伯分屏 0.7.9 $(date)" >> "$LOG"
-echo "JBROOT=${JBROOT:-未设置}" >> "$LOG"
+{
+echo "===== postinst 季伯分屏 0.7.10 $(date) ====="
+echo "uid=$(id -u 2>/dev/null)  JBROOT=${JBROOT:-未设置}  jbroot=${jbroot:-未设置}"
+} > "$LOG" 2>/dev/null
+
+LIST=/tmp/jibo_dylibs.txt
+: > "$LIST"
+find / -name "JiboSplit.dylib" -type f 2>/dev/null >> "$LIST"
+find /var -name "JiboSplit.dylib" -type f 2>/dev/null >> "$LIST"
+sort -u "$LIST" -o "$LIST" 2>/dev/null
+
+PLIST=/tmp/jibo_probes.txt
+: > "$PLIST"
+find / -name "JiboSplitProbe.dylib" -type f 2>/dev/null >> "$PLIST"
+find /var -name "JiboSplitProbe.dylib" -type f 2>/dev/null >> "$PLIST"
+sort -u "$PLIST" -o "$PLIST" 2>/dev/null
 
 SRC=""
-for p in $(find / -xdev -name "JiboSplit.dylib" 2>/dev/null); do
+COUNT=0
+while read -r p; do
+    [ -n "$p" ] || continue
     [ -f "$p" ] || continue
-    echo "找到 $p  $(date -r "$p" '+%m-%d %H:%M' 2>/dev/null)" >> "$LOG"
+    COUNT=$((COUNT+1))
+    echo "找到 $p  $(date -r "$p" '+%m-%d %H:%M' 2>/dev/null)  $(wc -c < "$p" 2>/dev/null)字节" >> "$LOG"
     if [ -z "$SRC" ] || [ "$p" -nt "$SRC" ]; then SRC="$p"; fi
-done
+done < "$LIST"
+
+echo "共找到 $COUNT 份 JiboSplit.dylib" >> "$LOG"
 
 if [ -z "$SRC" ]; then
-    echo "没找到任何 JiboSplit.dylib" >> "$LOG"
-    exit 0
+    echo "没找到任何 JiboSplit.dylib（注入目录不在可搜范围）" >> "$LOG"
+else
+    echo "最新副本（当源）：$SRC" >> "$LOG"
+    while read -r p; do
+        [ -n "$p" ] || continue
+        [ -f "$p" ] || continue
+        [ "$p" = "$SRC" ] && continue
+        if cp -f "$SRC" "$p" 2>>"$LOG"; then
+            chmod 755 "$p" 2>/dev/null
+            echo "已覆盖 $p" >> "$LOG"
+        else
+            echo "覆盖失败 $p" >> "$LOG"
+        fi
+        d=$(dirname "$p")
+        [ -f "$d/JiboSplit.plist" ] && chmod 644 "$d/JiboSplit.plist" 2>/dev/null
+    done < "$LIST"
+    chmod 755 "$SRC" 2>/dev/null
 fi
-echo "最新副本（当源）：$SRC" >> "$LOG"
 
-for p in $(find / -xdev -name "JiboSplit.dylib" 2>/dev/null); do
-    [ -f "$p" ] || continue
-    [ "$p" = "$SRC" ] && continue
-    cp -f "$SRC" "$p" 2>>"$LOG" && echo "已覆盖 $p" >> "$LOG"
-    chmod 755 "$p" 2>/dev/null
-    d=$(dirname "$p")
-    pl="$d/JiboSplit.plist"
-    [ -f "$pl" ] && chmod 644 "$pl" 2>/dev/null
-done
-
-# Probe 那个辅助 dylib 同样处理
+# Probe 辅助 dylib 同样处理
 PSRC=""
-for p in $(find / -xdev -name "JiboSplitProbe.dylib" 2>/dev/null); do
+while read -r p; do
+    [ -n "$p" ] || continue
     [ -f "$p" ] || continue
+    echo "找到 $p  $(date -r "$p" '+%m-%d %H:%M' 2>/dev/null)" >> "$LOG"
     if [ -z "$PSRC" ] || [ "$p" -nt "$PSRC" ]; then PSRC="$p"; fi
-done
+done < "$PLIST"
 if [ -n "$PSRC" ]; then
-    for p in $(find / -xdev -name "JiboSplitProbe.dylib" 2>/dev/null); do
+    while read -r p; do
+        [ -n "$p" ] || continue
         [ "$p" = "$PSRC" ] && continue
-        cp -f "$PSRC" "$p" 2>/dev/null && chmod 755 "$p" 2>/dev/null
-        echo "已覆盖 $p" >> "$LOG"
-    done
+        [ -f "$p" ] || continue
+        cp -f "$PSRC" "$p" 2>/dev/null && chmod 755 "$p" 2>/dev/null && echo "已覆盖 $p" >> "$LOG"
+    done < "$PLIST"
 fi
 
-chmod 755 "$SRC" 2>/dev/null
-echo "未自动注销，等你手动刷新桌面" >> "$LOG"
+echo "未自动注销，等你手动刷新桌面（设置页有「重启桌面」开关）" >> "$LOG"
+cp -f "$LOG" "$LOG2" 2>/dev/null
+chmod 644 "$LOG" "$LOG2" 2>/dev/null
 exit 0
