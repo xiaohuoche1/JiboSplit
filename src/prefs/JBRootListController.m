@@ -174,22 +174,6 @@ static NSString *JBString(NSString *key, NSString *def) {
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)spec {
     NSString *key = [spec propertyForKey:@"key"];
 
-    // 一次动作：拨一下就重置短柄，然后自己弹回关
-    if ([key isEqualToString:@"JBReset"]) {
-        if (![value boolValue]) return;                 // 自己落回去的那次不处理
-        JBWrite(@"JBReset", @YES);
-        [super setPreferenceValue:@YES specifier:spec];
-        [self jbDoResetHandle];
-        // 停 1.2 秒让人看见它确实拨开了，再自己弹回关
-        __weak typeof(self) weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            JBWrite(@"JBReset", @NO);
-            [weakSelf reloadSpecifiers];
-        });
-        return;
-    }
-
     [super setPreferenceValue:value specifier:spec];
 
     // 默认模式：三选一
@@ -222,11 +206,10 @@ static NSString *JBString(NSString *key, NSString *def) {
 
     // 其它项原样下发即可（SpringBoard 侧监听偏好域变更）
     if ([key isEqualToString:@"Enabled"] || [key isEqualToString:@"ShowHandle"] ||
-        [key isEqualToString:@"SweepEdge"] || [key isEqualToString:@"HandleRight"] ||
-        [key isEqualToString:@"HandleLength"] || [key isEqualToString:@"HandleColor"] ||
+        [key isEqualToString:@"HandleRight"] || [key isEqualToString:@"HandleColor"] ||
         [key isEqualToString:@"HandleAlpha"] || [key isEqualToString:@"HandleBarW"] ||
         [key isEqualToString:@"HandleBarH"]) {
-        JBChanged();
+        JBChanged();          // 短柄外观改完立刻生效
     }
 }
 
