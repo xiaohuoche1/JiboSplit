@@ -7,14 +7,10 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>短柄：点一下、向内拉一下，或从屏幕边缘向内轻扫，都能呼出面板；上下拖动挪位置；长按换到另一边；长度 / 颜色 / 透明度在下面调。</string>
 			<key>label</key>
-			<string>季伯分屏 · 0.4.8</string>
+			<string>季伯分屏 · 0.4.9</string>
 		</dict>
 		<dict>
-			<key>PostNotification</key>
-			<string>com.jiboteng.split/changed</string>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
@@ -27,8 +23,6 @@
 			<string>启用</string>
 		</dict>
 		<dict>
-			<key>PostNotification</key>
-			<string>com.jiboteng.split/changed</string>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
@@ -41,8 +35,6 @@
 			<string>显示边缘短柄</string>
 		</dict>
 		<dict>
-			<key>PostNotification</key>
-			<string>com.jiboteng.split/changed</string>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
@@ -55,8 +47,6 @@
 			<string>边缘向内轻扫呼出</string>
 		</dict>
 		<dict>
-			<key>PostNotification</key>
-			<string>com.jiboteng.split/changed</string>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
@@ -66,83 +56,119 @@
 			<key>key</key>
 			<string>HandleRight</string>
 			<key>label</key>
-			<string>短柄放在右边缘（可长按切换）</string>
+			<string>短柄放在右边缘（长按短柄也能切）</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>三个开关同一时间只会亮一个，开哪个就用哪个（面板里临时点别的卡片只对这一次生效）。</string>
+			<string>只能亮一个：开一个，另外两个自动关掉（面板里临时点别的卡片只对这一次生效）。</string>
 			<key>label</key>
 			<string>打开面板时默认选中</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
 			<key>defaults</key>
 			<string>com.jiboteng.split</string>
-			<key>PostNotification</key>
-			<string>com.jiboteng.split/changed</string>
 			<key>key</key>
 			<string>ModeSplit</string>
 			<key>label</key>
 			<string>上下分屏</string>
-			<key>default</key>
-			<false/>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
 			<key>defaults</key>
 			<string>com.jiboteng.split</string>
-			<key>PostNotification</key>
-			<string>com.jiboteng.split/changed</string>
 			<key>key</key>
 			<string>ModeFloat</string>
 			<key>label</key>
 			<string>悬浮小窗</string>
-			<key>default</key>
-			<true/>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
 			<key>defaults</key>
 			<string>com.jiboteng.split</string>
-			<key>PostNotification</key>
-			<string>com.jiboteng.split/changed</string>
 			<key>key</key>
 			<string>ModeFull</string>
 			<key>label</key>
 			<string>全屏打开</string>
-			<key>default</key>
-			<false/>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>1 个就是原来的横排列表；网格模式图标在上、名字在下，右上角小星可收藏，列数越多字越小。</string>
+			<string>只能亮一个：1 个就是原来的横排列表，5 个最密。</string>
 			<key>label</key>
 			<string>面板每行显示几个应用</string>
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSSliderCell</string>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
 			<key>defaults</key>
 			<string>com.jiboteng.split</string>
-			<key>PostNotification</key>
-			<string>com.jiboteng.split/changed</string>
 			<key>key</key>
-			<string>Columns</string>
+			<string>Column1</string>
 			<key>label</key>
-			<string>每行的个数</string>
-			<key>min</key>
-			<integer>1</integer>
-			<key>max</key>
-			<integer>5</integer>
+			<string>每行 1 个（横排列表）</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
 			<key>default</key>
-			<integer>4</integer>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>key</key>
+			<string>Column2</string>
+			<key>label</key>
+			<string>每行 2 个</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>key</key>
+			<string>Column3</string>
+			<key>label</key>
+			<string>每行 3 个</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>key</key>
+			<string>Column4</string>
+			<key>label</key>
+			<string>每行 4 个</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>key</key>
+			<string>Column5</string>
+			<key>label</key>
+			<string>每行 5 个</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -153,8 +179,6 @@
 			<string>短柄外观</string>
 		</dict>
 		<dict>
-			<key>PostNotification</key>
-			<string>com.jiboteng.split/changed</string>
 			<key>cell</key>
 			<string>PSSliderCell</string>
 			<key>default</key>
@@ -181,10 +205,6 @@
 			<string>HandleColor</string>
 			<key>label</key>
 			<string>颜色</string>
-			<key>placeholder</key>
-			<string>111111</string>
-			<key>PostNotification</key>
-			<string>com.jiboteng.split/changed</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -197,16 +217,30 @@
 			<string>HandleAlpha</string>
 			<key>label</key>
 			<string>透明度</string>
-			<key>placeholder</key>
-			<string>0.55</string>
-			<key>PostNotification</key>
-			<string>com.jiboteng.split/changed</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>「已注入」亮＝主插件已在 SpringBoard 跑起来；「短柄已建窗」亮＝窗口和细条都建出来了；都不亮就是没加载。</string>
+			<string>把下面这行打开（它会自己弹回关）：位置挪回屏幕中间、透明度提到 0.9、开关全部打开，SpringBoard 立刻重建短柄。</string>
+			<key>label</key>
+			<string>短柄看不见时</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>key</key>
+			<string>JBReset</string>
+			<key>label</key>
+			<string>重置短柄（拨一下即重置）</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
 			<key>label</key>
 			<string>加载状态（灰开关只看状态）</string>
 		</dict>
@@ -217,8 +251,6 @@
 			<false/>
 			<key>defaults</key>
 			<string>com.jiboteng.split</string>
-			<key>enabled</key>
-			<false/>
 			<key>key</key>
 			<string>JBAlive</string>
 			<key>label</key>
@@ -231,8 +263,6 @@
 			<false/>
 			<key>defaults</key>
 			<string>com.jiboteng.split</string>
-			<key>enabled</key>
-			<false/>
 			<key>key</key>
 			<string>JBWindowOK</string>
 			<key>label</key>
@@ -245,12 +275,16 @@
 			<false/>
 			<key>defaults</key>
 			<string>com.jiboteng.split</string>
-			<key>enabled</key>
-			<false/>
 			<key>key</key>
 			<string>JBHandleShown</string>
 			<key>label</key>
 			<string>短柄在屏幕上</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string> </string>
 		</dict>
 	</array>
 	<key>title</key>

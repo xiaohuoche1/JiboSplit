@@ -935,11 +935,13 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
-    toast.text = @"季伯分屏 0.4.8 已加载\n点右缘细条呼出面板";
-    toast.numberOfLines = 2;
+    BOOL vis = (self.handle && !self.handle.hidden && CGRectGetWidth(self.handle.frame) > 1);
+    toast.text = [NSString stringWithFormat:@"季伯分屏 0.4.9 已加载\n短柄%@ %@",
+                  vis ? @"已显示" : @"未显示", NSStringFromCGRect(self.handle.frame)];
+    toast.numberOfLines = 3;
+toast.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     toast.textAlignment = NSTextAlignmentCenter;
     toast.textColor = UIColor.whiteColor;
-    toast.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     toast.backgroundColor = [UIColor colorWithWhite:0 alpha:0.88];
     toast.layer.cornerRadius = 14;
     toast.layer.borderWidth = 1.5;
@@ -1026,7 +1028,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.4.8"]) return;
+    if ([ver isEqualToString:@"0.4.9"]) return;
     BOOL enabled = JBBool(@"Enabled", YES);
     BOOL show = JBBool(@"ShowHandle", YES);
     JBLog(@"自检：Enabled=%@ ShowHandle=%@", enabled ? @"开" : @"关", show ? @"开" : @"关");
@@ -1039,7 +1041,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         JBLog(@"自愈：显示短柄被写成关，强制打开");
         JBSetObject(@"ShowHandle", @YES);
     }
-    JBSetObject(@"JBHealVer", @"0.4.8");
+    JBSetObject(@"JBHealVer", @"0.4.9");
     [self applyHandle];
 }
 
@@ -1166,7 +1168,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.4.8 已注入 SpringBoard");
+        JBLog(@"constructor：季伯分屏 0.4.9 已注入 SpringBoard");
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
