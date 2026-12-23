@@ -7,8 +7,10 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>点短柄＝呼出面板；从短柄往屏幕内侧滑、或在屏幕边缘轻扫＝呼出环形快捷菜单，点一个应用就按“默认模式”打开。长按短柄换左右边，拖动松手自动吸最近边。</string>
 			<key>label</key>
-			<string>季伯分屏 · 0.5.2</string>
+			<string>季伯分屏 · 0.6.0</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -174,7 +176,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>长度 40–220；颜色填 6 位十六进制（不带 #）；透明度 0.15–1。改完立刻生效。</string>
+			<string>可见宽度 6–8、高度 44–52；触摸热区固定 28×96，向内滑 48pt 触发环形菜单。颜色填 6 位十六进制（不带 #），透明度 0.15–1。</string>
 			<key>label</key>
 			<string>短柄外观</string>
 		</dict>
@@ -193,6 +195,38 @@
 			<integer>220</integer>
 			<key>min</key>
 			<integer>40</integer>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>default</key>
+			<integer>7</integer>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>key</key>
+			<string>HandleBarW</string>
+			<key>label</key>
+			<string>可见宽度</string>
+			<key>max</key>
+			<integer>8</integer>
+			<key>min</key>
+			<integer>6</integer>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>default</key>
+			<integer>48</integer>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>key</key>
+			<string>HandleBarH</string>
+			<key>label</key>
+			<string>可见高度</string>
+			<key>max</key>
+			<integer>52</integer>
+			<key>min</key>
+			<integer>44</integer>
 		</dict>
 		<dict>
 			<key>cell</key>

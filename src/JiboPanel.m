@@ -797,27 +797,40 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 
 @interface JBHandleView : UIView
 @property (nonatomic, strong) UIColor *barColor;
+@property (nonatomic) BOOL sideRight;
+@property (nonatomic) CGFloat barW;
+@property (nonatomic) CGFloat barH;
 @end
 
 @implementation JBHandleView
+
+// 热区 28×96（整块可拖可点），可见胶囊 7×48 画在最靠边那一侧
 - (void)drawRect:(CGRect)rect {
     [super drawRect:rect];
     UIColor *base = self.barColor ?: [UIColor colorWithWhite:0.07 alpha:0.6];
-    CGFloat r = MIN(self.bounds.size.width, self.bounds.size.height) / 2.0;
-    UIBezierPath *capsule = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:r];
+    CGFloat bw = self.barW > 1 ? self.barW : 7.0;
+    CGFloat bh = MIN(self.barH > 1 ? self.barH : 48.0, CGRectGetHeight(self.bounds) - 4.0);
+    CGFloat bx = self.sideRight ? (CGRectGetWidth(self.bounds) - bw - 1.5) : 1.5;
+    CGRect bar = CGRectMake(bx, (CGRectGetHeight(self.bounds) - bh) / 2.0, bw, bh);
+    UIBezierPath *capsule = [UIBezierPath bezierPathWithRoundedRect:bar cornerRadius:bw / 2.0];
     [base setFill];
     [capsule fill];
-    // 内侧浅色细线：深色壁纸/浅色界面上都能认出来
-    CGRect in = CGRectInset(self.bounds, 4.0, 10.0);
-    if (in.size.width > 1 && in.size.height > 4) {
-        UIBezierPath *line = [UIBezierPath bezierPathWithRoundedRect:in
-                                                       cornerRadius:MIN(in.size.width, in.size.height) / 2.0];
-        [[UIColor colorWithWhite:1.0 alpha:0.72] setFill];
+    // 内侧浅色细线，深浅壁纸都能认出来
+    CGRect in = CGRectInset(bar, 2.0, 8.0);
+    if (in.size.width > 0.5 && in.size.height > 3) {
+        UIBezierPath *line = [UIBezierPath bezierPathWithRoundedRect:in cornerRadius:in.size.width / 2.0];
+        [[UIColor colorWithWhite:1.0 alpha:0.66] setFill];
         [line fill];
     }
 }
+
 - (void)setBarColor:(UIColor *)c {
     _barColor = c;
+    [self setNeedsDisplay];
+}
+
+- (void)setSideRight:(BOOL)r {
+    _sideRight = r;
     [self setNeedsDisplay];
 }
 @end
@@ -830,12 +843,18 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 @property (nonatomic, strong) JBHandleView *handle;
 @property (nonatomic, strong) UIScreenEdgePanGestureRecognizer *edgeGesture;
 @property (nonatomic, strong) JBPanel *panel;
+@property (nonatomic, strong) UIView *quick;      // 环形快捷菜单
 @property (nonatomic, weak) UIWindow *prevKeyWindow;
 @property (nonatomic, copy) NSString *side;
 @property (nonatomic) CGFloat handleRatio;   // 0..1 屏幕高度比例
 @property (nonatomic) CGFloat handleLength;  // 长边像素
 @property (nonatomic, copy) NSString *handleHex;
 @property (nonatomic) CGFloat handleAlpha;
+@end
+
+@interface JBSplitUI (QuickRing)
+- (void)jbShowQuickRingAt:(CGPoint)p;
+- (void)jbOpenBundle:(NSString *)bid;
 @end
 
 @implementation JBSplitUI
@@ -945,7 +964,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
     BOOL vis = (self.handle && !self.handle.hidden && CGRectGetWidth(self.handle.frame) > 1);
-    toast.text = [NSString stringWithFormat:@"季伯分屏 0.5.2 已加载\n短柄%@ %@",
+    toast.text = [NSString stringWithFormat:@"季伯分屏 0.6.0 已加载\n短柄%@ %@",
                   vis ? @"已显示" : @"未显示", NSStringFromCGRect(self.handle.frame)];
     toast.numberOfLines = 3;
 toast.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
@@ -992,8 +1011,9 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)edgeSwiped:(UIScreenEdgePanGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateEnded) return;
-    JBLog(@"边缘轻扫：呼出");
-    if (!self.panel.superview) [self togglePanel];
+    CGPoint p = [g locationInView:self.window];
+    JBLog(@"边缘轻扫：环形菜单 (%.0f,%.0f)", p.x, p.y);
+    [self jbShowQuickRingAt:p];
 }
 
 - (void)normalizeModes {
@@ -1056,7 +1076,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.5.2"]) return;
+    if ([ver isEqualToString:@"0.6.0"]) return;
     BOOL enabled = JBBool(@"Enabled", YES);
     BOOL show = JBBool(@"ShowHandle", YES);
     JBLog(@"自检：Enabled=%@ ShowHandle=%@", enabled ? @"开" : @"关", show ? @"开" : @"关");
@@ -1069,7 +1089,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         JBLog(@"自愈：显示短柄被写成关，强制打开");
         JBSetObject(@"ShowHandle", @YES);
     }
-    JBSetObject(@"JBHealVer", @"0.5.2");
+    JBSetObject(@"JBHealVer", @"0.6.0");
     [self applyHandle];
 }
 
@@ -1112,26 +1132,32 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     BOOL show = JBBool(@"Enabled", YES) && JBBool(@"ShowHandle", YES);
     self.handle.hidden = !show;
     if (!show) return;
+
     CGRect sb = [self jbScreenBounds];
     CGFloat W = CGRectGetWidth(sb), H = CGRectGetHeight(sb);
     if (W < 100 || H < 100) { W = 430; H = 932; }
     UIEdgeInsets si = [self jbSafeInsets];
-    CGFloat thick = 16.0;                     // 贴边厚度（视觉更明显）
-    CGFloat inset = 3.0;                      // 离屏幕边缘留一点点，避开曲边
-    CGFloat top = si.top + 10;
-    CGFloat bottom = H - si.bottom - 12;
-    CGFloat len = MIN(MAX(self.handleLength, 40.0), MAX(80.0, bottom - top));
-    CGFloat y = H * self.handleRatio - len / 2.0;
-    y = MIN(MAX(y, top), bottom - len);
-    CGFloat x = [self.side isEqualToString:@"left"] ? inset : W - thick - inset;
-    self.handle.frame = CGRectMake(x, y, thick, len);
+
+    CGFloat touchW = 28.0, touchH = 96.0;      // 触摸热区
+    CGFloat topY = si.top + 8.0;
+    CGFloat botY = H - si.bottom - 8.0;
+    if (botY - topY < touchH) botY = topY + touchH;
+    CGFloat cy = topY + self.handleRatio * (botY - topY);   // 安全区内比例，默认 0.5 = 中线
+    cy = MIN(MAX(cy, topY + touchH / 2.0), botY - touchH / 2.0);
+
+    BOOL right = [self.side isEqualToString:@"right"];
+    CGFloat x = right ? (W - touchW) : 0.0;    // 热区贴边，可见胶囊距边 1.5pt
+    self.handle.frame = CGRectMake(x, cy - touchH / 2.0, touchW, touchH);
+    self.handle.sideRight = right;
+    self.handle.barW = clampd(JBStringFloat(@"HandleBarW") > 0.5 ? JBStringFloat(@"HandleBarW") : 7.0, 6.0, 8.0);
+    self.handle.barH = clampd(JBStringFloat(@"HandleBarH") > 0.5 ? JBStringFloat(@"HandleBarH") : 48.0, 44.0, 52.0);
     self.handle.barColor = JBColorFromHex(self.handleHex, self.handleAlpha);
     [self.window bringSubviewToFront:self.handle];
     JBSetObject(@"JBHandleShown", @(show && CGRectGetWidth(self.handle.frame) > 1));
-    NSString *info = [NSString stringWithFormat:@"frame=%@ hidden=%@ 窗口=%@ level=%.0f alpha=%.2f 屏幕=%.0fx%.0f",
+    NSString *info = [NSString stringWithFormat:@"frame=%@ hidden=%@ 窗口=%@ level=%.0f alpha=%.2f 屏幕=%.0fx%.0f 安全区=%.0f/%.0f",
                       NSStringFromCGRect(self.handle.frame), self.handle.hidden ? @"是" : @"否",
                       self.window.hidden ? @"藏" : @"显", (double)self.window.windowLevel,
-                      (double)self.window.alpha, (double)CGRectGetWidth(sb), (double)CGRectGetHeight(sb)];
+                      (double)self.window.alpha, (double)W, (double)H, (double)si.top, (double)si.bottom];
     JBSetObject(@"JBHandleInfo", info);
 }
 
@@ -1173,8 +1199,14 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 }
 
 - (void)handlePanned:(UIPanGestureRecognizer *)g {
-    CGSize scr = [self jbScreenBounds].size;
-    if (scr.height < 100) scr = CGSizeMake(430, 932);
+    CGRect sb = [self jbScreenBounds];
+    CGFloat H = CGRectGetHeight(sb);
+    if (H < 100) H = 932;
+    UIEdgeInsets si = [self jbSafeInsets];
+    CGFloat touchH = 96.0;
+    CGFloat topY = si.top + 8.0;
+    CGFloat botY = H - si.bottom - 8.0;
+
     CGPoint t = [g translationInView:self.window];
     BOOL isLeft = [self.side isEqualToString:@"left"];
     CGFloat inward = isLeft ? t.x : -t.x;     // 朝屏幕内侧为正
@@ -1184,28 +1216,26 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         return;
     }
     if (g.state == UIGestureRecognizerStateChanged) {
-        // 主要横向朝内 → 触发呼出；主要纵向 → 上下挪
-        if (inward > 18 && inward > fabs(t.y) * 0.8) {
+        // 主要横向朝内且过了 48pt → 环形快捷菜单；主要纵向 → 上下挪
+        if (inward > 48.0 && inward > fabs(t.y) * 0.8) {
             [g setTranslation:CGPointZero inView:self.window];
-            JBLog(@"短柄：向内拉呼出");
-            [self togglePanel];
+            JBLog(@"短柄：向内滑 48pt → 环形快捷菜单");
+            [self jbShowQuickRingAt:CGPointMake(CGRectGetMidX(self.handle.frame) + (isLeft ? 30 : -30),
+                                                CGRectGetMidY(self.handle.frame))];
             return;
         }
         [g setTranslation:CGPointZero inView:self.window];
         CGRect f = self.handle.frame;
-        CGFloat len = self.handleLength;
-        f.origin.y = MIN(MAX(f.origin.y + t.y, 40), scr.height - len - 40);
+        f.origin.y = MIN(MAX(f.origin.y + t.y, topY), botY - touchH);
         self.handle.frame = f;
-        self.handleRatio = (f.origin.y + len / 2) / scr.height;
+        self.handleRatio = MIN(MAX((CGRectGetMidY(f) - topY) / MAX(botY - topY, 1.0), 0.0), 1.0);
         return;
     }
     if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
-        // 松手自动吸到最近的那条边（慢慢拖到屏幕中间也不会掉在半空）
         CGFloat W = CGRectGetWidth([self jbScreenBounds]);
         if (W < 100) W = 430;
         BOOL nearestRight = CGRectGetMidX(self.handle.frame) > W / 2.0;
-        BOOL nowRight = [self.side isEqualToString:@"right"];
-        if (nearestRight != nowRight) {
+        if (nearestRight != [self.side isEqualToString:@"right"]) {
             self.side = nearestRight ? @"right" : @"left";
             JBSetObject(@"HandleSide", self.side);
             JBSetObject(@"HandleRight", @(nearestRight));
@@ -1213,7 +1243,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         }
         JBSetObject(@"HandleY", @(self.handleRatio));
         JBSetObject(@"HandleYSet", @YES);
-        [UIView animateWithDuration:0.18 animations:^{ [self applyHandle]; }];
+        [UIView animateWithDuration:0.22 animations:^{ [self applyHandle]; }];
         JBLog(@"短柄：位置 %.2f", self.handleRatio);
     }
 }
@@ -1263,9 +1293,238 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 @end
 
+#pragma mark - 环形快捷菜单
+
+@interface JBQuickController : UIView
+@property (nonatomic, copy) void (^onPick)(JBApp *app);
+@property (nonatomic, strong) NSArray *apps;
+@property (nonatomic) CGPoint anchor;
++ (instancetype)presentIn:(UIView *)host anchor:(CGPoint)anchor apps:(NSArray *)apps
+                   onPick:(void (^)(JBApp *))pick;
+- (void)dismissQuick;
+@end
+
+@implementation JBQuickController {
+    CGPoint _center;
+    CGFloat _radius;
+}
+
++ (instancetype)presentIn:(UIView *)host anchor:(CGPoint)anchor apps:(NSArray *)apps
+                   onPick:(void (^)(JBApp *))pick {
+    JBQuickController *q = [[JBQuickController alloc] initWithFrame:host.bounds];
+    q.backgroundColor = UIColor.clearColor;
+    q.apps = apps;
+    q.anchor = anchor;
+    q.onPick = pick;
+    [host addSubview:q];
+    [q buildRing];
+    return q;
+}
+
+- (void)buildRing {
+    CGSize s = self.bounds.size;
+    if (s.width < 100) s = CGSizeMake(430, 932);
+    BOOL rightSide = self.anchor.x > s.width / 2.0;
+    _radius = MIN(MAX(MIN(s.width, s.height) * 0.23, 90.0), 134.0);
+    _center = CGPointMake(rightSide ? self.anchor.x - _radius - 44 : self.anchor.x + _radius + 44,
+                          self.anchor.y);
+    _center.x = MIN(MAX(_center.x, _radius + 44), s.width - _radius - 44);
+    _center.y = MIN(MAX(_center.y, _radius + 76), s.height - _radius - 70);
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                        action:@selector(bgTapped:)];
+    [self addGestureRecognizer:tap];
+
+    NSInteger n = self.apps.count;
+    for (NSInteger i = 0; i < n; i++) {
+        JBApp *a = self.apps[i];
+        CGFloat ang = -M_PI_2 + (2.0 * M_PI / (CGFloat)MAX(n, 1)) * (CGFloat)i;
+        CGPoint c = CGPointMake(_center.x + _radius * cos(ang), _center.y + _radius * sin(ang));
+
+        UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
+        btn.frame = CGRectMake(c.x - 27, c.y - 27, 54, 54);
+        btn.tag = i;
+        btn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.20];
+        btn.layer.cornerRadius = 27;
+        btn.layer.cornerCurve = kCACornerCurveContinuous;
+        btn.layer.borderWidth = 0.8;
+        btn.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.35].CGColor;
+        [btn addTarget:self action:@selector(itemTapped:) forControlEvents:UIControlEventTouchUpInside];
+
+        UIImageView *iv = [[UIImageView alloc] initWithImage:a.icon];
+        iv.frame = CGRectMake(8, 8, 38, 38);
+        iv.layer.cornerRadius = 10;
+        iv.layer.cornerCurve = kCACornerCurveContinuous;
+        iv.clipsToBounds = YES;
+        iv.userInteractionEnabled = NO;
+        [btn addSubview:iv];
+        [self addSubview:btn];
+
+        btn.center = _center;
+        btn.transform = CGAffineTransformMakeScale(0.3, 0.3);
+        btn.alpha = 0;
+        [UIView animateWithDuration:0.34 delay:0.012 * i
+             usingSpringWithDamping:0.72 initialSpringVelocity:0.6
+                            options:UIViewAnimationOptionCurveEaseOut animations:^{
+            btn.center = c;
+            btn.transform = CGAffineTransformIdentity;
+            btn.alpha = 1;
+        } completion:nil];
+    }
+
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeCustom];
+    close.frame = CGRectMake(_center.x - 23, _center.y - 23, 46, 46);
+    close.backgroundColor = [UIColor colorWithWhite:0.1 alpha:0.72];
+    close.layer.cornerRadius = 23;
+    [close setTitle:@"×" forState:UIControlStateNormal];
+    [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont systemFontOfSize:24 weight:UIFontWeightMedium];
+    [close addTarget:self action:@selector(bgTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:close];
+    close.transform = CGAffineTransformMakeScale(0.4, 0.4);
+    close.alpha = 0;
+    [UIView animateWithDuration:0.3 animations:^{
+        close.transform = CGAffineTransformIdentity;
+        close.alpha = 1;
+    }];
+}
+
+- (void)bgTapped:(id)sender {
+    [self dismissQuick];
+}
+
+- (void)itemTapped:(UIButton *)btn {
+    if (btn.tag < 0 || btn.tag >= (NSInteger)self.apps.count) return;
+    JBApp *a = self.apps[btn.tag];
+    void (^pick)(JBApp *) = self.onPick;
+    [UIView animateWithDuration:0.12 animations:^{
+        btn.transform = CGAffineTransformMakeScale(1.18, 1.18);
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [self dismissQuick];
+        if (pick) pick(a);
+    });
+}
+
+- (void)dismissQuick {
+    for (UIView *v in self.subviews) {
+        if (![v isKindOfClass:[UIButton class]]) continue;
+        [UIView animateWithDuration:0.16 animations:^{
+            v.transform = CGAffineTransformMakeScale(0.4, 0.4);
+            v.alpha = 0;
+        }];
+    }
+    [UIView animateWithDuration:0.2 animations:^{ self.alpha = 0; } completion:^(BOOL f) {
+        [self removeFromSuperview];
+    }];
+}
+
+@end
+
+@implementation JBSplitUI (QuickRing)
+
+- (NSArray *)jbQuickApps {
+    NSArray *all = JBLoadApps();
+    NSMutableArray *out = [NSMutableArray array];
+    NSString *star = JBString(@"Starred", nil);
+    if (star.length) {
+        for (NSString *bid in [star componentsSeparatedByString:@","]) {
+            if (!bid.length) continue;
+            for (JBApp *a in all) {
+                if ([a.bundleId isEqualToString:bid]) { [out addObject:a]; break; }
+            }
+            if (out.count >= 8) break;
+        }
+    }
+    if (out.count < 8) {
+        for (JBApp *a in all) {
+            if ([out containsObject:a]) continue;
+            [out addObject:a];
+            if (out.count >= 8) break;
+        }
+    }
+    return out;
+}
+
+- (void)jbShowQuickRingAt:(CGPoint)p {
+    if (self.quick) {
+        [(JBQuickController *)self.quick dismissQuick];
+        self.quick = nil;
+        return;
+    }
+    if (self.panel.superview) {
+        [self.panel dismiss];
+        self.panel = nil;
+    }
+    NSArray *apps = [self jbQuickApps];
+    if (!apps.count) {
+        gsShowToast(@"没读到应用清单", 0, 2);
+        return;
+    }
+    __weak typeof(self) ws = self;
+    self.quick = [JBQuickController presentIn:self.window anchor:p apps:apps onPick:^(JBApp *a) {
+        ws.quick = nil;
+        [ws jbOpenBundle:a.bundleId];
+    }];
+}
+
+- (void)jbOpenBundle:(NSString *)bid {
+    if (!bid.length) return;
+    NSString *mode = JBString(@"DefaultMode", @"float");
+    CGSize scr = self.window.bounds.size;
+    if (scr.width < 100) scr = CGSizeMake(430, 932);
+    CGPoint spot = CGPointMake(scr.width * 0.45, scr.height * 0.35);
+    BOOL inFloat = (gsItemsByBundle[bid] != nil);
+    JBLog(@"环形菜单：%@ 模式=%@", bid, mode);
+
+    if ([mode isEqualToString:@"full"] && !inFloat) {
+        JBRemember(bid);
+        gsOpenApplication(bid);
+        return;
+    }
+    if ([mode isEqualToString:@"split"]) {
+        NSString *pending = JBPendingSplit;
+        BOOL hasFirst = pending.length && ![pending isEqualToString:bid] && gsItemsByBundle[pending] != nil;
+        if (inFloat) {
+            if (hasFirst) {
+                NSString *err = gsStartSplit(pending, bid);
+                if (err.length) gsShowToast(err, 0, 2);
+                else { JBPendingSplit = nil; gsShowToast(@"上下分屏已开", 0, 2); }
+            } else {
+                JBPendingSplit = bid;
+                gsShowToast(@"先放上半屏，再选一个应用放下半屏", 0, 2);
+            }
+            return;
+        }
+        gsOpenFloatWindow(spot, bid, ^(NSString *error) {
+            if (error.length) { gsShowToast(error, 0, 2); return; }
+            JBRemember(bid);
+            if (hasFirst) {
+                NSString *err = gsStartSplit(pending, bid);
+                if (err.length) gsShowToast(err, 0, 2);
+                else { JBPendingSplit = nil; gsShowToast(@"上下分屏已开", 0, 2); }
+            } else {
+                JBPendingSplit = bid;
+                gsShowToast(@"先放上半屏，再选一个应用放下半屏", 0, 2);
+            }
+        });
+        return;
+    }
+
+    // 悬浮小窗（默认）
+    if (inFloat) { JBRemember(bid); gsShowToast(@"已经是浮窗了", 0, 1); return; }
+    gsOpenFloatWindow(spot, bid, ^(NSString *error) {
+        if (error.length) { gsShowToast(error, 0, 2); return; }
+        JBRemember(bid);
+    });
+}
+
+@end
+
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.5.2 已注入 SpringBoard");
+        JBLog(@"constructor：季伯分屏 0.6.0 已注入 SpringBoard");
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
