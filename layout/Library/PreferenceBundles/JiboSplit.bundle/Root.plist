@@ -10,7 +10,7 @@
 			<key>footerText</key>
 			<string>点短柄＝呼出面板；从短柄往屏幕内侧滑、或在屏幕边缘轻扫＝呼出环形快捷菜单，点一个应用就按“默认模式”打开。长按短柄换左右边，拖动松手自动吸最近边。</string>
 			<key>label</key>
-			<string>季伯分屏 · 0.6.1</string>
+			<string>季伯分屏 · 0.6.2</string>
 		</dict>
 		<dict>
 			<key>cell</key>
