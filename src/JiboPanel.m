@@ -1003,6 +1003,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 @property (nonatomic) BOOL centerLoaded;
 @property (nonatomic) CGFloat dragStartY;
 @property (nonatomic) BOOL dragStartLoaded;
+@property (nonatomic) BOOL remounted;
 @property (nonatomic) BOOL sweepOpened;              // 一次手势只触发一次内扫                  // 拖动时窗口扩成整条边缘，手指滑出去也不丢触摸
 @property (nonatomic, strong) UIView *quick;      // 环形快捷菜单
 @property (nonatomic) CGFloat dragStartMidY;
@@ -1106,6 +1107,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 
     [self healHandleIfNeeded];
     [self normalizeModes];
+    [self performSelector:@selector(jbRemountHandle) withObject:nil afterDelay:2.0];
     for (NSInteger i = 1; i <= 5; i++) {
         [self performSelector:@selector(recheckHandle) withObject:nil afterDelay:(double)i];
     }
@@ -1135,7 +1137,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
     BOOL vis = (self.hotView && !self.hotView.hidden && self.hotView.superview != nil);
-    toast.text = [NSString stringWithFormat:@"季伯分屏 0.7.4 已加载\n短柄%@ %@",
+    toast.text = [NSString stringWithFormat:@"季伯分屏 0.7.5 已加载\n短柄%@ %@",
                   vis ? @"已显示" : @"未显示",
                   self.hotView ? NSStringFromCGRect(self.hotView.frame) : @"无短柄"];
     toast.numberOfLines = 3;
@@ -1234,10 +1236,10 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.7.4"]) return;
+    if ([ver isEqualToString:@"0.7.5"]) return;
     if (!JBBool(@"Enabled", YES)) { JBLog(@"自愈：启用被关掉，强制打开"); JBSetObject(@"Enabled", @YES); }
     if (!JBBool(@"ShowHandle", YES)) { JBLog(@"自愈：显示短柄被关掉，强制打开"); JBSetObject(@"ShowHandle", @YES); }
-    JBSetObject(@"JBHealVer", @"0.7.4");
+    JBSetObject(@"JBHealVer", @"0.7.5");
     [self refreshHandle];
 }
 
@@ -1427,10 +1429,26 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 }
 
 // 面板收起后立刻恢复短柄（不重建窗口，避免“消失一会再出现”）
+// 把短柄从视图树上摘下来再挂回去：视图若是在窗口还没 attach 到场景时加进去的，
+// 可能一直不参与渲染；重新 addSubview 会强制重新提交一次。
+- (void)jbRemountHandle {
+    if (!self.window || !self.hotView) return;
+    UIView *host = self.window.rootViewController.view ?: self.window;
+    UIView *hot = self.hotView;
+    [hot removeFromSuperview];
+    [host addSubview:hot];
+    [host bringSubviewToFront:hot];
+    if ([self.window isKindOfClass:[JBWindow class]]) ((JBWindow *)self.window).passthroughExcept = hot;
+    self.remounted = YES;
+    [self layoutHandle];
+    JBLog(@"短柄：已重挂到 root（防早期加视图不显示）%@", NSStringFromCGRect(hot.frame));
+}
+
 - (void)jbRestoreHandleNow {
     if (!JBBool(@"Enabled", YES) || !JBBool(@"ShowHandle", YES)) return;
     if (!self.hotView) { [self refreshHandle]; return; }
     self.hotView.hidden = NO;
+    if (!self.remounted) { [self jbRemountHandle]; return; }
     [self layoutHandle];
     JBLog(@"短柄：面板收完已归位");
 }
@@ -1447,6 +1465,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         JBLog(@"看门狗：短柄视图丢了，已重建");
         return;
     }
+    if (!self.remounted) { [self jbRemountHandle]; return; }
     if (self.hotView.hidden && JBBool(@"ShowHandle", YES) && !self.panel.superview) {
         self.hotView.hidden = NO;
         [self layoutHandle];
@@ -1823,8 +1842,8 @@ __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
         NSDateFormatter *df = [NSDateFormatter new];
         df.dateFormat = @"MM-dd HH:mm:ss";
-        JBLog(@"constructor：季伯分屏 0.7.4 已注入 SpringBoard @%@", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.7.4");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBLog(@"constructor：季伯分屏 0.7.5 已注入 SpringBoard @%@", [df stringFromDate:[NSDate date]]);
+        JBSetObject(@"JBVer", @"0.7.5");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
