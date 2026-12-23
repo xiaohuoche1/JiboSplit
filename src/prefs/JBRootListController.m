@@ -150,7 +150,7 @@ static NSString *JBDiagText(void) {
     [out appendFormat:@"桌面侧报告：版本=%@ 启动=%@ pid=%@\n加载文件=%@\n\n",
      ver ?: @"（还没注入过）", boot ?: @"?", pidv ?: @"?", dpath ?: @"?"];
     for (NSString *d in JBCandidateDirs()) {
-        NSString *f = [d stringByAppendingPathComponent:@"JiboSplit.dylib"];
+        NSString *f = [d stringByAppendingPathComponent:@"JiboSplitCore.dylib"];
         NSDictionary *a = [fm attributesOfItemAtPath:f error:NULL];
         BOOL exists = (a != nil);
         BOOL canWrite = [fm isWritableFileAtPath:d];
@@ -174,7 +174,7 @@ static NSString *JBRepairInject(void) {
     NSString *bestPath = nil;
     NSDate *bestDate = nil;
     for (NSString *d in JBCandidateDirs()) {
-        NSString *f = [d stringByAppendingPathComponent:@"JiboSplit.dylib"];
+        NSString *f = [d stringByAppendingPathComponent:@"JiboSplitCore.dylib"];
         NSDictionary *a = [fm attributesOfItemAtPath:f error:NULL];
         if (!a) continue;
         NSDate *m = a[NSFileModificationDate];
@@ -184,7 +184,7 @@ static NSString *JBRepairInject(void) {
         }
     }
     if (!bestPath) {
-        [out appendString:@"哪都找不到 JiboSplit.dylib，请先在 Sileo 里重新安装本插件。"];
+        [out appendString:@"哪都找不到 JiboSplitCore.dylib，请先在 Sileo 里重新安装本插件。"];
         return out;
     }
     NSData *data = [NSData dataWithContentsOfFile:bestPath];
@@ -199,7 +199,7 @@ static NSString *JBRepairInject(void) {
         if (![fm fileExistsAtPath:d isDirectory:&isDir] || !isDir) {
             [fm createDirectoryAtPath:d withIntermediateDirectories:YES attributes:nil error:NULL];
         }
-        NSString *f = [d stringByAppendingPathComponent:@"JiboSplit.dylib"];
+        NSString *f = [d stringByAppendingPathComponent:@"JiboSplitCore.dylib"];
         NSError *err = nil;
         BOOL ok = [data writeToFile:f options:NSDataWritingAtomic error:&err];
         if (ok) {
@@ -398,7 +398,7 @@ static NSString *JBString(NSString *key, NSString *def) {
     } else {
         [bits addObject:@"桌面侧dylib=没记录（桌面侧没跑过 0.7.7+）"];
     }
-    // 扫一遍所有可能的注入目录：本机很可能还留着一份旧的 JiboSplit.dylib 被优先进
+    // 扫一遍所有可能的注入目录：本机很可能还留着一份旧的 JiboSplitCore.dylib 被优先进
     NSArray *dirs = @[@"/var/jb/Library/MobileSubstrate/DynamicLibraries",
                       @"/var/jb/usr/lib/TweakInject",
                       @"/Library/MobileSubstrate/DynamicLibraries",

@@ -16,7 +16,7 @@ SRC=""
 for d in "$JBROOT/Library/MobileSubstrate/DynamicLibraries" \
          /var/jb/Library/MobileSubstrate/DynamicLibraries \
          /Library/MobileSubstrate/DynamicLibraries ; do
-    if [ -f "$d/JiboSplit.dylib" ]; then SRC="$d"; break; fi
+    if [ -f "$d/JiboSplitCore.dylib" ]; then SRC="$d"; break; fi
 done
 
 DIRS="/Library/MobileSubstrate/DynamicLibraries /usr/lib/TweakInject /Library/TweakInject /var/jb/Library/MobileSubstrate/DynamicLibraries /var/jb/usr/lib/TweakInject"
@@ -26,17 +26,17 @@ DIRS="/Library/MobileSubstrate/DynamicLibraries /usr/lib/TweakInject /Library/Tw
 echo "===== postinst 季伯分屏 0.7.31 $(date) ====="
 echo "jbroot：${JBROOT:-未发现}"
 echo "源目录：${SRC:-没找到刚解包的 dylib（注入目录未改动）}"
-[ -n "$SRC" ] && echo "源文件：$(ls -l "$SRC/JiboSplit.dylib" 2>/dev/null | awk '{print $5}') 字节"
+[ -n "$SRC" ] && echo "源文件：$(ls -l "$SRC/JiboSplitCore.dylib" 2>/dev/null | awk '{print $5}') 字节"
 
 if [ -n "$SRC" ]; then
     for d in $DIRS; do
         [ -d "$d" ] || mkdir -p "$d" 2>/dev/null
         [ -d "$d" ] || continue
         [ "$d" = "$SRC" ] && continue
-        if cp -f "$SRC/JiboSplit.dylib" "$d/JiboSplit.dylib" 2>/dev/null; then
-            echo "已写入 $d/JiboSplit.dylib $(ls -l "$d/JiboSplit.dylib" 2>/dev/null | awk '{print $5}') 字节"
+        if cp -f "$SRC/JiboSplitCore.dylib" "$d/JiboSplitCore.dylib" 2>/dev/null; then
+            echo "已写入 $d/JiboSplitCore.dylib $(ls -l "$d/JiboSplitCore.dylib" 2>/dev/null | awk '{print $5}') 字节"
         fi
-        [ -f "$SRC/JiboSplit.plist" ] && cp -f "$SRC/JiboSplit.plist" "$d/JiboSplit.plist" 2>/dev/null
+        [ -f "$SRC/JiboSplitCore.plist" ] && cp -f "$SRC/JiboSplitCore.plist" "$d/JiboSplitCore.plist" 2>/dev/null
         if [ -f "$d/JiboSplitProbe.dylib" ] && [ -f "$SRC/JiboSplitProbe.dylib" ]; then
             cp -f "$SRC/JiboSplitProbe.dylib" "$d/JiboSplitProbe.dylib" 2>/dev/null && echo "已写入 $d/JiboSplitProbe.dylib"
         fi
@@ -44,10 +44,10 @@ if [ -n "$SRC" ]; then
 fi
 
 for d in $DIRS; do
-    [ -f "$d/JiboSplit.dylib" ] || continue
-    chmod 755 "$d/JiboSplit.dylib" 2>/dev/null
+    [ -f "$d/JiboSplitCore.dylib" ] || continue
+    chmod 755 "$d/JiboSplitCore.dylib" 2>/dev/null
     [ -f "$d/JiboSplitProbe.dylib" ] && chmod 755 "$d/JiboSplitProbe.dylib" 2>/dev/null
-    [ -f "$d/JiboSplit.plist" ] && chmod 644 "$d/JiboSplit.plist" 2>/dev/null
+    [ -f "$d/JiboSplitCore.plist" ] && chmod 644 "$d/JiboSplitCore.plist" 2>/dev/null
     [ -f "$d/JiboSplitProbe.plist" ] && chmod 644 "$d/JiboSplitProbe.plist" 2>/dev/null
 done
 echo "未自动注销，装完拨设置页「重启桌面」或用终端 killall -9 SpringBoard"
