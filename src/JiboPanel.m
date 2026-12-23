@@ -724,6 +724,9 @@ static void JBOpenFullscreen(NSString *bid) {
     // 0.8.20：这个 App 手上没有窗口，只能等系统把它拉起来（冷启动 1～3 秒）。
     // 先把整屏盖布盖上——用户看到的是“已经全屏了”，启动在盖布后面进行。
     if (pid <= 1) gsShowLaunchCover(bid);
+    // 0.8.21：走 SpringBoard 自己的启动接口（SBSLaunchApplicationWithIdentifier），
+    // 也就是点桌面图标时走的那条路——系统会立刻把 App 的启动快照铺满屏，观感跟点图标一致。
+    JBLaunchViaSBS(bid);
     // 0.8.6：异步拉起/前置，立刻返回，不再阻塞主线程。
     gsOpenApplication(bid);
     JBLog(@"全屏打开 %@ 进程=%d 发令耗时=%.1fms 盖布=%d", bid, pid,
@@ -2318,14 +2321,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.20 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.21 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.20");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.21");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

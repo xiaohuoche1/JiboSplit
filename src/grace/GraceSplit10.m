@@ -476,6 +476,29 @@ void gsHideLaunchCover(NSString *bundleId) {
     gsLog(@"启动盖布 %@ 撤掉", bundleId ?: @"?");
 }
 
+// 盖布优先用我们存的旧截图（分屏快照），没有再用图标——这样看起来更像“App 已经开了”
+static UIImage *gsCoverSnapshotForBundle(NSString *bundleId) {
+    if (!bundleId.length) return nil;
+    NSString *dir = @"/var/mobile/Library/Caches/hxs-split-groups";
+    NSArray *names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL];
+    if (!names.count) return nil;
+    NSString *best = nil;
+    NSDate *bestDate = nil;
+    for (NSString *name in names) {
+        if ([name hasSuffix:@".plist"]) continue;
+        if ([name rangeOfString:bundleId].location == NSNotFound) continue;
+        NSString *path = [dir stringByAppendingPathComponent:name];
+        NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL];
+        NSDate *date = attrs[NSFileModificationDate];
+        if (!bestDate || [date compare:bestDate] == NSOrderedDescending) {
+            bestDate = date;
+            best = path;
+        }
+    }
+    if (!best) return nil;
+    return [UIImage imageWithContentsOfFile:best];
+}
+
 void gsShowLaunchCover(NSString *bundleId) {
     if (!bundleId.length) return;
     if (gsCoverWindow && [gsCoverBundle isEqualToString:bundleId]) return;
@@ -487,6 +510,16 @@ void gsShowLaunchCover(NSString *bundleId) {
     window.rootViewController = host;
     UIView *root = host.view;
     root.backgroundColor = [UIColor systemBackgroundColor];
+
+    UIImage *snapshot = gsCoverSnapshotForBundle(bundleId);
+    if (snapshot) {
+        UIImageView *shotView = [[UIImageView alloc] initWithImage:snapshot];
+        shotView.contentMode = UIViewContentModeScaleAspectFill;
+        shotView.clipsToBounds = YES;
+        shotView.frame = root.bounds;
+        shotView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [root addSubview:shotView];
+    }
 
     UIImage *icon = gsAppIcon(bundleId);
     UIImageView *iconView = [[UIImageView alloc] initWithImage:icon];
@@ -502,6 +535,7 @@ void gsShowLaunchCover(NSString *bundleId) {
                                 UIViewAutoresizingFlexibleRightMargin |
                                 UIViewAutoresizingFlexibleTopMargin |
                                 UIViewAutoresizingFlexibleBottomMargin;
+    iconView.hidden = (snapshot != nil);
     [root addSubview:iconView];
 
     NSString *name = nil;
@@ -523,6 +557,7 @@ void gsShowLaunchCover(NSString *bundleId) {
     label.autoresizingMask = UIViewAutoresizingFlexibleWidth |
                              UIViewAutoresizingFlexibleTopMargin |
                              UIViewAutoresizingFlexibleBottomMargin;
+    label.hidden = (snapshot != nil);
     [root addSubview:label];
 
     window.alpha = 0;
