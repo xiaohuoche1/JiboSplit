@@ -628,18 +628,40 @@ static void JBLaunchViaSBS(NSString *bid) {
     }
 }
 
-// 0.7.32：以前 0.25 秒、1.0 秒各重发一次启动请求 —— 冷启动过程中再发一次，
-// 系统会把它当成「重新启动」打断上一轮，于是画面迟迟不上屏，体感就是卡好几秒。
-// 现在冷启动只发一次，之后只「看进程」：进程一出现就补一次前置，不再重发启动。
+// 0.8.2：全屏打开要更快。上一版虽然只发一次启动，但每 0.15 秒都用
+// JBPidForBundle 去枚举「所有应用」查 pid —— allApplications 在应用多的时候单次要几十毫秒，
+// 十几次连打就把主线程堵住，表现就是点了之后卡一阵才弹出。
+// 现在改成按 bundleId 直接取那一个应用对象（字典查找，微秒级），且只探 5 次（0.15→0.75 秒）。
+static int JBPidForBundleFast(NSString *bid) {
+    if (!bid.length) return 0;
+    @try {
+        Class c = NSClassFromString(@"SBApplicationController");
+        if (!c) return 0;
+        id ctrl = ((id (*)(id, SEL))objc_msgSend)(c, @selector(sharedInstance));
+        if (![ctrl respondsToSelector:@selector(applicationWithBundleIdentifier:)]) return 0;
+        id app = ((id (*)(id, SEL, id))objc_msgSend)(ctrl,
+                    @selector(applicationWithBundleIdentifier:), bid);
+        if (!app) return 0;
+        if ([app respondsToSelector:@selector(processState)]) {
+            id ps = ((id (*)(id, SEL))objc_msgSend)(app, @selector(processState));
+            if (ps && [ps respondsToSelector:@selector(pid)])
+                return ((int (*)(id, SEL))objc_msgSend)(ps, @selector(pid));
+        }
+        return 1;          // 对象在就当成进程在，不再多问
+    } @catch (NSException *e) {
+    }
+    return 0;
+}
+
 static void JBWatchLaunch(NSString *bid, int left) {
     if (!bid.length || left <= 0) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        if (JBPidForBundle(bid) > 0) {
+        if (JBPidForBundleFast(bid) > 0) {
             gsActivateApp(bid);        // 进程起来了：补一次前置，然后收工
             return;
         }
-        if (left == 12) gsOpenApplication(bid);   // 0.45 秒仍无进程：兜底发一次启动
+        if (left == 5) gsOpenApplication(bid);   // 0.6 秒仍无进程：兜底发一次启动
         JBWatchLaunch(bid, left - 1);
     });
 }
@@ -651,9 +673,11 @@ static void JBOpenFullscreen(NSString *bid) {
         @try { gsCloseBundle(bid); } @catch (NSException *e) {}
     }
     JBRemember(bid);
+    int pid = JBPidForBundleFast(bid);
+    JBLog(@"全屏打开 %@ 进程=%d", bid, pid);
     // SpringBoard 自己的激活接口一条路走到底：进程在跑就是前置，没在跑就是拉起。
     gsActivateApp(bid);
-    JBWatchLaunch(bid, 14);
+    JBWatchLaunch(bid, 5);
 }
 
 static NSString *JBPendingSplit = nil;   // 上下分屏：等着配对的第一个应用
@@ -2095,14 +2119,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.1 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.2 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.1");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.2");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

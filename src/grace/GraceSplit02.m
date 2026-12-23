@@ -1298,11 +1298,13 @@ void gsBuildFloatWindow(CGPoint spot, _G573996df *item) {
     NSString *bundleId = item.bundleId;
     _G61912705 *focusTarget = [_G61912705 new];
     focusTarget.block = ^{
-        // 全屏：先关掉浮窗，再按正常方式整屏打开这个 App
+        // 全屏（0.8.2）：浮窗里的 App 进程本来就在跑，先收浮窗再直接 activate，
+        // 不用再走一遍 LS 冷启动（那条以前要等几百毫秒，体感就是“点了卡一阵”）。
         gsCloseBundle(bundleId);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
+        gsActivateApp(bundleId);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
-                           gsOpenApplication(bundleId);
+                           if (!gsAppIsForeground(bundleId)) gsOpenApplication(bundleId);
                        });
     };
     _G61912705 *closeTarget = [_G61912705 new];

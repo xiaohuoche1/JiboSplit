@@ -117,9 +117,10 @@ void gsSplitTick(void) {
         NSString *saved = gsSplitClipIdForPair(key);
         BOOL splitAlive = NO;
         if (!saved) {
-            if (gsSplitHostActive) {
-                gsSplitHostActive = NO;
-            }
+            // 0.8.2：不再创建主屏幕「A | B」webclip 之后，这一支以前会把 gsSplitHostActive
+            // 强行置 NO，于是下面「1.5 秒没宿主就收掉」的逻辑会在一两秒后把分屏自动拆掉
+            //（表现：上下分屏过一会儿自己退出了）。没有剪辑时直接跳过这套判断，
+            // 保持 gsSyncSplitWebClip 里标好的“已同步/存活”。
         } else if ([gsForegroundWebClipId() isEqualToString:saved]) {
             splitAlive = YES;
             if (!gsSplitHostActive) {
