@@ -319,6 +319,9 @@ void gsCloseBundle(NSString *bundleId);
 // 0.8.13：浮窗/分屏 → 全屏的统一快路径：先把 App 交回系统前台，再瞬间撤掉我们的窗口
 void gsHandOffToFullscreen(NSString *bundleId);
 void gsHandOffSplitToFullscreen(NSString *bundleId);
+BOOL gsIsDirectFullscreen(NSString *bundleId);
+void gsToggleDirectFullscreen(NSString *bundleId);
+void gsExitDirectFullscreen(void);
 void gsCloseItem(_G573996df *item, BOOL background);
 void gsCloseItemForBundle(NSString *bundleId);
 void gsCloseScreen(NSString *bundleId);
@@ -923,6 +926,10 @@ extern BOOL gsLandscapeIslandApplied;
 extern BOOL gsSplitFlashing;
 // 0.8.17：正在移交全屏的那一块，布局回调要跳过它，否则会被弹回小窗
 extern _G573996df *gsHandOffItem;
+// 0.8.19：直接全屏——不交给系统，我们自己的窗口一直铺满，直到用户再点一次
+extern NSString *gsFullscreenBundle;
+extern double gsFullscreenSavedScale;
+extern CGPoint gsFullscreenSavedSpot;
 extern NSString * gsRecordedPairKey;
 extern double gsRecordedPairAt;
 extern NSInteger gsSplitMiniRole;

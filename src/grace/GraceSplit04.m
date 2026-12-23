@@ -1343,9 +1343,8 @@ void gsLayoutSplitMenu(_G573996df *item, double width, double height) {
             [UIColor colorWithRed:1 green:0.37 blue:0.34 alpha:1];
         [toolbar addSubview:closeButton];
         UIButton *fullscreenButton = gsSplitMenuButton(nil, @"全屏", makeTarget(^{
-            // 0.8.16：统一走 gsHandOffSplitToFullscreen —— 先异步拉起目标 App，
-            // 等它真到前台再收屏，中间不出现空白，观感就是立刻全屏。
-            gsHandOffSplitToFullscreen(bundleId);
+            // 0.8.19：直接全屏——目标那半当帧铺满整屏，另一半当帧收走，不交回系统
+            gsToggleDirectFullscreen(bundleId);
         }));
         fullscreenButton.tintColor =
             [UIColor colorWithRed:0.16 green:0.79 blue:0.25 alpha:1];

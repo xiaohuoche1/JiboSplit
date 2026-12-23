@@ -379,114 +379,89 @@ static void gsFillItemToScreen(_G573996df *item) {
     [CATransaction flush];
 }
 
-static void gsHandOffFinish(NSString *bundleId, _G573996df *item, NSArray *extra, BOOL fg, NSInteger left) {
-    if (item && item.window) {
-        [UIView animateWithDuration:0.12 animations:^{
-            item.window.alpha = 0;
-        } completion:^(BOOL finished) {
-            item.window.hidden = YES;
-        }];
-    }
-    if (item) {
-        gsCloseItem(item, NO);
-    }
-    for (NSString *bundleId2 in extra) {
-        if (bundleId2.length) {
-            _G573996df *other = gsItemsByBundle[bundleId2];
-            if (other && other != item) {
-                other.window.hidden = YES;
-                gsCloseItem(other, NO);
-            }
-        }
-    }
-    if (gsHandOffItem == item) {
+// 0.8.19：直接全屏。不再“拉系统 → 轮询前台 → 淡出移交”，就我们自己一直顶着：
+// 点全屏当帧把窗口拉到 1:1 整屏并把控件全摘掉，之后不再动它；
+// 再点一次（或关闭）就还原成小窗。没有黑屏、没有等待、没有移交，天然是 0 延迟。
+BOOL gsIsDirectFullscreen(NSString *bundleId) {
+    return bundleId.length && gsFullscreenBundle &&
+           [gsFullscreenBundle isEqualToString:bundleId];
+}
+
+void gsExitDirectFullscreen(void) {
+    NSString *bundleId = gsFullscreenBundle;
+    gsFullscreenBundle = nil;
+    _G573996df *item = bundleId.length ? gsItemsByBundle[bundleId] : nil;
+    if (gsHandOffItem && (!item || gsHandOffItem == item)) {
         gsHandOffItem = nil;
     }
-    gsLog(@"移交全屏 %@ 完成（到前台=%d 剩余轮=%ld）", bundleId, fg, (long)left);
-}
-
-static void gsHandOffPoll(NSString *bundleId, _G573996df *item, NSArray *extra, NSInteger left) {
-    BOOL fg = gsAppIsForeground(bundleId);
-    if (fg || left <= 0) {
-        gsHandOffFinish(bundleId, item, extra, fg, left);
-        return;
+    if (!item) return;
+    double scale = gsFullscreenSavedScale > 0 ? gsFullscreenSavedScale : gsPrefFloatScale;
+    CGPoint spot = gsFullscreenSavedSpot;
+    if (spot.x <= 0.001 || spot.y <= 0.001) {
+        spot = CGPointMake(0.5, 0.32);
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        gsHandOffPoll(bundleId, item, extra, left - 1);
-    });
+    item.wantScale = scale;
+    item.spot = spot;
+    gsLayoutFloatWindow(item);          // 圆角、阴影、四键条一起回来
+    gsSetControlsVisible(item, NO);
+    gsLog(@"退出全屏 %@ → 小窗 scale=%.2f", bundleId, item.scale);
 }
 
-// 发令：LaunchServices 异步拉起（立即返回，不占主线程）。0.25 秒还没动静就再用
-// FrontBoard 的 activateApplication: 补一脚——有些 App 收到 LS 请求只会“亮个图标”，
-// 不会把已经在我们窗口里的场景抬到真前台。
-static void gsHandOffKick(NSString *bundleId, NSInteger round) {
-    if (!bundleId.length || round > 3) return;
-    if (gsAppIsForeground(bundleId)) return;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        if (gsAppIsForeground(bundleId)) return;
-        gsActivateApp(bundleId);
-        gsLog(@"移交全屏 %@ 补激活 第%ld次", bundleId, (long)round);
-        gsHandOffKick(bundleId, round + 1);
-    });
-}
-
-void gsHandOffToFullscreen(NSString *bundleId) {
+void gsEnterDirectFullscreen(NSString *bundleId) {
     if (!bundleId.length) return;
     _G573996df *item = gsItemsByBundle[bundleId];
-    CFTimeInterval h0 = CACurrentMediaTime();
-    if (item) {
-        // 先把画面铺满（一帧内完成，没有动画、没有空白）
-        gsHandOffItem = item;
-        gsFillItemToScreen(item);
+    if (!item) {
+        // 手上没有它的窗口（App 没被我们开过），这才需要真的拉起一次
+        gsOpenApplication(bundleId);
+        gsLog(@"全屏打开 %@（无窗口，走系统拉起）", bundleId);
+        return;
     }
-    gsOpenApplication(bundleId);
-    gsLog(@"移交全屏 %@ 铺满+发令用时=%.1fms 有我们窗口=%d", bundleId,
-          (CACurrentMediaTime() - h0) * 1000.0, (int)(item != nil));
-    if (!item) return;
-    gsHandOffKick(bundleId, 1);
-    gsHandOffPoll(bundleId, item, nil, 40);
+    CFTimeInterval h0 = CACurrentMediaTime();
+    // 分屏里点全屏：另一半当帧收走，分屏状态一并清掉
+    if (gsSplitTopBundleId || gsSplitBottomBundleId) {
+        NSString *other = [bundleId isEqualToString:gsSplitTopBundleId]
+                              ? gsSplitBottomBundleId : gsSplitTopBundleId;
+        _G573996df *partner = other.length ? gsItemsByBundle[other] : nil;
+        gsSplitFlashing = YES;
+        gsSetSplitMenuMode(gsSplitItem(1), NO);
+        gsSetSplitMenuMode(gsSplitItem(2), NO);
+        gsSetSplitButtonsVisible(NO);
+        gsClearSplitOverlays();
+        if (partner) {
+            partner.splitRole = 0;
+            partner.window.hidden = YES;
+        }
+        gsClearSplitState();
+        gsSplitHostActive = NO;
+        gsSplitFlashing = NO;
+    }
+    if (!gsFullscreenBundle) {
+        gsFullscreenSavedScale = item.wantScale > 0 ? item.wantScale : gsPrefFloatScale;
+        gsFullscreenSavedSpot = item.spot;
+    }
+    gsFullscreenBundle = [bundleId copy];
+    item.splitRole = 0;
+    gsUpdateSceneSettings(item);
+    gsHandOffItem = item;               // 让布局回调别把它弹回小窗
+    gsFillItemToScreen(item);
+    gsLog(@"全屏 %@ 铺满用时=%.1fms", bundleId, (CACurrentMediaTime() - h0) * 1000.0);
+}
+
+void gsToggleDirectFullscreen(NSString *bundleId) {
+    if (gsIsDirectFullscreen(bundleId)) {
+        gsExitDirectFullscreen();
+        return;
+    }
+    gsEnterDirectFullscreen(bundleId);
+}
+
+// 老入口继续保留，内部改走直接全屏
+void gsHandOffToFullscreen(NSString *bundleId) {
+    gsEnterDirectFullscreen(bundleId);
 }
 
 void gsHandOffSplitToFullscreen(NSString *bundleId) {
-    if (!bundleId.length) return;
-    if (gsSplitGestureArmed || gsSplitTopBundleId == nil || gsSplitBottomBundleId == nil) {
-        gsHandOffToFullscreen(bundleId);
-        return;
-    }
-    NSString *other = [bundleId isEqualToString:gsSplitTopBundleId]
-                          ? gsSplitBottomBundleId : gsSplitTopBundleId;
-    _G573996df *item = gsItemsByBundle[bundleId];
-    _G573996df *partner = other.length ? gsItemsByBundle[other] : nil;
-    CFTimeInterval h0 = CACurrentMediaTime();
-    // 立刻：目标那半铺满整屏，另一半瞬间收走，分隔条/菜单条一起消失
-    gsSplitFlashing = YES;
-    gsSetSplitMenuMode(gsSplitItem(1), NO);
-    gsSetSplitMenuMode(gsSplitItem(2), NO);
-    gsSetSplitButtonsVisible(NO);
-    gsClearSplitOverlays();
-    gsClearSplitState();
-    gsSplitHostActive = NO;
-    if (partner) {
-        partner.splitRole = 0;
-        partner.window.hidden = YES;
-    }
-    if (item) {
-        item.splitRole = 0;
-        gsUpdateSceneSettings(item);
-        gsHandOffItem = item;
-        gsFillItemToScreen(item);
-    }
-    gsSplitFlashing = NO;
-    gsOpenApplication(bundleId);
-    gsLog(@"分屏转全屏 %@ 铺满+发令用时=%.1fms 另一半=%@", bundleId,
-          (CACurrentMediaTime() - h0) * 1000.0, other ?: @"无");
-    if (!item) return;
-    NSMutableArray *extra = [NSMutableArray array];
-    if (other.length) [extra addObject:other];
-    gsHandOffKick(bundleId, 1);
-    gsHandOffPoll(bundleId, item, extra, 40);
+    gsEnterDirectFullscreen(bundleId);
 }
 
 void gsMinimizeBundle(NSString *bundleId) {

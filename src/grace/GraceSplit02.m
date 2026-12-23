@@ -1302,8 +1302,8 @@ void gsBuildFloatWindow(CGPoint spot, _G573996df *item) {
     NSString *bundleId = item.bundleId;
     _G61912705 *focusTarget = [_G61912705 new];
     focusTarget.block = ^{
-        // 全屏（0.8.13）：统一走快路径——先还前台，再瞬间撤浮窗，不压后台、不播动画。
-        gsHandOffToFullscreen(bundleId);
+        // 0.8.19：直接全屏——当帧把这扇窗口铺满整屏，再点一次收回小窗
+        gsToggleDirectFullscreen(bundleId);
     };
     _G61912705 *closeTarget = [_G61912705 new];
     closeTarget.block = ^{

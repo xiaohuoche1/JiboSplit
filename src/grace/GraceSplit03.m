@@ -591,6 +591,13 @@ void gsCloseItemForBundle(NSString *bundleId) {
 }
 
 void gsCloseItem(_G573996df *item, BOOL background) {
+    if (item.bundleId.length && gsFullscreenBundle &&
+        [gsFullscreenBundle isEqualToString:item.bundleId]) {
+        gsFullscreenBundle = nil;
+        if (gsHandOffItem == item) {
+            gsHandOffItem = nil;
+        }
+    }
     if (item.splitRole != 0) {
         gsTeardownSplit(!gsSplitGestureArmed);
     }
