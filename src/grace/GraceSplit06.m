@@ -946,11 +946,6 @@ NSString *gsStartSplit(NSString *top, NSString *bottom) {
             NSInteger role = gsSplitMiniRole != focused ? focused : (focused ^ 3);
             gsCloseSplitPartner(gsSplitItem(role).bundleId);
         };
-        _G61912705 *saveTarget = [_G61912705 new];
-        saveTarget.block = ^{
-            gsSetSplitButtonsVisible(NO);
-            gsSaveSplitToHome(gsSplitTopBundleId, gsSplitBottomBundleId);
-        };
         _G61912705 *tapTarget = [_G61912705 new];
         tapTarget.block = ^{
             gsSetSplitButtonsVisible(gsBar.buttons.hidden);
@@ -1041,10 +1036,11 @@ NSString *gsStartSplit(NSString *top, NSString *bottom) {
             initWithTarget:panTarget action:@selector(fire:)]];
         [root addGestureRecognizer:[[UITapGestureRecognizer alloc]
             initWithTarget:tapTarget action:@selector(fire:)]];
+        // 0.8.9：按作者要求去掉第三个「添加」按钮（保存到主屏幕那套已不用），
+        // 分隔条上只保留「关闭 / 换位」两颗，胶囊靠栈居中，不会再空出位置。
         UIStackView *buttons = [[UIStackView alloc] initWithArrangedSubviews:@[
             gsSplitBarButton(nil, @"关闭", closeTarget),
             gsSplitBarButton(nil, @"换位", swapTarget),
-            gsSplitBarButton(nil, @"添加", saveTarget),
         ]];
         [(UIButton *)buttons.arrangedSubviews[0]
             setTitleColor:[UIColor colorWithRed:1 green:0.37 blue:0.34 alpha:1]
@@ -1059,7 +1055,7 @@ NSString *gsStartSplit(NSString *top, NSString *bottom) {
             [buttons.centerYAnchor constraintEqualToAnchor:root.centerYAnchor],
         ]];
         bar.buttons = buttons;
-        bar.targets = @[swapTarget, saveTarget, closeTarget, tapTarget, panTarget];
+        bar.targets = @[swapTarget, closeTarget, tapTarget, panTarget];
         __weak _G91a3b30d *weakBar = bar;
         UIColor * (^pillColor)(BOOL) = ^UIColor *(BOOL pressed) {
             if (!pressed) {
