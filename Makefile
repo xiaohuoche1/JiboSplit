@@ -32,3 +32,14 @@ before-package::
 	[ -f tools/pac.py ] && python3 tools/pac.py $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplitCore.dylib || true
 	$(TARGET_CODESIGN) -S $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplitCore.dylib
 	$(TARGET_CODESIGN) -S $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplitProbe.dylib
+	@# 0.8.5：随包在设置包目录里带一份 dylib + plist 当保底源。
+	@# 实测这台隐根机上 dpkg 收包时 Library/MobileSubstrate 那份没有落进 chroot，
+	@# postinst 找不到源文件就一直留着旧 dylib；而 PreferenceBundle 目录一定写得进去。
+	@if [ -d $(THEOS_STAGING_DIR)/Library/PreferenceBundles/JiboSplit.bundle ]; then \
+	  cp -f $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplitCore.dylib \
+	        $(THEOS_STAGING_DIR)/Library/PreferenceBundles/JiboSplit.bundle/JiboSplitCore.dylib; \
+	  cp -f $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplitCore.plist \
+	        $(THEOS_STAGING_DIR)/Library/PreferenceBundles/JiboSplit.bundle/JiboSplitCore.plist; \
+	  chmod 644 $(THEOS_STAGING_DIR)/Library/PreferenceBundles/JiboSplit.bundle/JiboSplitCore.dylib; \
+	  chmod 644 $(THEOS_STAGING_DIR)/Library/PreferenceBundles/JiboSplit.bundle/JiboSplitCore.plist; \
+	fi
