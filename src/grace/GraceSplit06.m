@@ -942,9 +942,17 @@ NSString *gsStartSplit(NSString *top, NSString *bottom) {
         _G61912705 *closeTarget = [_G61912705 new];
         closeTarget.block = ^{
             if (gsSplitTopBundleId == nil || gsSplitBottomBundleId == nil || gsSplitGestureArmed) return;
-            NSInteger focused = gsFocusedSplitRole == 2 ? 2 : 1;
-            NSInteger role = gsSplitMiniRole != focused ? focused : (focused ^ 3);
-            gsCloseSplitPartner(gsSplitItem(role).bundleId);
+            // 0.8.10：「关闭」= 上下分屏整体关掉（上下两半的窗口都收，回到桌面），
+            // 不再像以前那样只收掉没焦点的那一半、把另一半顶成全屏。
+            NSString *topId = gsSplitTopBundleId;
+            NSString *bottomId = gsSplitBottomBundleId;
+            gsAnimateSplitClose(topId, ^{
+                gsSplitFlashing = YES;
+                gsTeardownSplit(NO);
+                gsSplitFlashing = NO;
+                gsCloseItemForBundle(topId);
+                gsCloseItemForBundle(bottomId);
+            });
         };
         _G61912705 *tapTarget = [_G61912705 new];
         tapTarget.block = ^{

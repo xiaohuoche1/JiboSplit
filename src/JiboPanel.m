@@ -167,7 +167,10 @@ static NSArray *JBLoadApps(void) {
 @property (nonatomic, strong) UILabel *hint;
 @property (nonatomic, weak) UIWindow *keyRestore;
 @property (nonatomic, copy) void (^onDismiss)(void);
-@property (nonatomic, copy) NSString *splitFirst;   // 上下分屏：已选中的第一个 App（等第二个）   // 面板收完立刻让短柄回来，别等看门狗
+@property (nonatomic, copy) NSString *splitFirst;   // 上下分屏：已选中的第一个 App（等第二个）
+@property (nonatomic) CGRect cardFrame0;                 // 0.8.10：卡片原始框，键盘收起时还原
+@property (nonatomic) BOOL cardLifted;                   // 0.8.10：卡片是否已被键盘顶起来
+// 面板收完立刻让短柄回来，别等看门狗
 @end
 
 @implementation JBPanel
@@ -210,6 +213,18 @@ static NSArray *JBLoadApps(void) {
     card.clipsToBounds = YES;
     [self addSubview:card];
     self.card = card;
+    self.cardFrame0 = card.frame;
+    // 0.8.10：面板里搜出键盘一直不显示，是因为这个窗口挂在 StatusBar+3（1003），
+    // SpringBoard 自己的键盘窗口级别更低，被这张不透明卡片整块盖住了（QA1813 里说的
+    // “keyboard covered by a higher-level window”）。这里听键盘通知：
+    // ① 把卡片抬到键盘上方，② 日志打出键盘窗口的类名/级别/坐标，便于确认。
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self selector:@selector(jbKeyboardChanged:)
+               name:UIKeyboardWillChangeFrameNotification object:nil];
+    [nc addObserver:self selector:@selector(jbKeyboardChanged:)
+               name:UIKeyboardWillShowNotification object:nil];
+    [nc addObserver:self selector:@selector(jbKeyboardHide:)
+               name:UIKeyboardWillHideNotification object:nil];
 
     // 顶部小横条
     UIView *grab = [[UIView alloc] initWithFrame:CGRectMake((w - 40) / 2, 8, 40, 4)];
@@ -1030,6 +1045,50 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
     self.list.frame = CGRectMake(0, listY, w, h - listY - 30);
     self.hint.hidden = s;
     [self buildRows];
+}
+
+- (void)jbKeyboardChanged:(NSNotification *)note {
+    if (!self.searchShown) return;
+    CGRect end = CGRectZero;
+    id v = note.userInfo[UIKeyboardFrameEndUserInfoKey];
+    if ([v isKindOfClass:[NSValue class]]) end = [v CGRectValue];
+    if (CGRectIsEmpty(end)) return;
+    CGRect kb = [self convertRect:end fromView:nil];
+    CGFloat overlap = CGRectGetMaxY(self.bounds) - CGRectGetMinY(kb);
+    NSMutableString *info = [NSMutableString string];
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        NSString *cls = NSStringFromClass([w class]);
+        if ([cls rangeOfString:@"Keyboard" options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
+        [info appendFormat:@"%@(级别=%.0f 隐藏=%d) ", cls, (double)w.windowLevel, w.hidden];
+    }
+    JBLog(@"键盘：%@ 卡片底=%.0f 重叠=%.0f 键盘窗=%@",
+          NSStringFromCGRect(kb), CGRectGetMaxY(self.card.frame), overlap,
+          info.length ? info : @"没找到");
+    [self jbLiftCardForKeyboard:(overlap > 40 ? CGRectGetMinY(kb) : 0)];
+}
+
+- (void)jbKeyboardHide:(NSNotification *)note {
+    if (!self.cardLifted) return;
+    JBLog(@"键盘：收起，卡片还原");
+    [self jbLiftCardForKeyboard:0];
+}
+
+- (void)jbLiftCardForKeyboard:(CGFloat)keyboardTop {
+    BOOL need = keyboardTop > 200;
+    if (need == self.cardLifted) {
+        if (!need) return;
+    }
+    CGRect f = self.cardFrame0;
+    if (need) {
+        CGFloat bottom = keyboardTop - 8;
+        f.size.height = MAX(300, bottom - f.origin.y);
+    }
+    self.cardLifted = need;
+    [UIView animateWithDuration:0.24 animations:^{
+        self.card.frame = f;
+    } completion:^(BOOL finished) {
+        [self layoutForSearch];
+    }];
 }
 
 - (void)toggleSearch {
@@ -1874,11 +1933,15 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     }
     self.prevKeyWindow = prev;
     if (!self.window.isKeyWindow) [self.window makeKeyWindow];
+    // 0.8.10：面板开着时把窗口降到状态栏下面一层——键盘窗口级别更低时就不会被这张
+    // 不透明卡片整块盖住（搜出来的键盘“不显示”就是这么来的）。收起时还原。
+    self.window.windowLevel = UIWindowLevelStatusBar - 1;
 
     JBPanel *p = [[JBPanel alloc] initWithFrame:CGRectMake(0, 0, b.size.width, b.size.height)];
     p.keyRestore = prev;
     __weak typeof(self) weakSelf = self;
     p.onDismiss = ^{
+        weakSelf.window.windowLevel = UIWindowLevelStatusBar + 3;   // 还原窗口层级（短柄要压在状态栏上）
         [weakSelf jbRestoreHandleNow];                   // 面板自己收完也让短柄马上回来
         [weakSelf jbSyncModal];                          // 关键：把窗口的 modal 状态清掉，否则整屏吞触摸
     };
@@ -2152,14 +2215,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.9 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.10 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.9");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.10");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
