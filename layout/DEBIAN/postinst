@@ -1,58 +1,56 @@
 #!/bin/sh
-# 季伯分屏 postinst（0.7.26）
+# 季伯分屏 postinst（0.7.31）
 # 毫秒级，不做全盘 find（会被 Sileo 打断、卡成半装）。
-# 设备实测：隐根的注入器真正读的是 <jbroot>/usr/lib/TweakInject/JiboSplit.dylib，
-# 其中 jbroot = /private/var/containers/Bundle/Application/.jbroot-XXXXXXXX。
-# 所以这里显式把新 dylib 补进 jbroot 的 TweakInject，再顾及其它标准目录。
+#
+# 0.7.31 修的坑：之前 SRC 是「第一个已经存在的 dylib」——
+# 而 <jbroot>/usr/lib/TweakInject 里还躺着上一版的旧文件，它排在候选列表前面，
+# 于是 postinst 拿旧文件当源，把刚解包的新文件又覆盖回旧版本，
+# 表现就是「装了 0.7.28/0.7.30，重启后桌面侧还是 0.7.27，文件时间戳却是新的」。
+# 现在 SRC 只认 dpkg 刚解包出来的那份（payload 目录），TweakInject 只当目标，绝不当源。
 LOG=/var/mobile/Media/JiboSplit-install.txt
-DIRS="/Library/MobileSubstrate/DynamicLibraries /usr/lib/TweakInject /Library/TweakInject"
-ROOTS="$(ls -d /private/var/containers/Bundle/Application/.jbroot-* 2>/dev/null) $(ls -d /var/containers/Bundle/Application/.jbroot-* 2>/dev/null)"
-for r in $ROOTS; do
-    [ -d "$r" ] || continue
-    DIRS="$DIRS $r/usr/lib/TweakInject $r/Library/MobileSubstrate/DynamicLibraries"
-done
-{
-echo "===== postinst 季伯分屏 0.7.26 $(date) ====="
-echo "jbroot：${ROOTS:-未发现}"
+JBROOT="$(ls -d /private/var/containers/Bundle/Application/.jbroot-* 2>/dev/null | head -1)"
+[ -n "$JBROOT" ] || JBROOT="$(ls -d /var/containers/Bundle/Application/.jbroot-* 2>/dev/null | head -1)"
+
+# 唯一可信来源：dpkg 这次解包落地的文件（隐根根 = jbroot，无根根 = /var/jb）
 SRC=""
-for d in $DIRS; do
+for d in "$JBROOT/Library/MobileSubstrate/DynamicLibraries" \
+         /var/jb/Library/MobileSubstrate/DynamicLibraries \
+         /Library/MobileSubstrate/DynamicLibraries ; do
     if [ -f "$d/JiboSplit.dylib" ]; then SRC="$d"; break; fi
 done
-echo "源目录：${SRC:-没找到刚落地的 dylib}"
+
+DIRS="/Library/MobileSubstrate/DynamicLibraries /usr/lib/TweakInject /Library/TweakInject /var/jb/Library/MobileSubstrate/DynamicLibraries /var/jb/usr/lib/TweakInject"
+[ -n "$JBROOT" ] && DIRS="$DIRS $JBROOT/usr/lib/TweakInject $JBROOT/Library/MobileSubstrate/DynamicLibraries"
+
+{
+echo "===== postinst 季伯分屏 0.7.31 $(date) ====="
+echo "jbroot：${JBROOT:-未发现}"
+echo "源目录：${SRC:-没找到刚解包的 dylib（注入目录未改动）}"
+[ -n "$SRC" ] && echo "源文件：$(ls -l "$SRC/JiboSplit.dylib" 2>/dev/null | awk '{print $5}') 字节"
+
 if [ -n "$SRC" ]; then
     for d in $DIRS; do
         [ -d "$d" ] || mkdir -p "$d" 2>/dev/null
         [ -d "$d" ] || continue
         [ "$d" = "$SRC" ] && continue
-        cp -f "$SRC/JiboSplit.dylib" "$d/JiboSplit.dylib" 2>/dev/null && echo "已补 $d/JiboSplit.dylib"
+        if cp -f "$SRC/JiboSplit.dylib" "$d/JiboSplit.dylib" 2>/dev/null; then
+            echo "已写入 $d/JiboSplit.dylib $(ls -l "$d/JiboSplit.dylib" 2>/dev/null | awk '{print $5}') 字节"
+        fi
         [ -f "$SRC/JiboSplit.plist" ] && cp -f "$SRC/JiboSplit.plist" "$d/JiboSplit.plist" 2>/dev/null
         if [ -f "$d/JiboSplitProbe.dylib" ] && [ -f "$SRC/JiboSplitProbe.dylib" ]; then
-            cp -f "$SRC/JiboSplitProbe.dylib" "$d/JiboSplitProbe.dylib" 2>/dev/null && echo "已补 $d/JiboSplitProbe.dylib"
+            cp -f "$SRC/JiboSplitProbe.dylib" "$d/JiboSplitProbe.dylib" 2>/dev/null && echo "已写入 $d/JiboSplitProbe.dylib"
         fi
     done
 fi
+
 for d in $DIRS; do
     [ -f "$d/JiboSplit.dylib" ] || continue
     chmod 755 "$d/JiboSplit.dylib" 2>/dev/null
     [ -f "$d/JiboSplitProbe.dylib" ] && chmod 755 "$d/JiboSplitProbe.dylib" 2>/dev/null
     [ -f "$d/JiboSplit.plist" ] && chmod 644 "$d/JiboSplit.plist" 2>/dev/null
     [ -f "$d/JiboSplitProbe.plist" ] && chmod 644 "$d/JiboSplitProbe.plist" 2>/dev/null
-    echo "落地 $d/JiboSplit.dylib $(ls -l "$d/JiboSplit.dylib" 2>/dev/null | awk '{print $5}') 字节"
 done
-# 关键：jbroot 的 TweakInject 里若还留着旧 dylib，会和标准目录那份同时被注入，
-# 老的先注册类、新的被守卫跳过，表现就是「装完重启还是旧版本」。
-# 这里把 jbroot 里那份也覆盖成刚装进来的新文件。
-for d in $DIRS; do
-    [ -f "$d/JiboSplit.dylib" ] || continue
-    case "$d" in
-        */.jbroot-*/usr/lib/TweakInject)
-            if [ -n "$SRC" ] && [ "$d" != "$SRC" ]; then
-                cp -f "$SRC/JiboSplit.dylib" "$d/JiboSplit.dylib" 2>/dev/null && echo "jbroot 覆盖成功 $d"
-            fi
-            ;;
-    esac
-done
-echo "未自动注销，装完拨设置页「重启桌面」"
+echo "未自动注销，装完拨设置页「重启桌面」或用终端 killall -9 SpringBoard"
 } > "$LOG" 2>/dev/null
 chmod 644 "$LOG" 2>/dev/null
 exit 0
