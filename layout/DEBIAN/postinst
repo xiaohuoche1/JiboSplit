@@ -1,5 +1,5 @@
 #!/bin/sh
-# 季伯分屏 postinst（0.8.1）
+# 季伯分屏 postinst（0.8.4）
 #
 # 0.8.1 修的真正病根：隐根(roothide) 下 dpkg/postinst 是跑在 jbroot 里的 chroot 环境，
 # 里面的 “/” 就是 jbroot。以前用 "$JBROOT/usr/lib/TweakInject" 这种绝对路径去 cp，
@@ -25,6 +25,10 @@ if [ -n "$SRC" ]; then
         [ "$d" = "$SRC" ] && continue
         if [ ! -d "$d" ]; then mkdir -p "$d" 2>/dev/null; fi
         if [ ! -d "$d" ]; then echo "跳过 $d（建不了目录）"; continue; fi
+        if [ -f "$d/JiboSplitCore.dylib" ] && cmp -s "$SRC/JiboSplitCore.dylib" "$d/JiboSplitCore.dylib" 2>/dev/null; then
+            echo "已是最新 $d（内容一致，无需覆盖）"
+            continue
+        fi
         if cp -f "$SRC/JiboSplitCore.dylib" "$d/JiboSplitCore.dylib" 2>/dev/null; then
             chmod 755 "$d/JiboSplitCore.dylib" 2>/dev/null
             echo "已写入 $d/JiboSplitCore.dylib $(ls -l "$d/JiboSplitCore.dylib" 2>/dev/null | awk '{print $5}') 字节"
@@ -35,7 +39,10 @@ if [ -n "$SRC" ]; then
             && chmod 644 "$d/JiboSplitCore.plist" 2>/dev/null
     done
 fi
-echo "未自动注销，装完拨设置页「重启桌面」或用终端 killall -9 SpringBoard"
+echo "下面会自动重启桌面（约 3 秒后），完成后设置页 footer 的「桌面侧」应与本页一致"
 } > "$LOG" 2>/dev/null
 chmod 644 "$LOG" 2>/dev/null
+# 0.8.4：装完自动重启桌面，省得每次都要手动拨「重启桌面」（以前不重载就会出现
+# 设置页已是最新、桌面还在跑旧包的假象）。放后台等 3 秒，避免打断 dpkg 收尾。
+(sleep 3; killall -9 SpringBoard >/dev/null 2>&1) >/dev/null 2>&1 &
 exit 0
