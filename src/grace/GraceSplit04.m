@@ -1465,10 +1465,9 @@ void gsLayoutSplitMenu(_G573996df *item, double width, double height) {
         gsSplitMiniRole != 0 ? @"还原" : @"放大";
     UIButton *rotateButton = (UIButton *)[menu viewWithTag:0x15];
     BOOL portrait = gsIsLandscapeOnly(item) != 0;
-    NSString *imageName = portrait ? @"rectangle.portrait.rotate"
-                                   : @"rectangle.landscape.rotate";
-    [rotateButton setImage:gsSymbolImage(14, imageName, 6)
-                  forState:UIControlStateNormal];
+    // 0.8.2：这里以前每帧给横屏按钮补一个图标，结果就成了「图标 + 中文」两个同时出现。
+    // 菜单条现在全部走文字，这里只同步标题，不再设图。
+    [rotateButton setTitle:(portrait ? @"竖屏" : @"横屏") forState:UIControlStateNormal];
     rotateButton.accessibilityLabel = portrait ? @"切到竖屏" : @"切到横屏";
     if (!layoutSignature) {
         layoutSignature = [NSString stringWithFormat:

@@ -178,17 +178,16 @@ void gsRefreshSplitMenuIcons(_G573996df *item) {
     if (!menu) {
         return;
     }
+    // 0.8.2：菜单条统一用中文文字，这里不再往按钮上补图标（以前会变成图标+文字并存）。
+    // 方向状态只体现在无障碍标签里，不再画箭头。
     NSString *direction = @"outward";
     if (gsSplitMiniRole != 0 && gsSplitMiniRole != item.splitRole) {
         direction = @"inward";
     }
-    BOOL landscape = gsOrientation == 3 || gsOrientation == 4;
-    UIButton *swap = [menu viewWithTag:20];
-    NSString *swapName = [NSString stringWithFormat:@"rectangle%@.arrowtriangle.2.%@",
-                          landscape ? @"" : @".portrait", direction];
-    [swap setImage:gsSymbolImage(14.0, swapName, 6) forState:UIControlStateNormal];
-    UIButton *focus = [menu viewWithTag:22];
-    [focus setImage:gsSymbolImage(14.0, @"viewfinder", 6) forState:UIControlStateNormal];
+    UIButton *swap = (UIButton *)[menu viewWithTag:20];
+    swap.accessibilityLabel = [direction isEqualToString:@"outward"] ? @"换到另一半" : @"换回来";
+    UIButton *focus = (UIButton *)[menu viewWithTag:22];
+    focus.accessibilityLabel = @"全屏";
 }
 
 BOOL gsIsLandscapeOnly(_G573996df *item) {
