@@ -71,6 +71,109 @@ static int JBSpringBoardPid(void) {
 }
 
 // 从设置页里直接注销桌面：先试可执行文件，再直接给 SpringBoard 发信号
+// 候选注入目录：标准目录 + 隐根 jbroot 里的两份
+static NSArray<NSString *> *JBCandidateDirs(void) {
+    NSMutableArray *dirs = [NSMutableArray arrayWithArray:@[
+        @"/Library/MobileSubstrate/DynamicLibraries",
+        @"/usr/lib/TweakInject",
+        @"/Library/TweakInject",
+        @"/var/jb/Library/MobileSubstrate/DynamicLibraries",
+        @"/var/jb/usr/lib/TweakInject",
+    ]];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *base in @[@"/private/var/containers/Bundle/Application",
+                             @"/var/containers/Bundle/Application"]) {
+        NSArray *items = [fm contentsOfDirectoryAtPath:base error:NULL];
+        for (NSString *n in items) {
+            if (![n hasPrefix:@".jbroot-"]) continue;
+            [dirs addObject:[NSString stringWithFormat:@"%@/%@/usr/lib/TweakInject", base, n]];
+            [dirs addObject:[NSString stringWithFormat:@"%@/%@/Library/MobileSubstrate/DynamicLibraries", base, n]];
+        }
+    }
+    return dirs;
+}
+
+static NSDateFormatter *JBStamp(void) {
+    NSDateFormatter *df = [NSDateFormatter new];
+    df.dateFormat = @"MM-dd HH:mm";
+    return df;
+}
+
+// 诊断：把每个候选目录里 dylib 的存在情况写出来
+static NSString *JBDiagText(void) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSDateFormatter *df = JBStamp();
+    NSMutableString *out = [NSMutableString string];
+    for (NSString *d in JBCandidateDirs()) {
+        NSString *f = [d stringByAppendingPathComponent:@"JiboSplit.dylib"];
+        NSDictionary *a = [fm attributesOfItemAtPath:f error:NULL];
+        BOOL exists = (a != nil);
+        BOOL canWrite = [fm isWritableFileAtPath:d];
+        if (exists) {
+            [out appendFormat:@"%@\n  有 %llu 字节 改于 %@ 可写=%@\n", d,
+             (unsigned long long)[a[NSFileSize] unsignedLongLongValue],
+             df ? [df stringFromDate:a[NSFileModificationDate]] : @"?",
+             canWrite ? @"是" : @"否"];
+        } else {
+            [out appendFormat:@"%@\n  没有 可写=%@\n", d, canWrite ? @"是" : @"否"];
+        }
+    }
+    return out;
+}
+
+// 修复：挑最新的一份 dylib，写进所有能找到的注入目录
+static NSString *JBRepairInject(void) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSDateFormatter *df = JBStamp();
+    NSMutableString *out = [NSMutableString string];
+    NSString *bestPath = nil;
+    NSDate *bestDate = nil;
+    for (NSString *d in JBCandidateDirs()) {
+        NSString *f = [d stringByAppendingPathComponent:@"JiboSplit.dylib"];
+        NSDictionary *a = [fm attributesOfItemAtPath:f error:NULL];
+        if (!a) continue;
+        NSDate *m = a[NSFileModificationDate];
+        if (!bestPath || (m && (!bestDate || [m compare:bestDate] == NSOrderedDescending))) {
+            bestPath = f;
+            bestDate = m;
+        }
+    }
+    if (!bestPath) {
+        [out appendString:@"哪都找不到 JiboSplit.dylib，请先在 Sileo 里重新安装本插件。"];
+        return out;
+    }
+    NSData *data = [NSData dataWithContentsOfFile:bestPath];
+    if (!data.length) {
+        [out appendFormat:@"读不出源文件：%@", bestPath];
+        return out;
+    }
+    [out appendFormat:@"源：%@（%llu 字节，%@）\n\n", bestPath, (unsigned long long)data.length,
+     df && bestDate ? [df stringFromDate:bestDate] : @"?"];
+    for (NSString *d in JBCandidateDirs()) {
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath:d isDirectory:&isDir] || !isDir) {
+            [fm createDirectoryAtPath:d withIntermediateDirectories:YES attributes:nil error:NULL];
+        }
+        NSString *f = [d stringByAppendingPathComponent:@"JiboSplit.dylib"];
+        NSError *err = nil;
+        BOOL ok = [data writeToFile:f options:NSDataWritingAtomic error:&err];
+        if (ok) {
+            [fm setAttributes:@{NSFilePosixPermissions: @(0755)} ofItemAtPath:f error:NULL];
+            NSString *plistSrc = [[bestPath stringByDeletingLastPathComponent]
+                                  stringByAppendingPathComponent:@"JiboSplit.plist"];
+            if ([fm fileExistsAtPath:plistSrc]) {
+                [fm removeItemAtPath:[d stringByAppendingPathComponent:@"JiboSplit.plist"] error:NULL];
+                [fm copyItemAtPath:plistSrc toPath:[d stringByAppendingPathComponent:@"JiboSplit.plist"] error:NULL];
+            }
+            [out appendFormat:@"写入成功 %@\n", f];
+        } else {
+            [out appendFormat:@"写入失败 %@（%@）\n", f, err.localizedDescription ?: @"权限不足"];
+        }
+    }
+    [out appendString:@"\n写完拨一下「立即重启桌面」。"];
+    return out;
+}
+
 static NSString *JBRespringNow(void) {
     NSArray *tries = @[@[@"/var/jb/usr/bin/sbreload", @[]],
                        @[@"/usr/bin/sbreload", @[]],
@@ -390,6 +493,31 @@ static NSString *JBString(NSString *key, NSString *def) {
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)spec {
     NSString *key = [spec propertyForKey:@"key"];
 
+    // 修复注入：拨一下把最新 dylib 写进各注入目录（含隐根 jbroot），然后自己弹回关
+    if ([key isEqualToString:@"JBRepair"]) {
+        if ([value boolValue]) {
+            NSString *rep = JBRepairInject();
+            JBWrite(@"JBRepairLog", rep);
+            JBWrite(@"JBRepair", @NO);
+            [rep writeToFile:@"/var/mobile/Library/JiboSplit/repair.txt" atomically:NO
+                    encoding:NSUTF8StringEncoding error:NULL];
+            [self jbShowText:@"修复注入" body:rep];
+        }
+        return;
+    }
+    // 诊断：把各目录的实际情况摊开
+    if ([key isEqualToString:@"JBDiag"]) {
+        if ([value boolValue]) {
+            NSString *txt = JBDiagText();
+            JBWrite(@"JBDiagLog", txt);
+            JBWrite(@"JBDiag", @NO);
+            [txt writeToFile:@"/var/mobile/Library/JiboSplit/diag.txt" atomically:NO
+                    encoding:NSUTF8StringEncoding error:NULL];
+            [self jbShowText:@"诊断注入" body:txt];
+        }
+        return;
+    }
+
     // 注销桌面：拨一下执行一次，然后自己弹回关
     if ([key isEqualToString:@"JBRespring"]) {
         if ([value boolValue]) {
@@ -453,6 +581,20 @@ static NSString *JBString(NSString *key, NSString *def) {
         [key isEqualToString:@"HandleBarH"]) {
         JBChanged();          // 短柄外观改完立刻生效
     }
+}
+
+// 结果弹窗：直接挂在设置页上，简单可靠
+- (void)jbShowText:(NSString *)title body:(NSString *)body {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSString *msg = body.length > 900 ? [body substringToIndex:900] : body;
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:title
+                                                                  message:msg
+                                                           preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+        UIViewController *vc = self;
+        while (vc.presentedViewController) vc = vc.presentedViewController;
+        [vc presentViewController:a animated:YES completion:nil];
+    });
 }
 
 - (void)jbReloadNext {

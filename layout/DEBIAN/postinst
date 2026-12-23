@@ -1,5 +1,5 @@
 #!/bin/sh
-# 季伯分屏 postinst（0.7.25）
+# 季伯分屏 postinst（0.7.26）
 # 毫秒级，不做全盘 find（会被 Sileo 打断、卡成半装）。
 # 设备实测：隐根的注入器真正读的是 <jbroot>/usr/lib/TweakInject/JiboSplit.dylib，
 # 其中 jbroot = /private/var/containers/Bundle/Application/.jbroot-XXXXXXXX。
@@ -12,7 +12,7 @@ for r in $ROOTS; do
     DIRS="$DIRS $r/usr/lib/TweakInject $r/Library/MobileSubstrate/DynamicLibraries"
 done
 {
-echo "===== postinst 季伯分屏 0.7.25 $(date) ====="
+echo "===== postinst 季伯分屏 0.7.26 $(date) ====="
 echo "jbroot：${ROOTS:-未发现}"
 SRC=""
 for d in $DIRS; do
@@ -38,6 +38,19 @@ for d in $DIRS; do
     [ -f "$d/JiboSplit.plist" ] && chmod 644 "$d/JiboSplit.plist" 2>/dev/null
     [ -f "$d/JiboSplitProbe.plist" ] && chmod 644 "$d/JiboSplitProbe.plist" 2>/dev/null
     echo "落地 $d/JiboSplit.dylib $(ls -l "$d/JiboSplit.dylib" 2>/dev/null | awk '{print $5}') 字节"
+done
+# 关键：jbroot 的 TweakInject 里若还留着旧 dylib，会和标准目录那份同时被注入，
+# 老的先注册类、新的被守卫跳过，表现就是「装完重启还是旧版本」。
+# 这里把 jbroot 里那份也覆盖成刚装进来的新文件。
+for d in $DIRS; do
+    [ -f "$d/JiboSplit.dylib" ] || continue
+    case "$d" in
+        */.jbroot-*/usr/lib/TweakInject)
+            if [ -n "$SRC" ] && [ "$d" != "$SRC" ]; then
+                cp -f "$SRC/JiboSplit.dylib" "$d/JiboSplit.dylib" 2>/dev/null && echo "jbroot 覆盖成功 $d"
+            fi
+            ;;
+    esac
 done
 echo "未自动注销，装完拨设置页「重启桌面」"
 } > "$LOG" 2>/dev/null

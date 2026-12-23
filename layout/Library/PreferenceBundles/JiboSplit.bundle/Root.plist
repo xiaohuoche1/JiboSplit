@@ -312,6 +312,30 @@
 			<key>label</key>
 			<string>立即重启桌面</string>
 		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>key</key>
+			<string>JBRepair</string>
+			<key>label</key>
+			<string>修复注入（把最新 dylib 写进隐根目录）</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>key</key>
+			<string>JBDiag</string>
+			<key>label</key>
+			<string>诊断注入（列出各目录的文件）</string>
+		</dict>
 	</array>
 	<key>title</key>
 	<string>季伯分屏</string>
