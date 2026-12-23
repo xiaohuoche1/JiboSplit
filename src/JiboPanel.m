@@ -689,12 +689,9 @@ static int JBPidForBundle(NSString *bid) {
     [self showCategoryPickerFor:bid];
 }
 
-// 卡内弹出的归类选择（不用 UIAlertController，避免被卡片压在下层）
+// 卡内自绘的归类选择层（不用 UIAlertController，避免被高层卡片压在下层）
 - (void)showCategoryPickerFor:(NSString *)bid {
-    UIView *old = [self viewWithTag:951];
-    if (old) [old removeFromSuperview];
     if ([self viewWithTag:950]) return;      // 已经开着一个
-
     NSString *name = bid;
     for (JBApp *a in self.apps) if ([a.bundleId isEqualToString:bid]) { name = a.name; break; }
 
@@ -707,8 +704,7 @@ static int JBPidForBundle(NSString *bid) {
     CGFloat w = MIN(self.bounds.size.width - 56, 320);
     NSArray *titles = @[@"常用（收藏）", @"工作", @"生活"];
     NSArray *keys = @[@"star", @"work", @"life"];
-    CGFloat rowH = 50;
-    CGFloat pad = 16;
+    CGFloat rowH = 50, pad = 16;
     CGFloat h = pad + 46 + rowH * 3 + 52 + 12;
     UIView *box = [[UIView alloc] initWithFrame:CGRectMake((self.bounds.size.width - w) / 2,
                                                           (self.bounds.size.height - h) / 2, w, h)];
@@ -738,15 +734,14 @@ static int JBPidForBundle(NSString *bid) {
         btn.titleEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 0);
         [btn setTitle:titles[i] forState:UIControlStateNormal];
         [btn setTitleColor:(on ? JBColorBlue : JBColorText) forState:UIControlStateNormal];
-        btn.titleLabel.font = [UIFont systemFontOfSize:16 weight:on ? UIFontWeightSemibold : UIFontWeightRegular];
+        btn.titleLabel.font = [UIFont systemFontOfSize:16 weight:(on ? UIFontWeightSemibold : UIFontWeightRegular)];
         objc_setAssociatedObject(btn, "bid", bid, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(btn, "cat", k, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [btn addTarget:self action:@selector(categoryPicked:) forControlEvents:UIControlEventTouchUpInside];
         [box addSubview:btn];
-
         if (on) {
             UILabel *check = [[UILabel alloc] initWithFrame:CGRectMake(w - pad - 40, 0, 30, btn.bounds.size.height)];
-            check.text = @"✓";
+            check.text = @"\u2713";
             check.textAlignment = NSTextAlignmentRight;
             check.textColor = JBColorBlue;
             check.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
@@ -797,8 +792,7 @@ static int JBPidForBundle(NSString *bid) {
     JBSetObject(@"Starred", [[self.starred allObjects] componentsJoinedByString:@","]);
     [self saveCategories];
     [self hideCategoryPicker];
-    UIImpactFeedbackGenerator *fb = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [fb impactOccurred];
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
 }
 
 - (void)categoryCleared:(UIButton *)b {
@@ -1109,19 +1103,6 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     [self loadHandlePrefs];
     [self refreshHandle];
 
-    // 场景体检：SpringBoard 里会有多个 scene，短柄必须落在「系统层」那个上面
-    {
-        NSUInteger n = 0; CGFloat top = -1;
-        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
-            if (![sc isKindOfClass:[UIWindowScene class]]) continue;
-            n++;
-            for (UIWindow *w in ((UIWindowScene *)sc).windows) top = MAX(top, w.windowLevel);
-        }
-        UIWindowScene *ov = [self jbOverlayScene];
-        JBLog(@"场景：共%lu个 最高层=%.0f 短柄落=%@", (unsigned long)n, (double)top,
-              (ov && ov == self.window.windowScene) ? @"桌面层(会被App盖住)" : @"系统层");
-    }
-
     [self healHandleIfNeeded];
     [self normalizeModes];
     for (NSInteger i = 1; i <= 5; i++) {
@@ -1153,7 +1134,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
     BOOL vis = (self.handleWindow && !self.handleWindow.hidden && self.hotView != nil);
-    toast.text = [NSString stringWithFormat:@"季伯分屏 0.7.1 已加载\n短柄%@ %@",
+    toast.text = [NSString stringWithFormat:@"季伯分屏 0.7.2 已加载\n短柄%@ %@",
                   vis ? @"已显示" : @"未显示",
                   self.handleWindow ? NSStringFromCGRect(self.handleWindow.frame) : @"无窗口"];
     toast.numberOfLines = 3;
@@ -1231,7 +1212,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         JBSetObject(@"JBHandleShown", @NO);
         return;
     }
-    UIWindowScene *ws = [self jbOverlayScene];
+    UIWindowScene *ws = self.window.windowScene ?: [self scene];
     if (!self.handleWindow || (ws && self.handleWindow.windowScene != ws)) {
         JBLog(@"复查：短柄窗口丢了或场景变了，重建");
         [self refreshHandle];
@@ -1254,32 +1235,16 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.7.1"]) return;
+    if ([ver isEqualToString:@"0.7.2"]) return;
     if (!JBBool(@"Enabled", YES)) { JBLog(@"自愈：启用被关掉，强制打开"); JBSetObject(@"Enabled", @YES); }
     if (!JBBool(@"ShowHandle", YES)) { JBLog(@"自愈：显示短柄被关掉，强制打开"); JBSetObject(@"ShowHandle", @YES); }
-    JBSetObject(@"JBHealVer", @"0.7.1");
+    JBSetObject(@"JBHealVer", @"0.7.2");
     [self refreshHandle];
-}
-
-// SpringBoard 有多个 UIWindowScene：Home 场景会被 App 场景压下去，
-// 只有承载状态栏/系统 UI 的那个场景能盖在 App 之上。短柄必须挂到这一层。
-- (UIWindowScene *)jbOverlayScene {
-    UIWindowScene *best = nil;
-    CGFloat top = -1;
-    for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
-        if (![s isKindOfClass:[UIWindowScene class]]) continue;
-        for (UIWindow *w in ((UIWindowScene *)s).windows) {
-            if (w.windowLevel > top) { top = w.windowLevel; best = (UIWindowScene *)s; }
-        }
-    }
-    UIWindowScene *home = self.window.windowScene;
-    if (best && top >= 900.0 && best != home) return best;   // 状态栏所在场景
-    return home ?: best;
 }
 
 - (void)refreshHandle {
     if (!JBBool(@"Enabled", YES) || !JBBool(@"ShowHandle", YES)) { [self teardownHandle]; return; }
-    UIWindowScene *scene = [self jbOverlayScene];
+    UIWindowScene *scene = self.window.windowScene ?: [self scene];
     if (!scene) { JBLog(@"短柄：没有可用 scene，跳过"); return; }
 
     CGSize screen = scene.coordinateSpace.bounds.size;
@@ -1335,7 +1300,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
             self.centerLoaded = YES;
         }
 
-        // 只留「向内侧轻扫呼出」：不再注册点击，避免误触
+        // 只留「向内侧轻扫呼出」，不再注册点击，避免误触
         UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePanned:)];
         pan.cancelsTouchesInView = NO;
         [hot addGestureRecognizer:pan];
@@ -1343,9 +1308,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         lp.minimumPressDuration = 0.42;
         [hot addGestureRecognizer:lp];
 
-        BOOL sys = (scene != self.window.windowScene);
-        JBLog(@"短柄：窗口已建 层=%.0f 场景=%@ 屏=%.0fx%.0f", (double)w.windowLevel,
-              sys ? @"系统层" : @"桌面层", screen.width, screen.height);
+        JBLog(@"短柄：窗口已建 层=%.0f 屏=%.0fx%.0f", (double)w.windowLevel, screen.width, screen.height);
     }
     [self layoutHandle];
 }
@@ -1362,7 +1325,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 }
 
 - (CGRect)jbScreenBounds {
-    UIWindowScene *ws = self.handleWindow.windowScene ?: [self jbOverlayScene];
+    UIWindowScene *ws = self.window.windowScene ?: [self scene];
     if (ws) return ws.coordinateSpace.bounds;
     return [UIScreen mainScreen].bounds;
 }
@@ -1489,7 +1452,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)jbWatchdog {
     if (!self.window) { [self boot]; return; }
-    UIWindowScene *ws = [self jbOverlayScene];
+    UIWindowScene *ws = self.window.windowScene ?: [self scene];
     if (!self.handleWindow || (ws && self.handleWindow.windowScene != ws)) {
         [self refreshHandle];
         JBLog(@"看门狗：短柄窗口丢了/场景变了，已重建");
@@ -1514,7 +1477,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     [self performSelector:@selector(applyHandle) withObject:nil afterDelay:0.35];
 }
 
-#pragma mark - 触感
+#pragma mark - 手势
 
 - (void)jbHaptic:(NSInteger)style {
     UIImpactFeedbackGenerator *fb = [[UIImpactFeedbackGenerator alloc] initWithStyle:(UIImpactFeedbackStyle)style];
@@ -1522,8 +1485,6 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     [fb impactOccurred];
     [fb prepare];
 }
-
-#pragma mark - 手势
 
 - (void)handlePanned:(UIPanGestureRecognizer *)g {
     if (!self.handleWindow || !self.hotView) return;
@@ -1627,7 +1588,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     JBPanel *p = [[JBPanel alloc] initWithFrame:CGRectMake(0, 0, b.size.width, b.size.height)];
     p.keyRestore = prev;
     __weak typeof(self) weakSelf = self;
-    p.onDismiss = ^{ [weakSelf jbRestoreHandleNow]; };   // 面板刚收完就让短柄回来，不等看门狗
+    p.onDismiss = ^{ [weakSelf jbRestoreHandleNow]; };   // 面板自己收完也让短柄马上回来
     p.alpha = 0;
     [p build];
     [self.window.rootViewController.view addSubview:p];
@@ -1870,8 +1831,8 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.7.1 已注入 SpringBoard");
-        JBSetObject(@"JBVer", @"0.7.1");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBLog(@"constructor：季伯分屏 0.7.2 已注入 SpringBoard");
+        JBSetObject(@"JBVer", @"0.7.2");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
