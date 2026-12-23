@@ -2186,6 +2186,19 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
+        // 双目录都放了同一份 dylib（Library/MobileSubstrate/DynamicLibraries 与 usr/lib/TweakInject），
+        // 万一两个目录都在被扫描，这里挡住第二份，避免重复挂勾子把桌面搞崩。
+        if (NSClassFromString(@"JBSplitUI") != Nil) {
+            NSMutableString *dup = [NSMutableString string];
+            for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+                const char *n = _dyld_get_image_name(i);
+                if (n && strstr(n, "JiboSplit.dylib")) [dup appendFormat:@"%s\n", n];
+            }
+            NSString *p = @"/var/mobile/Library/JiboSplit/dup.txt";
+            [[NSString stringWithFormat:@"重复注入，跳过第二份：\n%@", dup]
+                writeToFile:p atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+            return;
+        }
         NSDateFormatter *df = [NSDateFormatter new];
         df.dateFormat = @"MM-dd HH:mm:ss";
         // 记录「到底是哪个文件被加载了」，用来区分“没重启”和“文件没被替换”
@@ -2196,14 +2209,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.7.17 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.7.23 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.7.17");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.7.23");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
