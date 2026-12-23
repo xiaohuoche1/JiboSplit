@@ -32,12 +32,3 @@ before-package::
 	[ -f tools/pac.py ] && python3 tools/pac.py $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib || true
 	$(TARGET_CODESIGN) -S $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib
 	$(TARGET_CODESIGN) -S $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplitProbe.dylib
-	@# 0.7.23：同一份 dylib 同时铺到隐根/无根两种注入目录，dpkg 装到哪个根都能被扫到，
-	@# 不再依赖安装脚本「事后补一份」（脚本补的时候经常补到了加载器不看的根）。
-	@for d in usr/lib/TweakInject Library/TweakInject; do \
-	  mkdir -p "$(THEOS_STAGING_DIR)/$$d"; \
-	  cp -f $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib "$(THEOS_STAGING_DIR)/$$d/" 2>/dev/null; \
-	  cp -f $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/JiboSplit.plist "$(THEOS_STAGING_DIR)/$$d/" 2>/dev/null; \
-	  chmod 755 "$(THEOS_STAGING_DIR)/$$d/JiboSplit.dylib" 2>/dev/null; \
-	  chmod 644 "$(THEOS_STAGING_DIR)/$$d/JiboSplit.plist" 2>/dev/null; \
-	done
