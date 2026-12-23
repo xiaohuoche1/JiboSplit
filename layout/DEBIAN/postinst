@@ -1,11 +1,11 @@
 #!/bin/sh
-# 季伯分屏 postinst（0.7.11）
+# 季伯分屏 postinst（0.7.12）
 # 0.7.9/0.7.10 在安装脚本里做「全盘 find」找旧副本，扫描太慢，Sileo 等不及把 dpkg 打断，
 # 结果 dpkg 卡在半装状态，之后所有安装脚本都不再执行 —— 这就是「Dpkg 被中断」的来源。
 # 这版脚本只做毫秒级的事：确认文件权限、记一行日志，扫目录只扫已知的几个固定位置。
 LOG=/var/mobile/Media/JiboSplit-install.txt
 {
-echo "===== postinst 季伯分屏 0.7.11 $(date) ====="
+echo "===== postinst 季伯分屏 0.7.12 $(date) ====="
 echo "uid=$(id -u 2>/dev/null)"
 for d in /Library/MobileSubstrate/DynamicLibraries /usr/lib/TweakInject; do
     [ -d "$d" ] || continue
@@ -19,6 +19,18 @@ for d in /Library/MobileSubstrate/DynamicLibraries /usr/lib/TweakInject; do
     done
 done
 echo "完成，未自动注销"
+echo "5 秒后自动收尾一次 dpkg（把之前被打断的半装状态 configure 掉）"
 } > "$LOG" 2>/dev/null
 chmod 644 "$LOG" 2>/dev/null
+
+# dpkg 收尾：等 dpkg 自己把锁放掉，再跑一次 --configure -a，
+# 把之前「Dpkg 被中断」遗留的半装状态补完。全程输出写进同一个日志。
+(
+  sleep 6
+  echo "===== 收尾 dpkg $(date) =====" >> "$LOG"
+  dpkg --configure -a >> "$LOG" 2>&1
+  echo "--- configure -a 返回 $? ---" >> "$LOG"
+  dpkg --audit >> "$LOG" 2>&1
+  echo "--- audit 结束 ---" >> "$LOG"
+) >/dev/null 2>&1 &
 exit 0
