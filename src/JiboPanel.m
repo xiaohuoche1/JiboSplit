@@ -247,8 +247,12 @@ static NSArray *JBLoadApps(void) {
     CGFloat subSize = round(w * 0.034);
     CGFloat btnH = round(w * 0.076);
     CGFloat btnSize = round(w * 0.034);
-    CGFloat cardsTop = round(w * 0.166);
-    CGFloat cardH = round(w * 0.275);   // 0.8.34：模式卡再加高，图标放大到跟 App 图标一个量级
+    CGFloat cardsTop = round(w * 0.196);
+    // 0.8.36：模式卡高度 = 原高度 − 半个 App 图标高度（用户按截图逐像素要求）
+    CGFloat gridEdge = 16, gridGap = 10;
+    CGFloat tileW = floor((w - gridEdge * 2 - gridGap * 4) / 5.0);
+    CGFloat appIconSide = floor(tileW * 0.56);
+    CGFloat cardH = round(w * 0.275) - round(appIconSide * 0.5);
     CGFloat gap = round(w * 0.021);
     CGFloat cw = floor((w - pad * 2 - gap * 2) / 3.0);
     CGFloat cardRadius = round(w * 0.036);
@@ -263,7 +267,7 @@ static NSArray *JBLoadApps(void) {
     grab.layer.cornerRadius = grab.bounds.size.height * 0.5;
     [card addSubview:grab];
 
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(pad, round(w * 0.036),
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(pad, round(w * 0.042),
                                                                w * 0.42, titleSize * 1.25)];
     title.text = @"季伯分屏";
     title.font = [UIFont systemFontOfSize:titleSize weight:UIFontWeightBold];
@@ -273,7 +277,7 @@ static NSArray *JBLoadApps(void) {
     [card addSubview:title];
 
     UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(pad + 1,
-                                                             CGRectGetMaxY(title.frame) + round(w * 0.012),
+                                                             CGRectGetMaxY(title.frame) + round(w * 0.017),
                                                              w - pad * 2, subSize * 1.4)];
     sub.text = @"选一个应用，以小窗浮在桌面上";
     sub.font = [UIFont systemFontOfSize:subSize weight:UIFontWeightRegular];
@@ -323,7 +327,7 @@ static NSArray *JBLoadApps(void) {
             [pill addSubview:pl];
         }
         CGRect pf = pill.frame;
-        pf.origin = CGPointMake(bx - pf.size.width, round(w * 0.030));
+        pf.origin = CGPointMake(bx - pf.size.width, round(w * 0.040));
         pill.frame = pf;
         [pill addTarget:self action:NSSelectorFromString(btnSels[i])
      forControlEvents:UIControlEventTouchUpInside];
@@ -374,8 +378,14 @@ static NSArray *JBLoadApps(void) {
                                                                        action:@selector(modeTapped:)]];
         [card addSubview:c];
 
+        CGFloat descH = round(w * 0.036);
+        CGFloat titleH = round(w * 0.045);
+        CGFloat descY = cardH - descH - round(w * 0.032);
+        CGFloat titleY = descY - titleH - round(w * 0.006);
+        CGFloat iconY = round((titleY - iconSide) / 2.0);
+        if (iconY < round(w * 0.026)) iconY = round(w * 0.026);
         UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake((cw - iconSide) / 2,
-                                                                       round(cardH * 0.155),
+                                                                       iconY,
                                                                        iconSide, iconSide)];
         @try {
             UIImageSymbolConfiguration *cfg =
@@ -392,8 +402,7 @@ static NSArray *JBLoadApps(void) {
         iv.userInteractionEnabled = NO;
         [c addSubview:iv];
 
-        UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(0, round(cardH * 0.60),
-                                                               cw, round(w * 0.045))];
+        UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(0, titleY, cw, titleH)];
         t.text = titles[i];
         t.font = [UIFont systemFontOfSize:round(w * 0.040) weight:UIFontWeightSemibold];
         t.textAlignment = NSTextAlignmentCenter;
@@ -401,8 +410,7 @@ static NSArray *JBLoadApps(void) {
         t.tag = 602;
         [c addSubview:t];
 
-        UILabel *d = [[UILabel alloc] initWithFrame:CGRectMake(0, round(cardH * 0.795),
-                                                               cw, round(w * 0.036))];
+        UILabel *d = [[UILabel alloc] initWithFrame:CGRectMake(0, descY, cw, descH)];
         d.text = descs[i];
         d.font = [UIFont systemFontOfSize:round(w * 0.029) weight:UIFontWeightRegular];
         d.textAlignment = NSTextAlignmentCenter;
@@ -1694,6 +1702,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 @property (nonatomic) CGFloat handleRatio;   // 0..1 屏幕高度比例
 @property (nonatomic) CGFloat handleLength;  // 长边像素
 @property (nonatomic, copy) NSString *handleHex;
+@property (nonatomic, copy) NSString *handleHex2;   // 渐变档的第二个颜色，纯色档为空
 @property (nonatomic) CGFloat handleAlpha;
 @end
 
@@ -1737,6 +1746,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     double len = JBStringFloat(@"HandleLength");
     self.handleLength = clampd(len > 1 ? len : 68.0, 40.0, 220.0);
     self.handleHex = JBString(@"HandleColor", @"111111");
+    self.handleHex2 = JBString(@"HandleColor2", nil);
     CGFloat a = JBBool(@"HandleAlphaSet", NO) ? (CGFloat)JBStringFloat(@"HandleAlpha") : 0.55;
     self.handleAlpha = clampd(a, 0.15, 1.0);
 }
@@ -1942,7 +1952,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         hot.backgroundColor = UIColor.clearColor;
 
         UIView *bar = [UIView new];
-        bar.backgroundColor = JBColorFromHex(self.handleHex, self.handleAlpha);
+        JBApplyHandleColor(bar, self.handleHex, self.handleHex2, self.handleAlpha);
         bar.layer.borderWidth = 0.5;
         bar.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.30].CGColor;
         bar.userInteractionEnabled = NO;
@@ -2026,6 +2036,39 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     return MIN(MAX(y, topY + hotH / 2.0), botY - hotH / 2.0);
 }
 
+// 0.8.36：短柄上色——HandleColor2 有值就是渐变档（跟季伯快捷的色板一致），否则纯色
+static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFloat alpha);
+
+// 0.8.36：短柄上色——HandleColor2 有值就是渐变档（跟季伯快捷的色板一致），否则纯色
+static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFloat alpha) {
+    if (!bar) return;
+    CAGradientLayer *old = nil;
+    for (CALayer *l in bar.layer.sublayers) {
+        if ([l isKindOfClass:[CAGradientLayer class]] && l.name && [l.name isEqualToString:@"jbg"]) {
+            old = (CAGradientLayer *)l;
+            break;
+        }
+    }
+    if (hex2.length > 0) {
+        bar.backgroundColor = UIColor.clearColor;
+        CAGradientLayer *g = old;
+        if (!g) {
+            g = [CAGradientLayer layer];
+            g.name = @"jbg";
+            [bar.layer insertSublayer:g atIndex:0];
+        }
+        g.frame = bar.bounds;
+        g.cornerRadius = bar.layer.cornerRadius;
+        g.cornerCurve = kCACornerCurveContinuous;
+        g.colors = @[(id)JBColorFromHex(hex1, alpha).CGColor, (id)JBColorFromHex(hex2, alpha).CGColor];
+        g.startPoint = CGPointMake(0.2, 0.0);
+        g.endPoint = CGPointMake(0.8, 1.0);
+    } else {
+        if (old) [old removeFromSuperlayer];
+        bar.backgroundColor = JBColorFromHex(hex1, alpha);
+    }
+}
+
 - (void)layoutHandle {
     if (!self.window || !self.hotView) return;
     CGRect screen = self.window.bounds;
@@ -2052,7 +2095,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     self.hotView.frame = CGRectMake(centerX - hotW * 0.5, cy - hotH * 0.5, hotW, hotH);
     self.handleBar.frame = CGRectMake(right ? hotW - barW - 3.0 : 3.0, (hotH - barH) * 0.5, barW, barH);
     self.handleBar.layer.cornerRadius = barW * 0.5;
-    self.handleBar.backgroundColor = JBColorFromHex(self.handleHex, self.handleAlpha);
+    JBApplyHandleColor(self.handleBar, self.handleHex, self.handleHex2, self.handleAlpha);
     UIView *inner = [self.handleBar viewWithTag:801];
     if (inner) inner.frame = CGRectMake((barW - 3.0) * 0.5, 9.0 * scale, 3.0, MAX(8.0, barH - 18.0 * scale));
 
@@ -2636,14 +2679,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.35 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.36 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.35");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.36");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

@@ -286,6 +286,23 @@ static NSString *JBString(NSString *key, NSString *def) {
 
 
 @interface JBRootListController : PSListController
+- (void)jbRefreshColorRow;
+- (void)pickHandleColor:(id)sender;
+- (void)showUsage:(id)sender;
+- (void)showSponsor;
+- (void)joinQQGroup;
+- (void)sponsorTapped:(id)sender;
+- (void)joinQQTapped:(id)sender;
+@end
+
+@interface JBRootListController (JBInternal)
+- (void)jbRefreshColorRow;
+- (void)pickHandleColor:(id)sender;
+- (void)showUsage:(id)sender;
+- (void)showSponsor;
+- (void)joinQQGroup;
+- (void)sponsorTapped:(id)sender;
+- (void)joinQQTapped:(id)sender;
 @end
 
 @implementation JBRootListController
@@ -496,6 +513,7 @@ static NSString *JBString(NSString *key, NSString *def) {
     [super viewWillAppear:animated];
     [self jbNormalize];
     [self jbAttachLogFooter];
+    [self jbRefreshColorRow];
     [self reloadSpecifiers];      // 每次进页面都重新算一次诊断文本
 }
 
@@ -669,6 +687,374 @@ static NSString *JBString(NSString *key, NSString *def) {
     JBWrite(@"HandleAlpha", @"0.9");
     JBWrite(@"JBHealVer", @"");
     JBChanged();
+}
+
+
+#pragma mark - 使用说明 / 赞助（0.8.36）
+
+static NSString *const JBUsageText =
+@"1. 边缘短柄\n"
+"屏幕边缘那根竖条就是入口：上下拖动换位置，长按切换左右边；点一下打开/收起面板，从边缘向内轻扫也能呼出。\n\n"
+"2. 三种模式\n"
+"上下分屏：两个 App 上下对照；悬浮小窗：把 App 缩小浮在桌面上随手用；全屏打开：点一下直接铺满整屏。\n\n"
+"3. 分屏与浮窗操作\n"
+"拖中间的分隔条调比例，分隔条上的「关闭」「换位」分别关掉整组、交换上下位置；浮窗可拖动、可拉角缩放。\n\n"
+"4. 面板按键\n"
+"「搜索」找应用，「结束」一次性关掉插件打开过的所有 App（含切到后台的），「关闭」只收起面板。\n\n"
+"5. 全屏后怎么出来\n"
+"底部上滑回桌面，或上滑停顿进多任务；状态栏保持可见，短柄始终在最上层。\n\n"
+"6. 个性化\n"
+"设置里可以改：每行应用个数、打开面板时的默认模式与默认分组、短柄颜色（10 档含渐变）、宽度、高度、透明度。\n\n"
+"7. 装了没反应\n"
+"确认插件已启用并注销过桌面（respring）。仍旧不生效，就在设置页最下面进 QQ 群反馈。";
+
+- (void)sponsorTapped:(id)sender { [self showSponsor]; }
+- (void)joinQQTapped:(id)sender { [self joinQQGroup]; }
+
+- (void)showUsage:(id)sender {
+    UIViewController *vc = [[UIViewController alloc] init];
+    vc.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    vc.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
+
+    UIControl *backdrop = [[UIControl alloc] initWithFrame:vc.view.bounds];
+    backdrop.backgroundColor = [UIColor clearColor];
+    [backdrop addTarget:vc action:@selector(dismissViewControllerAnimated:completion:)
+       forControlEvents:UIControlEventTouchUpInside];
+    backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [vc.view addSubview:backdrop];
+
+    UIView *card = [[UIView alloc] init];
+    card.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    card.layer.cornerRadius = 16.0;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.masksToBounds = YES;
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    [vc.view addSubview:card];
+
+    UILabel *title = [[UILabel alloc] init];
+    title.text = @"使用说明";
+    title.font = [UIFont boldSystemFontOfSize:17];
+    title.textAlignment = NSTextAlignmentCenter;
+    title.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:title];
+
+    UITextView *body = [[UITextView alloc] init];
+    body.text = JBUsageText;
+    body.font = [UIFont systemFontOfSize:13.5];
+    body.textColor = [UIColor labelColor];
+    body.backgroundColor = [UIColor clearColor];
+    body.editable = NO;
+    body.scrollEnabled = YES;
+    body.textContainerInset = UIEdgeInsetsMake(2, 0, 2, 0);
+    body.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:body];
+
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    [close setTitle:@"知道了" forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    [close addTarget:vc action:@selector(dismissViewControllerAnimated:completion:)
+    forControlEvents:UIControlEventTouchUpInside];
+    close.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:close];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [card.centerXAnchor constraintEqualToAnchor:vc.view.centerXAnchor],
+        [card.centerYAnchor constraintEqualToAnchor:vc.view.centerYAnchor],
+        [card.widthAnchor constraintEqualToAnchor:vc.view.widthAnchor multiplier:1.0 constant:-48.0],
+
+        [title.topAnchor constraintEqualToAnchor:card.topAnchor constant:18.0],
+        [title.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
+        [title.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
+
+        [body.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:10.0],
+        [body.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:20.0],
+        [body.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-20.0],
+        [body.heightAnchor constraintEqualToAnchor:vc.view.heightAnchor multiplier:0.52],
+
+        [close.topAnchor constraintEqualToAnchor:body.bottomAnchor constant:6.0],
+        [close.centerXAnchor constraintEqualToAnchor:card.centerXAnchor],
+        [close.heightAnchor constraintEqualToConstant:40.0],
+        [close.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-12.0],
+    ]];
+
+    [self presentViewController:vc animated:YES completion:nil];
+}
+
+/// 弹出赞助面板：半透明蒙层 + 圆角卡片 + 收款码
+- (void)showSponsor {
+    UIViewController *vc = [[UIViewController alloc] init];
+    vc.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    vc.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
+
+    UIControl *backdrop = [[UIControl alloc] initWithFrame:vc.view.bounds];
+    backdrop.backgroundColor = [UIColor clearColor];
+    [backdrop addTarget:vc action:@selector(dismissViewControllerAnimated:completion:)
+       forControlEvents:UIControlEventTouchUpInside];
+    backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [vc.view addSubview:backdrop];
+
+    UIView *card = [[UIView alloc] init];
+    card.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    card.layer.cornerRadius = 16.0;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.masksToBounds = YES;
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    [vc.view addSubview:card];
+
+    UILabel *title = [[UILabel alloc] init];
+    title.text = @"赞助一下（喝杯饮料）";
+    title.font = [UIFont boldSystemFontOfSize:17];
+    title.textAlignment = NSTextAlignmentCenter;
+    title.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:title];
+
+    UIImageView *qr = [[UIImageView alloc] initWithImage:
+        [UIImage imageNamed:@"SponsorQR.png"
+                  inBundle:[NSBundle bundleForClass:[self class]]
+             compatibleWithTraitCollection:nil]];
+    qr.contentMode = UIViewContentModeScaleAspectFit;
+    qr.layer.cornerRadius = 8.0;
+    qr.layer.masksToBounds = YES;
+    qr.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:qr];
+
+    UILabel *hint = [[UILabel alloc] init];
+    hint.text = @"微信扫一扫上面的二维码即可赞助，也可以截图后从相册选图付款";
+    hint.font = [UIFont systemFontOfSize:13];
+    hint.textColor = [UIColor secondaryLabelColor];
+    hint.textAlignment = NSTextAlignmentCenter;
+    hint.numberOfLines = 0;
+    hint.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:hint];
+
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    [close setTitle:@"关闭" forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont systemFontOfSize:15];
+    [close addTarget:vc action:@selector(dismissViewControllerAnimated:completion:)
+    forControlEvents:UIControlEventTouchUpInside];
+    close.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:close];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [card.centerXAnchor constraintEqualToAnchor:vc.view.centerXAnchor],
+        [card.centerYAnchor constraintEqualToAnchor:vc.view.centerYAnchor],
+        [card.widthAnchor constraintEqualToConstant:300.0],
+
+        [title.topAnchor constraintEqualToAnchor:card.topAnchor constant:16.0],
+        [title.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
+        [title.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
+
+        [qr.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:12.0],
+        [qr.centerXAnchor constraintEqualToAnchor:card.centerXAnchor],
+        [qr.widthAnchor constraintEqualToConstant:200.0],
+        [qr.heightAnchor constraintEqualToConstant:230.0],
+
+        [hint.topAnchor constraintEqualToAnchor:qr.bottomAnchor constant:10.0],
+        [hint.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:20.0],
+        [hint.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-20.0],
+
+        [close.topAnchor constraintEqualToAnchor:hint.bottomAnchor constant:6.0],
+        [close.centerXAnchor constraintEqualToAnchor:card.centerXAnchor],
+        [close.heightAnchor constraintEqualToConstant:40.0],
+        [close.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-10.0],
+    ]];
+
+    [self presentViewController:vc animated:YES completion:nil];
+}
+
+/// 加入 QQ 群：优先群名片深链，失败退回网页
+- (void)joinQQGroup {
+    NSURL *qq = [NSURL URLWithString:@"mqqapi://card/show_pslcard?src_type=internal"
+                                     @"&version=1&uin=934601686&card_type=group&source=qrcode"];
+    if (qq) {
+        [[UIApplication sharedApplication] openURL:qq options:@{} completionHandler:^(BOOL ok) {
+            if (!ok) {
+                NSURL *web = [NSURL URLWithString:@"https://qun.qq.com/"];
+                if (web) [[UIApplication sharedApplication] openURL:web
+                                                            options:@{}
+                                                  completionHandler:nil];
+            }
+        }];
+    }
+}
+
+@end
+
+#pragma mark - 短柄色板（0.8.36：跟季伯快捷同一套色板）
+
+static NSArray<NSString *> *JBColorNames(void) {
+    return @[@"深灰", @"白色", @"蓝色", @"绿色", @"橙色",
+             @"粉色", @"紫色", @"红色", @"蓝紫", @"青蓝"];
+}
+
+static NSString *JBColorHex1(NSInteger i) {
+    switch (i) {
+        case 1: return @"F2F2F2";
+        case 2: return @"0A84FF";
+        case 3: return @"30D158";
+        case 4: return @"FF9F0A";
+        case 5: return @"FF375F";
+        case 6: return @"BF5AF2";
+        case 7: return @"FF453A";
+        case 8: return @"5C6BFF";
+        case 9: return @"34C7DB";
+        default: return @"111111";
+    }
+}
+
+static NSString *JBColorHex2(NSInteger i) {
+    switch (i) {
+        case 8: return @"9E4CF2";
+        case 9: return @"3884F5";
+        default: return nil;
+    }
+}
+
+static UIColor *JBHexColor(NSString *hex) {
+    unsigned int v = 0;
+    NSScanner *sc = [NSScanner scannerWithString:hex ?: @"111111"];
+    [sc scanHexInt:&v];
+    return [UIColor colorWithRed:((v >> 16) & 0xFF) / 255.0
+                           green:((v >> 8) & 0xFF) / 255.0
+                            blue:(v & 0xFF) / 255.0 alpha:1.0];
+}
+
+@interface JBPaletteController : UIViewController
+@property (nonatomic, copy) void (^onPick)(NSInteger idx);
+@property (nonatomic) NSInteger current;
+@end
+
+@implementation JBPaletteController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.35];
+    [self.view addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                          action:@selector(dismissSelf)]];
+
+    CGFloat cw = MIN(330.0, self.view.bounds.size.width - 40);
+    UIView *card = [[UIView alloc] initWithFrame:CGRectZero];
+    card.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    card.layer.cornerRadius = 22;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.userInteractionEnabled = YES;
+    [self.view addSubview:card];
+
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(18, 18, cw - 36, 22)];
+    title.text = @"短柄颜色";
+    title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
+    title.textAlignment = NSTextAlignmentCenter;
+    [card addSubview:title];
+
+    CGFloat side = 44, gap = 16, cellH = 74;
+    CGFloat totalW = side * 4 + gap * 3;
+    CGFloat x0 = (cw - totalW) / 2;
+    NSArray<NSString *> *names = JBColorNames();
+    for (NSInteger i = 0; i < (NSInteger)names.count; i++) {
+        CGFloat bx = x0 + (i % 4) * (side + gap);
+        CGFloat by = 62 + (i / 4) * cellH;
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.frame = CGRectMake(bx, by, side, side);
+        b.layer.cornerRadius = 14;
+        b.layer.cornerCurve = kCACornerCurveContinuous;
+        UIColor *c1 = JBHexColor(JBColorHex1(i));
+        NSString *h2 = JBColorHex2(i);
+        if (h2.length) {
+            CAGradientLayer *g = [CAGradientLayer layer];
+            g.frame = CGRectMake(0, 0, side, side);
+            g.colors = @[(id)c1.CGColor, (id)JBHexColor(h2).CGColor];
+            g.startPoint = CGPointMake(0.2, 0.0);
+            g.endPoint = CGPointMake(0.8, 1.0);
+            g.cornerRadius = 14;
+            g.cornerCurve = kCACornerCurveContinuous;
+            [b.layer insertSublayer:g atIndex:0];
+        } else {
+            b.backgroundColor = c1;
+        }
+        b.layer.borderWidth = (i == self.current) ? 2.5 : 1.0;
+        b.layer.borderColor = (i == self.current ? UIColor.labelColor
+                                                 : [UIColor separatorColor]).CGColor;
+        b.tag = i;
+        [b addTarget:self action:@selector(picked:) forControlEvents:UIControlEventTouchUpInside];
+        if (i == self.current) {
+            UIImageView *tick = [[UIImageView alloc] initWithImage:
+                                 [UIImage systemImageNamed:@"checkmark"]];
+            tick.tintColor = (i == 1) ? UIColor.blackColor : UIColor.whiteColor;
+            tick.frame = CGRectMake((side - 20) / 2, (side - 20) / 2, 20, 20);
+            tick.userInteractionEnabled = NO;
+            [b addSubview:tick];
+        }
+        [card addSubview:b];
+
+        UILabel *nm = [[UILabel alloc] initWithFrame:CGRectMake(bx - 10, by + side + 4, side + 20, 16)];
+        nm.text = names[(NSUInteger)i];
+        nm.font = [UIFont systemFontOfSize:11.5];
+        nm.textColor = (i == self.current) ? UIColor.labelColor : UIColor.secondaryLabelColor;
+        nm.textAlignment = NSTextAlignmentCenter;
+        [card addSubview:nm];
+    }
+
+    CGFloat cardH = 62 + cellH * 3 + 66;
+    card.frame = CGRectMake((self.view.bounds.size.width - cw) / 2,
+                            (self.view.bounds.size.height - cardH) / 2, cw, cardH);
+
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
+    cancel.frame = CGRectMake(18, cardH - 52, cw - 36, 40);
+    [cancel setTitle:@"取消" forState:UIControlStateNormal];
+    cancel.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+    [cancel addTarget:self action:@selector(dismissSelf) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:cancel];
+}
+
+- (void)picked:(UIButton *)b {
+    if (self.onPick) self.onPick(b.tag);
+    [self dismissSelf];
+}
+
+- (void)dismissSelf {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+@end
+
+@implementation JBRootListController (Palette)
+
+- (void)jbRefreshColorRow {
+    NSString *name = JBString(@"HandleColorName", @"");
+    NSInteger idx = JBInt(@"HandleColorIndex", -1);
+    if (!name.length && idx >= 0 && idx < (NSInteger)JBColorNames().count) {
+        name = JBColorNames()[(NSUInteger)idx];
+    }
+    if (!name.length) name = @"自定义";
+    for (PSSpecifier *sp in [self specifiers]) {
+        if (![[sp propertyForKey:@"action"] isKindOfClass:[NSString class]]) continue;
+        if (![(NSString *)[sp propertyForKey:@"action"] isEqualToString:@"pickHandleColor:"]) continue;
+        [sp setProperty:[NSString stringWithFormat:@"短柄颜色 · %@", name] forKey:@"label"];
+    }
+}
+
+- (void)pickHandleColor:(id)sender {
+    JBPaletteController *pal = [[JBPaletteController alloc] init];
+    pal.current = JBInt(@"HandleColorIndex", 0);
+    pal.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    pal.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    __weak typeof(self) weakSelf = self;
+    pal.onPick = ^(NSInteger idx) {
+        NSString *h1 = JBColorHex1(idx);
+        NSString *h2 = JBColorHex2(idx);
+        JBWrite(@"HandleColorIndex", @(idx));
+        JBWrite(@"HandleColorName", JBColorNames()[(NSUInteger)MAX(0, MIN(9, idx))]);
+        JBWrite(@"HandleColor", h1);
+        JBWrite(@"HandleColor2", h2 ?: @"");
+        JBWrite(@"HandleAlphaSet", @YES);
+        JBChanged();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [weakSelf jbRefreshColorRow];
+            [weakSelf reloadSpecifiers];
+        });
+    };
+    [self presentViewController:pal animated:YES completion:nil];
 }
 
 @end
