@@ -170,6 +170,7 @@ static NSArray *JBLoadApps(void) {
 @property (nonatomic, copy) NSString *splitFirst;   // 上下分屏：已选中的第一个 App（等第二个）
 @property (nonatomic) CGRect cardFrame0;                 // 0.8.10：卡片原始框，键盘收起时还原
 @property (nonatomic) BOOL cardLifted;                   // 0.8.10：卡片是否已被键盘顶起来
+@property (nonatomic) BOOL keyboardSeen;                     // 0.8.15：键盘是否真的出现过
 // 面板收完立刻让短柄回来，别等看门狗
 @end
 
@@ -1055,6 +1056,7 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
     if ([v isKindOfClass:[NSValue class]]) end = [v CGRectValue];
     if (CGRectIsEmpty(end)) return;
     CGRect kb = [self convertRect:end fromView:nil];
+    if (!CGRectIsEmpty(kb)) self.keyboardSeen = YES;
     CGFloat overlap = CGRectGetMaxY(self.bounds) - CGRectGetMinY(kb);
     NSMutableString *info = [NSMutableString string];
     for (UIWindow *w in [UIApplication sharedApplication].windows) {
@@ -1102,6 +1104,7 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
     } else {
         self.filter = nil;
         self.search.text = @"";
+        self.keyboardSeen = NO;
         [self.search resignFirstResponder];
         [self layoutForSearch];
     }
@@ -1110,14 +1113,21 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
 - (void)jbFocusSearch:(NSInteger)tryCount {
     if (!self.searchShown || !self.search) return;
     UIWindow *w = self.search.window ?: self.window;
-    if (w && !w.isKeyWindow) [w makeKeyWindow];
+    // 0.8.15：搜索期间把窗口再压到最底层（正常窗口之上、但低于任何键盘/系统窗），
+    // 并走 makeKeyAndVisible —— SpringBoard 里只 makeKeyWindow 有时不会真正拿到输入会话。
+    if (w) {
+        w.windowLevel = UIWindowLevelNormal + 1;
+        [w makeKeyAndVisible];
+    }
     BOOL ok = NO;
     @try { ok = [self.search becomeFirstResponder]; } @catch (NSException *e) {}
-    JBLog(@"搜索：取键盘 第%ld次 key=%d 成功=%d", (long)tryCount + 1,
-          w.isKeyWindow, ok);
-    if (!ok && tryCount < 6) {
+    @try { [self.search reloadInputViews]; } @catch (NSException *e) {}
+    BOOL kbShown = self.keyboardSeen;
+    JBLog(@"搜索：取键盘 第%ld次 key=%d 成功=%d 键盘已出现=%d 层级=%.0f",
+          (long)tryCount + 1, w.isKeyWindow, ok, kbShown, (double)w.windowLevel);
+    if ((!ok || !kbShown) && tryCount < 8) {
         [self performSelector:@selector(jbFocusSearchRetry:) withObject:@(tryCount + 1)
-                   afterDelay:0.15];
+                   afterDelay:0.2];
     }
 }
 
@@ -2224,14 +2234,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.14 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.16 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.14");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.16");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

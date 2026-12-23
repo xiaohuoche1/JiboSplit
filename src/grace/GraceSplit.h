@@ -318,6 +318,7 @@ void gsCloseAndRelaunch(NSString *bundleId);
 void gsCloseBundle(NSString *bundleId);
 // 0.8.13：浮窗/分屏 → 全屏的统一快路径：先把 App 交回系统前台，再瞬间撤掉我们的窗口
 void gsHandOffToFullscreen(NSString *bundleId);
+void gsHandOffSplitToFullscreen(NSString *bundleId);
 void gsCloseItem(_G573996df *item, BOOL background);
 void gsCloseItemForBundle(NSString *bundleId);
 void gsCloseScreen(NSString *bundleId);

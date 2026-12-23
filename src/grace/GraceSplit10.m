@@ -284,22 +284,78 @@ void gsCloseBundle(NSString *bundleId) {
     gsCloseItemForBundle(bundleId);
 }
 
+static void gsHandOffPoll(NSString *bundleId, _G573996df *item, NSInteger left) {
+    BOOL fg = gsAppIsForeground(bundleId);
+    if (fg || left <= 0) {
+        // 0.8.16：App 真正到前台之后才撤我们的窗口——中间不出现空白等待，
+        // 观感上就是“立刻全屏”；超时（1.2 秒）就照旧交回去，不会卡住。
+        if (item && item.window) {
+            [UIView animateWithDuration:0.12 animations:^{
+                item.window.alpha = 0;
+            }];
+        }
+        if (item) {
+            gsCloseItem(item, NO);
+        }
+        JBLog(@"移交全屏 %@ 完成（到前台=%d 剩余轮=%ld）", bundleId, fg, (long)left);
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        gsHandOffPoll(bundleId, item, left - 1);
+    });
+}
+
 void gsHandOffToFullscreen(NSString *bundleId) {
     if (!bundleId.length) return;
-    // 0.8.13：体感“点了卡一阵”的根子在顺序——以前是先关我们的窗口（还会把 App 压后台、
-    // 还会做一次跨进程的场景设置下发），再让系统重新把 App 拉回前台。
-    // 现在反过来：先用 LaunchServices 把 App 交回前台（异步、立即返回），
-    // 再把我们的窗口瞬间隐掉、不做后台下发、不播缩放动画。
+    // 0.8.16：以前是“先撤窗、再让系统把 App 拉回前台”，中间那段空白就是用户说的
+    // “卡一阵”。现在顺序反过来：先发拉起（LaunchServices 异步、立即返回），
+    // 我们的窗口继续顶着（画面内容就是那个 App），等它真到前台再 0.12 秒淡掉。
+    CFTimeInterval h0 = CACurrentMediaTime();
     gsOpenApplication(bundleId);
     _G573996df *item = gsItemsByBundle[bundleId];
-    if (item) {
-        if (item.window) item.window.alpha = 0;
-        gsCloseItem(item, NO);
+    JBLog(@"移交全屏 %@ 发令用时=%.1fms 有我们窗口=%d", bundleId,
+          (CACurrentMediaTime() - h0) * 1000.0, (int)(item != nil));
+    if (!item) return;
+    gsHandOffPoll(bundleId, item, 20);
+}
+
+void gsHandOffSplitToFullscreen(NSString *bundleId) {
+    if (!bundleId.length) return;
+    NSString *other = [bundleId isEqualToString:gsSplitTopBundleId]
+                          ? gsSplitBottomBundleId : gsSplitTopBundleId;
+    if (gsSplitGestureArmed || gsSplitTopBundleId == nil || gsSplitBottomBundleId == nil) {
+        gsHandOffToFullscreen(bundleId);
+        return;
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        if (!gsAppIsForeground(bundleId)) gsActivateApp(bundleId);
-    });
+    CFTimeInterval h0 = CACurrentMediaTime();
+    gsOpenApplication(bundleId);
+    JBLog(@"分屏转全屏 %@ 发令用时=%.1fms 另一半=%@", bundleId,
+          (CACurrentMediaTime() - h0) * 1000.0, other ?: @"无");
+    // 等目标 App 到前台再收屏：这段时间里两半都不动，用户看到的还是原来那张画面
+    __block NSInteger left = 20;
+    __block NSString *target = [bundleId copy];
+    __block NSString *partner = [other copy];
+    void (^poll)(void) = ^{
+        BOOL fg = gsAppIsForeground(target);
+        if (fg || left <= 0) {
+            gsSetSplitMenuMode(gsSplitItem(1), NO);
+            gsSetSplitMenuMode(gsSplitItem(2), NO);
+            gsSetSplitButtonsVisible(NO);
+            gsSplitFlashing = YES;
+            gsTeardownSplit(NO);
+            gsSplitFlashing = NO;
+            if (partner.length) gsCloseItemForBundle(partner);
+            _G573996df *item = gsItemsByBundle[target];
+            if (item) gsCloseItem(item, NO);
+            JBLog(@"分屏转全屏 %@ 完成（到前台=%d 剩余轮=%ld）", target, fg, (long)left);
+            return;
+        }
+        left -= 1;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), poll);
+    };
+    poll();
 }
 
 void gsMinimizeBundle(NSString *bundleId) {
