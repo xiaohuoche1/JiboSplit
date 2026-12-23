@@ -468,6 +468,21 @@ void gsEnterDirectFullscreen(NSString *bundleId) {
           item.window ? item.window.windowLevel : -1.0);
 }
 
+// 0.8.38：全屏不再自己开窗铺满，改成把 App 交还系统前台。
+// 原因：被托管的场景在 SpringBoard 眼里不在前台，系统那套「上滑回桌面 / 上滑进多任务 /
+// 状态栏」全都不认这扇窗，用户整屏被困住（连续两版投诉切不出去）。
+// 交还系统后一切原生：手势、多任务、状态栏、锁屏都正常，也不再需要我们打补丁。
+void gsOpenNativeFullscreen(NSString *bundleId) {
+    if (!bundleId.length) return;
+    if (gsIsDirectFullscreen(bundleId)) gsExitDirectFullscreen();
+    if (gsItemsByBundle[bundleId]) {
+        gsLog(@"全屏 %@ 先收掉托管窗", bundleId);
+        gsCloseItemForBundle(bundleId);
+    }
+    gsOpenApplication(bundleId);
+    gsLog(@"全屏 %@ 已交还系统前台（原生全屏）", bundleId);
+}
+
 void gsToggleDirectFullscreen(NSString *bundleId) {
     if (gsIsDirectFullscreen(bundleId)) {
         gsExitDirectFullscreen();

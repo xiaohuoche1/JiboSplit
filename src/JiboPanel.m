@@ -914,47 +914,23 @@ static void JBExitFullscreenIfOther(NSString *bid) {
 static void JBOpenFullscreen(NSString *bid) {
     if (!bid.length) return;
     JBRemember(bid);
+    // 0.8.38：全屏改成「真的让系统把 App 开到前台」。
+    // 之前那套自己开窗铺满虽然当帧就满屏，但被托管的场景在系统眼里不在前台，
+    // 上滑回桌面/进多任务/压状态栏全是死的，用户被整屏困住（0.8.36、0.8.37 都没解决）。
+    // 现在：收掉我们自己的托管窗 → 盖上盖布 → 请系统前台打开 App。
+    // 打开后就是一普通全屏 App，手势、多任务、状态栏全原生，不会再被困住。
     JBExitFullscreenIfOther(bid);
-    // 已经在我们手里（浮窗/分屏）的 App：把这扇窗口铺满整屏，点了就全屏；再点收回小窗。
-    if (gsIsDirectFullscreen(bid)) {
-        gsExitDirectFullscreen();
-        gsShowToast(@"已收回小窗", 0, 2);
-        return;
-    }
     if (gsItemsByBundle[bid] != nil) {
-        @try { gsToggleDirectFullscreen(bid); } @catch (NSException *e) {}
-        return;
+        JBLog(@"全屏打开 %@：先收掉托管窗再交还系统", bid);
+        gsCloseItemForBundle(bid);
     }
-    // 0.8.24：换回“自己开窗”的路子——不再请系统去开全屏。
-    // 系统全屏启动要先经 LaunchServices、再由 SpringBoard 起场景、切前台、再交屏幕，
-    // 这条链天生就是 1~3 秒；我们自己的托管通道（浮窗用的那条）只起一个场景，
-    // 起来就当帧铺满整屏，跟桌面点图标是同一个量级，甚至更快。
+    if (gsIsDirectFullscreen(bid)) gsExitDirectFullscreen();
     double t0 = CFAbsoluteTimeGetCurrent();
-    gsShowLaunchCover(bid);          // 先盖一张（App 旧截图或图标），起窗期间不空屏
-    CGRect bounds = [UIScreen mainScreen].bounds;
-    CGPoint spot = CGPointMake(0.5, 0.42);
-    JBLog(@"全屏打开 %@ 走托管通道（图谱：不请系统开全屏）", bid);
-    gsOpenFloatWindow(CGPointMake(bounds.size.width * spot.x, bounds.size.height * spot.y),
-                      bid, ^(NSString *error) {
-        if (error.length) {
-            JBLog(@"全屏打开 %@ 起窗失败：%@（%.0fms）", bid, error,
-                  (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
-            gsHideLaunchCover(bid);
-            gsShowToast(error, 0, 2);
-            // 兜底：起窗失败再退回系统启动，至少能把 App 打开
-            JBLaunchViaSBS(bid);
-            gsOpenApplication(bid);
-            return;
-        }
-        JBLog(@"全屏打开 %@ 起窗成功（%.0fms）→ 铺满整屏", bid,
-              (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
-        gsEnterDirectFullscreen(bid);
-        // 铺满之后给场景一两帧渲染时间，再撤盖布，避免闪一下旧画面
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            gsHideLaunchCover(bid);
-        });
-    });
+    gsShowLaunchCover(bid);
+    gsOpenNativeFullscreen(bid);
+    JBWatchCover(bid, 25);           // 到前台（或 2.5 秒）再撤盖布
+    JBLog(@"全屏打开 %@ 走系统前台通道（%.0fms 发出）", bid,
+          (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
 }
 
 static NSString *JBPendingSplit = nil;   // 上下分屏：等着配对的第一个应用
@@ -1464,6 +1440,13 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
 }
 
 - (void)closeTapped {
+    // 0.8.38：万一还留着托管全屏（老状态/异常路径），点「关闭」先把人放出来
+    NSString *fb = gsFullscreenBundle;
+    if (fb.length) {
+        JBLog(@"面板关闭：先退出全屏 %@", fb);
+        gsCloseItemForBundle(fb);
+        gsShowToast(@"已退出全屏", 0, 2);
+    }
     NSString *side = JBBool(@"HandleRight", YES) ? @"右" : @"左";
     gsShowToast([NSString stringWithFormat:@"面板已收起 · 从%@边缘向内轻扫可再打开", side], 0, 2);
     [self dismiss];
@@ -2692,14 +2675,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.37 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.38 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.37");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.38");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

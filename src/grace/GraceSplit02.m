@@ -1302,8 +1302,8 @@ void gsBuildFloatWindow(CGPoint spot, _G573996df *item) {
     NSString *bundleId = item.bundleId;
     _G61912705 *focusTarget = [_G61912705 new];
     focusTarget.block = ^{
-        // 0.8.19：直接全屏——当帧把这扇窗口铺满整屏，再点一次收回小窗
-        gsToggleDirectFullscreen(bundleId);
+        // 0.8.38：交还系统前台开全屏（原生手势可退出）
+        gsOpenNativeFullscreen(bundleId);
     };
     _G61912705 *closeTarget = [_G61912705 new];
     closeTarget.block = ^{
