@@ -1,4 +1,6 @@
 #import "GraceSplit.h"
+#import <Foundation/Foundation.h>
+#import <stdarg.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
@@ -284,6 +286,39 @@ void gsCloseBundle(NSString *bundleId) {
     gsCloseItemForBundle(bundleId);
 }
 
+// 0.8.16：这里原来直接调 JBLog，那是 JiboPanel.m 里的 static 函数，别的文件用不了
+// （隐式声明能编过，但链接期找不到符号，真机可能直接崩）。改成自带的小日志，
+// 写同一个 trace.log，格式跟桌面侧一致。
+static void gsLog(NSString *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    if (!msg.length) return;
+    NSString *line = [NSString stringWithFormat:@"UI %@\n", msg];
+    NSString *path = @"/var/mobile/Library/JiboSplit/trace.log";
+    @try {
+        NSFileManager *fm = [NSFileManager defaultManager];
+        if (![fm fileExistsAtPath:path]) {
+            [fm createDirectoryAtPath:@"/var/mobile/Library/JiboSplit"
+          withIntermediateDirectories:YES attributes:nil error:NULL];
+            [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+            return;
+        }
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+        if (!fh) return;
+        unsigned long long size = [fh seekToEndOfFile];
+        if (size > 512 * 1024) {
+            [fh closeFile];
+            [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+            return;
+        }
+        [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+        [fh closeFile];
+    } @catch (NSException *e) {
+    }
+}
+
 static void gsHandOffPoll(NSString *bundleId, _G573996df *item, NSInteger left) {
     BOOL fg = gsAppIsForeground(bundleId);
     if (fg || left <= 0) {
@@ -297,7 +332,7 @@ static void gsHandOffPoll(NSString *bundleId, _G573996df *item, NSInteger left) 
         if (item) {
             gsCloseItem(item, NO);
         }
-        JBLog(@"移交全屏 %@ 完成（到前台=%d 剩余轮=%ld）", bundleId, fg, (long)left);
+        gsLog(@"移交全屏 %@ 完成（到前台=%d 剩余轮=%ld）", bundleId, fg, (long)left);
         return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
@@ -314,10 +349,31 @@ void gsHandOffToFullscreen(NSString *bundleId) {
     CFTimeInterval h0 = CACurrentMediaTime();
     gsOpenApplication(bundleId);
     _G573996df *item = gsItemsByBundle[bundleId];
-    JBLog(@"移交全屏 %@ 发令用时=%.1fms 有我们窗口=%d", bundleId,
+    gsLog(@"移交全屏 %@ 发令用时=%.1fms 有我们窗口=%d", bundleId,
           (CACurrentMediaTime() - h0) * 1000.0, (int)(item != nil));
     if (!item) return;
     gsHandOffPoll(bundleId, item, 20);
+}
+
+static void gsSplitHandOffStep(NSString *target, NSString *partner, NSInteger left) {
+    BOOL fg = gsAppIsForeground(target);
+    if (!fg && left > 0) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            gsSplitHandOffStep(target, partner, left - 1);
+        });
+        return;
+    }
+    gsSetSplitMenuMode(gsSplitItem(1), NO);
+    gsSetSplitMenuMode(gsSplitItem(2), NO);
+    gsSetSplitButtonsVisible(NO);
+    gsSplitFlashing = YES;
+    gsTeardownSplit(NO);
+    gsSplitFlashing = NO;
+    if (partner.length) gsCloseItemForBundle(partner);
+    _G573996df *item = gsItemsByBundle[target];
+    if (item) gsCloseItem(item, NO);
+    gsLog(@"分屏转全屏 %@ 完成（到前台=%d 剩余轮=%ld）", target, fg, (long)left);
 }
 
 void gsHandOffSplitToFullscreen(NSString *bundleId) {
@@ -330,32 +386,11 @@ void gsHandOffSplitToFullscreen(NSString *bundleId) {
     }
     CFTimeInterval h0 = CACurrentMediaTime();
     gsOpenApplication(bundleId);
-    JBLog(@"分屏转全屏 %@ 发令用时=%.1fms 另一半=%@", bundleId,
+    gsLog(@"分屏转全屏 %@ 发令用时=%.1fms 另一半=%@", bundleId,
           (CACurrentMediaTime() - h0) * 1000.0, other ?: @"无");
-    // 等目标 App 到前台再收屏：这段时间里两半都不动，用户看到的还是原来那张画面
-    __block NSInteger left = 20;
-    __block NSString *target = [bundleId copy];
-    __block NSString *partner = [other copy];
-    void (^poll)(void) = ^{
-        BOOL fg = gsAppIsForeground(target);
-        if (fg || left <= 0) {
-            gsSetSplitMenuMode(gsSplitItem(1), NO);
-            gsSetSplitMenuMode(gsSplitItem(2), NO);
-            gsSetSplitButtonsVisible(NO);
-            gsSplitFlashing = YES;
-            gsTeardownSplit(NO);
-            gsSplitFlashing = NO;
-            if (partner.length) gsCloseItemForBundle(partner);
-            _G573996df *item = gsItemsByBundle[target];
-            if (item) gsCloseItem(item, NO);
-            JBLog(@"分屏转全屏 %@ 完成（到前台=%d 剩余轮=%ld）", target, fg, (long)left);
-            return;
-        }
-        left -= 1;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), poll);
-    };
-    poll();
+    // 等目标 App 到前台再收屏：这段时间两半都不动，用户看到的还是原来的画面，
+    // 不会出现“先黑一下再等 App”的那段卡顿。
+    gsSplitHandOffStep([bundleId copy], [other copy], 20);
 }
 
 void gsMinimizeBundle(NSString *bundleId) {
