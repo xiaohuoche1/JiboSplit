@@ -243,7 +243,7 @@ static NSArray *JBLoadApps(void) {
     CGFloat btnH = round(w * 0.076);
     CGFloat btnSize = round(w * 0.034);
     CGFloat cardsTop = round(w * 0.166);
-    CGFloat cardH = round(w * 0.240);
+    CGFloat cardH = round(w * 0.275);   // 0.8.34：模式卡再加高，图标放大到跟 App 图标一个量级
     CGFloat gap = round(w * 0.021);
     CGFloat cw = floor((w - pad * 2 - gap * 2) / 3.0);
     CGFloat cardRadius = round(w * 0.036);
@@ -351,7 +351,7 @@ static NSArray *JBLoadApps(void) {
     NSArray *icons = @[@"square.split.1x2", @"square.on.square", @"arrow.up.right.square"];
     NSArray *modes = @[@"split", @"float", @"full"];
     self.modeCards = [NSMutableArray array];
-    CGFloat iconSide = round(w * 0.062);
+    CGFloat iconSide = round(w * 0.072);
     for (NSInteger i = 0; i < 3; i++) {
         UIView *c = [[UIView alloc] initWithFrame:CGRectMake(pad + i * (cw + gap),
                                                              cardsTop, cw, cardH)];
@@ -370,7 +370,7 @@ static NSArray *JBLoadApps(void) {
         [card addSubview:c];
 
         UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake((cw - iconSide) / 2,
-                                                                       round(cardH * 0.19),
+                                                                       round(cardH * 0.155),
                                                                        iconSide, iconSide)];
         @try {
             UIImageSymbolConfiguration *cfg =
@@ -390,7 +390,7 @@ static NSArray *JBLoadApps(void) {
         UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(0, round(cardH * 0.60),
                                                                cw, round(w * 0.045))];
         t.text = titles[i];
-        t.font = [UIFont systemFontOfSize:round(w * 0.038) weight:UIFontWeightSemibold];
+        t.font = [UIFont systemFontOfSize:round(w * 0.040) weight:UIFontWeightSemibold];
         t.textAlignment = NSTextAlignmentCenter;
         t.textColor = JBColorText;
         t.tag = 602;
@@ -399,7 +399,7 @@ static NSArray *JBLoadApps(void) {
         UILabel *d = [[UILabel alloc] initWithFrame:CGRectMake(0, round(cardH * 0.795),
                                                                cw, round(w * 0.036))];
         d.text = descs[i];
-        d.font = [UIFont systemFontOfSize:round(w * 0.028) weight:UIFontWeightRegular];
+        d.font = [UIFont systemFontOfSize:round(w * 0.029) weight:UIFontWeightRegular];
         d.textAlignment = NSTextAlignmentCenter;
         d.textColor = [UIColor colorWithWhite:0.55 alpha:1];
         d.tag = 603;
@@ -2632,14 +2632,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.33 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.34 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.33");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.34");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
