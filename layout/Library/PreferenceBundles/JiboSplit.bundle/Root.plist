@@ -176,6 +176,62 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
+			<string>每次轻扫呼出面板时先落在这一组。</string>
+			<key>label</key>
+			<string>打开面板时默认分组</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>key</key>
+			<string>PanelTabAll</string>
+			<key>label</key>
+			<string>全部应用</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>key</key>
+			<string>PanelTabStar</string>
+			<key>label</key>
+			<string>常用（收藏）</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>key</key>
+			<string>PanelTabWork</string>
+			<key>label</key>
+			<string>工作</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>key</key>
+			<string>PanelTabLife</string>
+			<key>label</key>
+			<string>生活</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
 			<string>可见宽度 6–8、高度 44–52；热区比可见胶囊大一圈，向内侧轻扫呼出面板、上下拖调位置、长按换边。颜色填 6 位十六进制（不带 #），透明度 0.15–1，改完立刻生效。</string>
 			<key>label</key>
 			<string>短柄外观</string>
@@ -240,9 +296,9 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>装完包桌面侧还是旧版本时，拨一下这个开关就注销桌面（等价 Sileo 的注销）。</string>
+			<string>装完新包拨一下，桌面会自己回来，不用再找注销按钮。</string>
 			<key>label</key>
-			<string>重载插件</string>
+			<string>重启桌面</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -254,55 +310,7 @@
 			<key>key</key>
 			<string>JBRespring</string>
 			<key>label</key>
-			<string>立即注销桌面</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>加载状态（灰开关只看状态）</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.jiboteng.split</string>
-			<key>key</key>
-			<string>JBAlive</string>
-			<key>label</key>
-			<string>已注入</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.jiboteng.split</string>
-			<key>key</key>
-			<string>JBWindowOK</string>
-			<key>label</key>
-			<string>短柄已建窗</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.jiboteng.split</string>
-			<key>key</key>
-			<string>JBHandleShown</string>
-			<key>label</key>
-			<string>短柄在屏幕上</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string> </string>
+			<string>立即重启桌面</string>
 		</dict>
 	</array>
 	<key>title</key>

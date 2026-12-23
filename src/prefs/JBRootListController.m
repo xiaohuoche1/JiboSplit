@@ -158,12 +158,19 @@ static NSString *JBString(NSString *key, NSString *def) {
 
 // 「短柄诊断」：状态灯 + 窗口实况 + 短柄相关日志，一次性写进该组 footer
 - (void)jbAttachLogFooter {
-    NSString *text = [self jbDiagnosisText];
+    NSString *mine = [self jbVersion];
+    NSString *sbv = JBString(@"JBVer", @"");
+    NSString *line;
+    if (!sbv.length) {
+        line = [NSString stringWithFormat:@"本页 %@ · 桌面侧还没注入", mine];
+    } else if (![sbv isEqualToString:mine]) {
+        line = [NSString stringWithFormat:@"本页 %@ · 桌面侧 %@ ← 拨一下下面的「重启桌面」", mine, sbv];
+    } else {
+        line = [NSString stringWithFormat:@"本页 %@ · 桌面侧一致", mine];
+    }
     for (PSSpecifier *sp in [self specifiers]) {
-        NSString *nm = [sp name];
-        if ([nm hasPrefix:@"加载状态"] || [nm hasPrefix:@"短柄诊断"]) {
-            [sp setProperty:@"短柄诊断（每次进页面自动刷新）" forKey:@"label"];
-            [sp setProperty:text forKey:@"footerText"];
+        if ([[sp name] isEqualToString:@"季伯分屏"]) {
+            [sp setProperty:line forKey:@"footerText"];
             break;
         }
     }
@@ -411,6 +418,20 @@ static NSString *JBString(NSString *key, NSString *def) {
     }
 
     // 每行个数：五选一
+    // 打开面板时默认分组：四选一
+    if ([key hasPrefix:@"PanelTab"] && [value boolValue]) {
+        NSString *tab = [key isEqualToString:@"PanelTabStar"] ? @"star"
+                      : ([key isEqualToString:@"PanelTabWork"] ? @"work"
+                      : ([key isEqualToString:@"PanelTabLife"] ? @"life" : @"all"));
+        JBWrite(@"PanelDefaultTab", tab);
+        JBWrite(@"PanelTabAll",  @([tab isEqualToString:@"all"]));
+        JBWrite(@"PanelTabStar", @([tab isEqualToString:@"star"]));
+        JBWrite(@"PanelTabWork", @([tab isEqualToString:@"work"]));
+        JBWrite(@"PanelTabLife", @([tab isEqualToString:@"life"]));
+        [self jbReloadNext];
+        return;
+    }
+
     if ([key hasPrefix:@"Column"] && [value boolValue]) {
         NSInteger i = [[key substringFromIndex:6] integerValue];
         if (i >= 1 && i <= 5) {
