@@ -628,6 +628,22 @@ static void JBLaunchViaSBS(NSString *bid) {
     }
 }
 
+// 0.7.32：以前 0.25 秒、1.0 秒各重发一次启动请求 —— 冷启动过程中再发一次，
+// 系统会把它当成「重新启动」打断上一轮，于是画面迟迟不上屏，体感就是卡好几秒。
+// 现在冷启动只发一次，之后只「看进程」：进程一出现就补一次前置，不再重发启动。
+static void JBWatchLaunch(NSString *bid, int left) {
+    if (!bid.length || left <= 0) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (JBPidForBundle(bid) > 0) {
+            gsActivateApp(bid);        // 进程起来了：补一次前置，然后收工
+            return;
+        }
+        if (left == 12) gsOpenApplication(bid);   // 0.45 秒仍无进程：兜底发一次启动
+        JBWatchLaunch(bid, left - 1);
+    });
+}
+
 static void JBOpenFullscreen(NSString *bid) {
     if (!bid.length) return;
     // 这个 App 之前被我们开成浮窗了：先收掉浮窗，否则激活后还是小窗
@@ -635,24 +651,9 @@ static void JBOpenFullscreen(NSString *bid) {
         @try { gsCloseBundle(bid); } @catch (NSException *e) {}
     }
     JBRemember(bid);
-    // 0.7.29：先判进程。已经在跑就一次激活（几十毫秒就到位）；
-    // 没在跑直接走 LSApplicationWorkspace 启动 —— iOS 16 上 SBSLaunchApplicationWithIdentifier
-    // 是老接口，常常被忽略，原来要等 1.8 秒那次兜底才真的起来，所以体感特别慢。
-    if (JBPidForBundle(bid) > 0) {
-        gsActivateApp(bid);
-    } else {
-        gsOpenApplication(bid);
-    }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        if (JBPidForBundle(bid) > 0) gsActivateApp(bid);
-        else gsOpenApplication(bid);
-    });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        if (JBPidForBundle(bid) > 0) gsActivateApp(bid);
-        else JBLaunchViaSBS(bid);      // 最后兜底
-    });
+    // SpringBoard 自己的激活接口一条路走到底：进程在跑就是前置，没在跑就是拉起。
+    gsActivateApp(bid);
+    JBWatchLaunch(bid, 14);
 }
 
 static NSString *JBPendingSplit = nil;   // 上下分屏：等着配对的第一个应用
@@ -2094,14 +2095,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.7.31 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.7.32 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.7.31");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.7.32");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
