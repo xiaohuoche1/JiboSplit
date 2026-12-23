@@ -693,11 +693,12 @@ static void JBWatchLaunch(NSString *bid, int left) {
 
 static void JBOpenFullscreen(NSString *bid) {
     if (!bid.length) return;
-    // 这个 App 之前被我们开成浮窗了：先收掉浮窗，否则激活后还是小窗
-    if (gsItemsByBundle[bid] != nil) {
-        @try { gsCloseBundle(bid); } @catch (NSException *e) {}
-    }
     JBRemember(bid);
+    // 这个 App 之前被我们开成浮窗了：走统一快路径（先还前台、再瞬间撤窗），否则激活后还是小窗
+    if (gsItemsByBundle[bid] != nil) {
+        @try { gsHandOffToFullscreen(bid); } @catch (NSException *e) {}
+        return;
+    }
     int pid = JBPidForBundleFast(bid);
     CFTimeInterval t0 = CFAbsoluteTimeGetCurrent();
     // 0.8.6：异步拉起/前置，立刻返回，不再阻塞主线程。
@@ -2215,14 +2216,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.12 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.13 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.12");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.13");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

@@ -284,6 +284,24 @@ void gsCloseBundle(NSString *bundleId) {
     gsCloseItemForBundle(bundleId);
 }
 
+void gsHandOffToFullscreen(NSString *bundleId) {
+    if (!bundleId.length) return;
+    // 0.8.13：体感“点了卡一阵”的根子在顺序——以前是先关我们的窗口（还会把 App 压后台、
+    // 还会做一次跨进程的场景设置下发），再让系统重新把 App 拉回前台。
+    // 现在反过来：先用 LaunchServices 把 App 交回前台（异步、立即返回），
+    // 再把我们的窗口瞬间隐掉、不做后台下发、不播缩放动画。
+    gsOpenApplication(bundleId);
+    _G573996df *item = gsItemsByBundle[bundleId];
+    if (item) {
+        if (item.window) item.window.alpha = 0;
+        gsCloseItem(item, NO);
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!gsAppIsForeground(bundleId)) gsActivateApp(bundleId);
+    });
+}
+
 void gsMinimizeBundle(NSString *bundleId) {
     gsSetMinimized(bundleId, 1, nil, nil);
 }

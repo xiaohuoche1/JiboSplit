@@ -1298,15 +1298,8 @@ void gsBuildFloatWindow(CGPoint spot, _G573996df *item) {
     NSString *bundleId = item.bundleId;
     _G61912705 *focusTarget = [_G61912705 new];
     focusTarget.block = ^{
-        // 全屏（0.8.6）：浮窗里的 App 进程本来就在跑，收掉浮窗后用 LaunchServices 前置，
-        // 这条是异步的、立即返回；以前这里直接 activateApplication:，App 场景没就绪时
-        // 会把主线程按住，体感就是“点了卡一阵”。0.4 秒还没到前台再用老接口兜底。
-        gsCloseBundle(bundleId);
-        gsOpenApplication(bundleId);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-                           if (!gsAppIsForeground(bundleId)) gsActivateApp(bundleId);
-                       });
+        // 全屏（0.8.13）：统一走快路径——先还前台，再瞬间撤浮窗，不压后台、不播动画。
+        gsHandOffToFullscreen(bundleId);
     };
     _G61912705 *closeTarget = [_G61912705 new];
     closeTarget.block = ^{
