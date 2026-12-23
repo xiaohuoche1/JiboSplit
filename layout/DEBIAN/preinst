@@ -1,11 +1,11 @@
 #!/bin/sh
-# 季伯分屏 preinst（0.7.21）
+# 季伯分屏 preinst（0.7.22）
 # 只做毫秒级操作：把上一次装在不同注入目录里的旧副本先清干净，
 # 这样装新包时不会出现「加载器读到旧的一份」或「两个目录各一份互相打架」。
 LOG=/var/mobile/Media/JiboSplit-install.txt
 DIRS="/Library/MobileSubstrate/DynamicLibraries /usr/lib/TweakInject /Library/TweakInject"
 {
-echo "===== preinst 季伯分屏 0.7.21 $(date) ====="
+echo "===== preinst 季伯分屏 0.7.22 $(date) ====="
 for d in $DIRS; do
     [ -d "$d" ] || continue
     for f in JiboSplit.dylib JiboSplit.plist; do

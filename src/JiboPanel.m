@@ -17,6 +17,7 @@
 #import <stdarg.h>
 #include <signal.h>
 #include <unistd.h>
+#include <dlfcn.h>
 #import "grace/GraceSplit.h"
 
 #define JBColorBlue  [UIColor colorWithRed:0.13 green:0.42 blue:1.00 alpha:1]
@@ -607,12 +608,49 @@ static void JBCleanSplitRecords(void) {
 }
 
 static int JBPidForBundle(NSString *bid);
+
+// 走系统自己的启动服务（SpringBoard 进程里最可靠的一条）：SBSLaunchApplicationWithIdentifier
+static void JBLaunchViaSBS(NSString *bid) {
+    typedef int (*JBLaunchFn)(CFStringRef, Boolean);
+    static JBLaunchFn fn = NULL;
+    static BOOL tried = NO;
+    if (!tried) {
+        tried = YES;
+        void *h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
+                         RTLD_NOW);
+        if (h) {
+            fn = (JBLaunchFn)dlsym(h, "SBSLaunchApplicationWithIdentifier");
+            if (!fn) fn = (JBLaunchFn)dlsym(h, "SBSLaunchApplicationWithIdentifierAndLaunchOptions");
+        }
+    }
+    if (fn) {
+        @try { fn((__bridge CFStringRef)bid, false); } @catch (NSException *e) {}
+    }
+}
+
 static void JBOpenFullscreen(NSString *bid) {
     if (!bid.length) return;
-    gsActivateApp(bid);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+    // 这个 App 之前被我们开成浮窗了：先把浮窗关掉，否则激活后还在小窗里
+    if (gsItemsByBundle[bid] != nil) {
+        @try { gsCloseBundle(bid); } @catch (NSException *e) {}
+    }
+    if (JBPidForBundle(bid) > 0) {
+        gsActivateApp(bid);          // 进程已经在跑：直接拉到前台，最快
+    } else {
+        JBLaunchViaSBS(bid);         // 没在跑：交给系统启动服务
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        if (JBPidForBundle(bid) <= 0) gsOpenApplication(bid);
+        if (JBPidForBundle(bid) > 0) {
+            gsActivateApp(bid);      // 起来了但没到最前面，再推一次
+        } else {
+            JBLaunchViaSBS(bid);
+        }
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.8 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (JBPidForBundle(bid) <= 0) gsOpenApplication(bid);   // 最后兜底一次
+        else gsActivateApp(bid);
     });
 }
 
