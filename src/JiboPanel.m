@@ -213,9 +213,14 @@ static NSArray *JBLoadApps(void) {
     self.dim = dim;
 
     // 0.7.29：左右留 10pt，面板基本贴满屏宽，高度按屏幕 0.62 更协调
-    CGFloat w = self.bounds.size.width - 20;
-    CGFloat h = self.bounds.size.height * 0.76;   // 0.8.33：按参考图做成大面板
-    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(10, self.bounds.size.height - h, w, h)];
+    CGFloat screenW = self.bounds.size.width;
+    CGFloat screenH = self.bounds.size.height;
+    // 0.8.35：iPhone 全宽；iPad / 大屏（含横屏）限制最大宽度居中，比例才不会拉变形
+    CGFloat maxCardW = screenW > 700 ? 560.0 : screenW - 20.0;
+    CGFloat w = maxCardW;
+    CGFloat h = screenH * (screenW > 700 ? 0.66 : 0.76);
+    CGFloat cardX = round((screenW - w) * 0.5);
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(cardX, screenH - h, w, h)];
     card.backgroundColor = JBColorBg;
     card.layer.cornerRadius = 30;
     card.layer.cornerCurve = kCACornerCurveContinuous;
@@ -490,7 +495,11 @@ static NSArray *JBLoadApps(void) {
 }
 
 - (NSInteger)columns {
-    NSInteger c = JBInt(@"Columns", 5);
+    NSInteger c = JBInt(@"Columns", 0);
+    if (c <= 0) {
+        CGFloat lw = self.list.bounds.size.width;
+        c = lw > 520 ? 6 : (lw > 470 ? 5 : 4);   // 0.8.35：按面板实际宽度挑 4/5/6 列
+    }
     if (c < 1) c = 1;
     if (c > 5) c = 5;
     return c;
@@ -2034,14 +2043,11 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     CGFloat cy = [self jbClampCenterY:self.handleCenterY height:screen.size.height safe:safe hotH:hotH];
     self.handleCenterY = cy;
 
-    // 0.8.31：横坐标按比例算，短柄可以被拖到屏幕任何位置（不再固定贴边）
+    // 0.8.35：回到贴边——短柄只沿左右边缘上下移动，不再自由拖动
     CGFloat sw = screen.size.width;
-    CGFloat cxRatio = self.centerXLoaded ? self.handleCenterX
-                                         : ([self.side isEqualToString:@"right"] ? 1.0 : 0.0);
-    CGFloat centerX = cxRatio * sw;
-    centerX = MIN(MAX(centerX, hotW * 0.5), sw - hotW * 0.5);
-    self.handleCenterX = centerX / MAX(sw, 1.0);
-    right = centerX > sw * 0.5;
+    right = [self.side isEqualToString:@"right"];
+    CGFloat centerX = right ? (sw - hotW * 0.5) : (hotW * 0.5);
+    self.handleCenterX = right ? 1.0 : 0.0;
 
     self.hotView.frame = CGRectMake(centerX - hotW * 0.5, cy - hotH * 0.5, hotW, hotH);
     self.handleBar.frame = CGRectMake(right ? hotW - barW - 3.0 : 3.0, (hotH - barH) * 0.5, barW, barH);
@@ -2214,7 +2220,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     CGPoint t = [g translationInView:self.window];
     CGRect screen = self.window.bounds;
     CGFloat hotH = self.hotView.bounds.size.height;
-    BOOL right = self.handleCenterX > 0.5;   // 0.8.31：按短柄当前落在左半还是右半判断内扫方向
+    BOOL right = [self.side isEqualToString:@"right"];   // 0.8.35：按贴的那一侧判断内扫方向
 
     // 只认从短柄向屏幕内部的横向扫：右半屏是左扫，左半屏是右扫
     CGFloat sweepDistance = 46.0;
@@ -2242,14 +2248,12 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
             return;
         }
         if (self.sweepOpened) return;
-        // 0.8.31：短柄可自由移动——横竖都能拖，拖到哪停在哪
+        // 0.8.35：只上下拖（沿边缘），横向不再移动
         if (!self.dragStartLoaded) {
             self.dragStartY = self.handleCenterY;
-            self.dragStartX = self.handleCenterX * screen.size.width;
             self.dragStartLoaded = YES;
         }
-        if (fabs(t.x) > 3.0 || fabs(t.y) > 3.0) {
-            self.handleCenterX = MIN(MAX((self.dragStartX + t.x) / MAX(screen.size.width, 1.0), 0.0), 1.0);
+        if (fabs(t.y) > 3.0) {
             self.handleCenterY = [self jbClampCenterY:self.dragStartY + t.y
                                               height:screen.size.height
                                                 safe:[self jbSafeInsets]
@@ -2632,14 +2636,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.34 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.35 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.34");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.35");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
