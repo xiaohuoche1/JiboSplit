@@ -996,7 +996,8 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 @property (nonatomic) BOOL handleDragging;        // 拖动时窗口扩成整条边缘
 @property (nonatomic, strong) UIView *hotView;       // 热区（比视觉短柄大）
 @property (nonatomic, strong) UIView *handleBar;     // 视觉短柄（专用窗口里）
-@property (nonatomic, strong) UIView *backupBar;     // 备用短柄（画在主窗口上，防止专用窗口被系统吃掉）
+@property (nonatomic, strong) UIView *backupBar;
+@property (nonatomic, weak) UIWindow *mirrorHost;   // 真正可见的系统窗口（状态栏那层）     // 备用短柄（画在主窗口上，防止专用窗口被系统吃掉）
 @property (nonatomic) CGSize lastScreenSize;
 @property (nonatomic) CGFloat handleCenterY;
 @property (nonatomic) BOOL centerLoaded;
@@ -1134,7 +1135,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
     BOOL vis = (self.hotView && !self.hotView.hidden && self.hotView.superview != nil);
-    toast.text = [NSString stringWithFormat:@"季伯分屏 0.7.3 已加载\n短柄%@ %@",
+    toast.text = [NSString stringWithFormat:@"季伯分屏 0.7.4 已加载\n短柄%@ %@",
                   vis ? @"已显示" : @"未显示",
                   self.hotView ? NSStringFromCGRect(self.hotView.frame) : @"无短柄"];
     toast.numberOfLines = 3;
@@ -1233,10 +1234,10 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.7.3"]) return;
+    if ([ver isEqualToString:@"0.7.4"]) return;
     if (!JBBool(@"Enabled", YES)) { JBLog(@"自愈：启用被关掉，强制打开"); JBSetObject(@"Enabled", @YES); }
     if (!JBBool(@"ShowHandle", YES)) { JBLog(@"自愈：显示短柄被关掉，强制打开"); JBSetObject(@"ShowHandle", @YES); }
-    JBSetObject(@"JBHealVer", @"0.7.3");
+    JBSetObject(@"JBHealVer", @"0.7.4");
     [self refreshHandle];
 }
 
@@ -1307,8 +1308,9 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     self.hotView = nil;
     self.handleBar = nil;
     self.handleWindow = nil;
-    self.backupBar.hidden = YES;
-    self.backupBar.frame = CGRectZero;
+    [self.backupBar removeFromSuperview];
+    self.backupBar = nil;
+    self.mirrorHost = nil;
 }
 
 - (CGRect)jbScreenBounds {
@@ -1364,6 +1366,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
     [self.window.rootViewController.view bringSubviewToFront:self.hotView];
     if (self.panel.superview) [self.window.rootViewController.view bringSubviewToFront:self.panel];
+    [self jbSyncBackupBar];
 
     JBSetObject(@"JBHandleShown", @YES);
     NSString *info = [NSString stringWithFormat:@"宿主=主窗口 短柄=%@ 层=%.0f 屏=%.0fx%.0f 安全区=%.0f/%.0f",
@@ -1374,8 +1377,53 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 // 备用短柄：同一位置再画一条在主窗口上。专用窗口被系统/引擎吃掉时，这条还在，
 // 用户看到的就是一根短柄；两条完全重合，看着一模一样。
+// 找出「此刻真的盖在 App 之上」的 SpringBoard 窗口：层级 >= 状态栏、不隐藏、覆盖整屏。
+- (UIWindow *)jbTopVisibleWindow {
+    UIWindow *best = nil;
+    CGFloat lvl = -1;
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+            if (w == self.window || w.hidden) continue;
+            if (w.windowLevel < UIWindowLevelStatusBar) continue;
+            if (w.bounds.size.width < 200) continue;
+            if (w.windowLevel > lvl) { lvl = w.windowLevel; best = w; }
+        }
+    }
+    return best;
+}
+
+// 兜底镜像：主窗口那条万一不显示，这条挂在系统窗口上一定压在 App 之上
 - (void)jbSyncBackupBar {
-    // 短柄已经直接挂在主窗口里了，不需要备用条
+    BOOL show = self.window && self.hotView && !self.hotView.hidden &&
+                self.panel.superview == nil &&
+                JBBool(@"Enabled", YES) && JBBool(@"ShowHandle", YES);
+    UIWindow *host = show ? [self jbTopVisibleWindow] : nil;
+    if (!host) {
+        if (self.backupBar) { self.backupBar.hidden = YES; self.backupBar.frame = CGRectZero; }
+        self.mirrorHost = nil;
+        return;
+    }
+    if (self.mirrorHost != host) {
+        [self.backupBar removeFromSuperview];
+        self.backupBar = nil;
+        self.mirrorHost = host;
+    }
+    if (!self.backupBar) {
+        UIView *bk = [UIView new];
+        bk.userInteractionEnabled = NO;
+        [host addSubview:bk];
+        self.backupBar = bk;
+        JBLog(@"短柄：已在系统窗口(层=%.0f)放镜像条", (double)host.windowLevel);
+    }
+    self.backupBar.hidden = NO;
+    self.backupBar.backgroundColor = self.handleBar.backgroundColor;
+    self.backupBar.layer.cornerRadius = self.handleBar.layer.cornerRadius;
+    self.backupBar.layer.borderWidth = self.handleBar.layer.borderWidth;
+    self.backupBar.layer.borderColor = self.handleBar.layer.borderColor;
+    CGRect r = [host convertRect:self.hotView.frame fromView:self.window];
+    if (!CGRectEqualToRect(self.backupBar.frame, r)) self.backupBar.frame = r;
+    [host bringSubviewToFront:self.backupBar];
 }
 
 // 面板收起后立刻恢复短柄（不重建窗口，避免“消失一会再出现”）
@@ -1535,6 +1583,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     [self.window.rootViewController.view addSubview:p];
     self.panel = p;
     self.hotView.hidden = YES;           // 面板开着时收起短柄，免得压住卡片边
+    [self jbSyncBackupBar];
     self.backupBar.hidden = YES;
     self.backupBar.frame = CGRectZero;
     CGRect finalCard = p.card.frame;
@@ -1772,8 +1821,10 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.7.3 已注入 SpringBoard");
-        JBSetObject(@"JBVer", @"0.7.3");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        NSDateFormatter *df = [NSDateFormatter new];
+        df.dateFormat = @"MM-dd HH:mm:ss";
+        JBLog(@"constructor：季伯分屏 0.7.4 已注入 SpringBoard @%@", [df stringFromDate:[NSDate date]]);
+        JBSetObject(@"JBVer", @"0.7.4");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

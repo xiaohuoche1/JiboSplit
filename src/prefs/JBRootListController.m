@@ -132,6 +132,17 @@ static NSString *JBString(NSString *key, NSString *def) {
                      [JBRead(@"SweepEdge") boolValue] ? @"开" : @"关",
                      [JBRead(@"HandleRight") boolValue] ? @"右" : @"左",
                      JBString(@"HandleAlpha", @"0.9")]];
+    NSDictionary *attr = [[NSFileManager defaultManager] attributesOfItemAtPath:kLogPath error:NULL];
+    NSDate *mtime = attr[NSFileModificationDate];
+    if (mtime) {
+        NSDateFormatter *df = [NSDateFormatter new];
+        df.dateFormat = @"MM-dd HH:mm:ss";
+        NSTimeInterval age = -[mtime timeIntervalSinceNow];
+        NSString *note = age > 300 ? @"（超过5分钟没更新 → 桌面侧根本没跑新代码）" : @"";
+        [bits addObject:[NSString stringWithFormat:@"日志更新=%@%@", [df stringFromDate:mtime], note]];
+    } else {
+        [bits addObject:@"日志更新=读不到 trace.log"];
+    }
     NSString *logs = [self jbHandleDiagnosis];
     if (logs.length) {
         [bits addObject:@"最近日志："];
