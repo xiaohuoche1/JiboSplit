@@ -1,11 +1,11 @@
 #!/bin/sh
-# 季伯分屏 postinst（0.7.15）
+# 季伯分屏 postinst（0.7.16）
 # 0.7.9/0.7.10 在安装脚本里做「全盘 find」找旧副本，扫描太慢，Sileo 等不及把 dpkg 打断，
 # 结果 dpkg 卡在半装状态，之后所有安装脚本都不再执行 —— 这就是「Dpkg 被中断」的来源。
 # 这版脚本只做毫秒级的事：确认文件权限、记一行日志，扫目录只扫已知的几个固定位置。
 LOG=/var/mobile/Media/JiboSplit-install.txt
 {
-echo "===== postinst 季伯分屏 0.7.15 $(date) ====="
+echo "===== postinst 季伯分屏 0.7.16 $(date) ====="
 echo "uid=$(id -u 2>/dev/null)"
 for d in /Library/MobileSubstrate/DynamicLibraries /usr/lib/TweakInject; do
     [ -d "$d" ] || continue
