@@ -1,40 +1,50 @@
 #!/bin/sh
+# 季伯分屏 postinst：隐根(rootHide)/无根(rootless) 都能用
+# 思路：全场找 JiboSplit.dylib 的所有副本，拿「最新那份」覆盖掉其余的旧副本。
+# 隐根把越狱根藏起来了，路径不固定，所以不写死目录，直接按文件名找。
 LOG=/var/mobile/Library/JiboSplit/install.txt
-D=/Library/MobileSubstrate/DynamicLibraries
 mkdir -p /var/mobile/Library/JiboSplit 2>/dev/null
 : > "$LOG" 2>/dev/null
-echo "postinst 季伯分屏 0.7.8 $(date)" >> "$LOG"
-for f in "$D/JiboSplit.dylib" "$D/JiboSplit.plist" /Library/PreferenceLoader/Preferences/JiboSplit.plist /Library/PreferenceBundles/JiboSplit.bundle/Info.plist /Library/PreferenceBundles/JiboSplit.bundle/Root.plist; do
-    if [ -e "$f" ]; then echo "有 $f" >> "$LOG"; else echo "无 $f" >> "$LOG"; fi
-done
-if [ -d /var/jb ]; then
-    echo "有 /var/jb，补写一份" >> "$LOG"
-    mkdir -p /var/jb/Library/MobileSubstrate/DynamicLibraries 2>/dev/null
-    mkdir -p /var/jb/Library/PreferenceLoader/Preferences 2>/dev/null
-    cp -f "$D/JiboSplit.dylib" "$D/JiboSplit.plist" /var/jb/Library/MobileSubstrate/DynamicLibraries/ 2>>"$LOG"
-    cp -f /Library/PreferenceLoader/Preferences/JiboSplit.plist /var/jb/Library/PreferenceLoader/Preferences/ 2>>"$LOG"
-    chmod 755 /var/jb/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib 2>/dev/null
-else
-    echo "没有 /var/jb" >> "$LOG"
-fi
-chmod 755 "$D/JiboSplit.dylib" 2>/dev/null
+echo "postinst 季伯分屏 0.7.9 $(date)" >> "$LOG"
+echo "JBROOT=${JBROOT:-未设置}" >> "$LOG"
 
-# 关键：注入器可能从 ellekit 的 TweakInject 目录读，而不是 DynamicLibraries。
-# 那里若残留旧版 dylib，重启多少次都还是旧代码。这里把「已存在的」旧文件原地覆盖成新版，
-# 不新建路径（避免被扫两遍重复注入）。
-echo "--- 各注入目录现状 ---" >> "$LOG"
-for T in /var/jb/usr/lib/TweakInject /usr/lib/TweakInject "$D" /var/jb/Library/MobileSubstrate/DynamicLibraries; do
-    if [ -d "$T" ]; then
-        echo "目录 $T: $(ls "$T" 2>/dev/null | grep -i jibosplit | tr '\n' ' ')" >> "$LOG"
-        if [ -f "$T/JiboSplit.dylib" ]; then
-            SRC="$D/JiboSplit.dylib"
-            [ -f /var/jb/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib ] && SRC=/var/jb/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib
-            cp -f "$SRC" "$T/JiboSplit.dylib" 2>>"$LOG" && echo "已覆盖 $T/JiboSplit.dylib" >> "$LOG"
-            chmod 755 "$T/JiboSplit.dylib" 2>/dev/null
-            [ -f "$D/JiboSplit.plist" ] && cp -f "$D/JiboSplit.plist" "$T/JiboSplit.plist" 2>/dev/null
-        fi
-    fi
+SRC=""
+for p in $(find / -xdev -name "JiboSplit.dylib" 2>/dev/null); do
+    [ -f "$p" ] || continue
+    echo "找到 $p  $(date -r "$p" '+%m-%d %H:%M' 2>/dev/null)" >> "$LOG"
+    if [ -z "$SRC" ] || [ "$p" -nt "$SRC" ]; then SRC="$p"; fi
 done
-# 不再自动注销：装完由 Sileo 弹窗，你自己决定什么时候注销
+
+if [ -z "$SRC" ]; then
+    echo "没找到任何 JiboSplit.dylib" >> "$LOG"
+    exit 0
+fi
+echo "最新副本（当源）：$SRC" >> "$LOG"
+
+for p in $(find / -xdev -name "JiboSplit.dylib" 2>/dev/null); do
+    [ -f "$p" ] || continue
+    [ "$p" = "$SRC" ] && continue
+    cp -f "$SRC" "$p" 2>>"$LOG" && echo "已覆盖 $p" >> "$LOG"
+    chmod 755 "$p" 2>/dev/null
+    d=$(dirname "$p")
+    pl="$d/JiboSplit.plist"
+    [ -f "$pl" ] && chmod 644 "$pl" 2>/dev/null
+done
+
+# Probe 那个辅助 dylib 同样处理
+PSRC=""
+for p in $(find / -xdev -name "JiboSplitProbe.dylib" 2>/dev/null); do
+    [ -f "$p" ] || continue
+    if [ -z "$PSRC" ] || [ "$p" -nt "$PSRC" ]; then PSRC="$p"; fi
+done
+if [ -n "$PSRC" ]; then
+    for p in $(find / -xdev -name "JiboSplitProbe.dylib" 2>/dev/null); do
+        [ "$p" = "$PSRC" ] && continue
+        cp -f "$PSRC" "$p" 2>/dev/null && chmod 755 "$p" 2>/dev/null
+        echo "已覆盖 $p" >> "$LOG"
+    done
+fi
+
+chmod 755 "$SRC" 2>/dev/null
 echo "未自动注销，等你手动刷新桌面" >> "$LOG"
 exit 0
