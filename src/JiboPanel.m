@@ -166,6 +166,8 @@ static NSArray *JBLoadApps(void) {
 @property (nonatomic, strong) NSMutableArray *tabButtons;
 @property (nonatomic, strong) UILabel *hint;
 @property (nonatomic, weak) UIWindow *keyRestore;
+- (void)buildSplitWith:(NSString *)first and:(NSString *)second;
+- (void)finishSplitWith:(NSString *)first and:(NSString *)second startedAt:(CFTimeInterval)t0;
 @property (nonatomic, copy) void (^onDismiss)(void);
 @property (nonatomic, copy) NSString *splitFirst;   // 上下分屏：已选中的第一个 App（等第二个）
 @property (nonatomic) CGRect cardFrame0;                 // 0.8.10：卡片原始框，键盘收起时还原
@@ -838,6 +840,75 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
     }
 }
 
+// 0.8.22：分屏起窗改成两半并行。以前是先等 A 的场景就绪、再开始拉 B，
+// 冷启动时就是 A 的 1~2 秒 + B 的 1~2 秒；并行之后总耗时≈慢的那一个。
+// 另外失败会重试一轮（常见失败是「该 App 正在主屏前台」或场景 7.5 秒没起来）。
+- (void)buildSplitWith:(NSString *)first and:(NSString *)second {
+    if (!first.length || !second.length) return;
+    CFTimeInterval t0 = CACurrentMediaTime();
+    __block NSString *errA = nil;
+    __block NSString *errB = nil;
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_group_enter(group);
+    gsLaunchSplitPartner(first, ^(NSString *error) {
+        errA = error;
+        dispatch_group_leave(group);
+    });
+    dispatch_group_enter(group);
+    gsLaunchSplitPartner(second, ^(NSString *error) {
+        errB = error;
+        dispatch_group_leave(group);
+    });
+    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+        if (errA.length || errB.length) {
+            JBLog(@"分屏起窗失败：%@ / %@（用时 %.0fms）", errA ?: @"ok", errB ?: @"ok",
+                  (CACurrentMediaTime() - t0) * 1000.0);
+            NSString *msg = errA.length ? errA : errB;
+            if ([msg containsString:@"主屏"]) {
+                gsShowToast(@"切一下 App 再试，正在重试…", 0, 1);
+                gsScheduleHomePress();
+            }
+            // 重试一轮（只重试失败那一半，成功的直接复用窗口）
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                __block NSString *e2A = nil;
+                __block NSString *e2B = nil;
+                dispatch_group_t g2 = dispatch_group_create();
+                dispatch_group_enter(g2);
+                gsLaunchSplitPartner(first, ^(NSString *e) { e2A = e; dispatch_group_leave(g2); });
+                dispatch_group_enter(g2);
+                gsLaunchSplitPartner(second, ^(NSString *e) { e2B = e; dispatch_group_leave(g2); });
+                dispatch_group_notify(g2, dispatch_get_main_queue(), ^{
+                    NSString *m2 = e2A.length ? e2A : e2B;
+                    if (m2.length) {
+                        JBLog(@"分屏重试仍失败：%@", m2);
+                        gsShowToast(m2, 0, 2);
+                        return;
+                    }
+                    [self finishSplitWith:first and:second startedAt:t0];
+                });
+            });
+            return;
+        }
+        [self finishSplitWith:first and:second startedAt:t0];
+    });
+}
+
+- (void)finishSplitWith:(NSString *)first and:(NSString *)second startedAt:(CFTimeInterval)t0 {
+    NSString *err = gsStartSplit(first, second);
+    if (err.length) {
+        JBLog(@"上下分屏失败：%@", err);
+        gsShowToast(err, 0, 2);
+        return;
+    }
+    JBForceShowSplitWindows(first, second);
+    gsLayoutSplitWindows();
+    JBSplitRemember(first, second);
+    JBLog(@"上下分屏已开 %@ / %@（总用时 %.0fms）", first, second,
+          (CACurrentMediaTime() - t0) * 1000.0);
+    gsShowToast(@"上下分屏已开", 0, 2);
+}
+
 - (void)splitPicked:(NSString *)bid {
     if (!bid.length) return;
     if (!self.splitFirst.length) {
@@ -861,21 +932,7 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
     JBSplitRemember(a, bid);
     [self dismiss];
     gsShowToast(@"正在生成上下分屏…", 0, 1);
-    gsLaunchSplitPartner(a, ^(NSString *e1) {
-        if (e1.length) { JBLog(@"上半屏起窗失败：%@", e1); gsShowToast(e1, 0, 2); return; }
-        gsLaunchSplitPartner(bid, ^(NSString *e2) {
-            if (e2.length) { JBLog(@"下半屏起窗失败：%@", e2); gsShowToast(e2, 0, 2); return; }
-            NSString *err = gsStartSplit(a, bid);
-            if (err.length) {
-                JBLog(@"上下分屏失败：%@", err);
-                gsShowToast(err, 0, 2);
-                return;
-            }
-            JBForceShowSplitWindows(a, bid);
-            gsLayoutSplitWindows();
-            gsShowToast(@"上下分屏已开", 0, 2);
-        });
-    });
+    [self buildSplitWith:a and:bid];
 }
 
 - (void)startSplitWith:(NSString *)bid {
@@ -888,20 +945,8 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
         return;
     }
     gsShowToast(@"正在生成上下分屏…", 0, 1);
-    gsLaunchSplitPartner(pending, ^(NSString *e1) {
-        if (e1.length) { gsShowToast(e1, 0, 2); return; }
-        gsLaunchSplitPartner(bid, ^(NSString *e2) {
-            if (e2.length) { gsShowToast(e2, 0, 2); return; }
-            NSString *err = gsStartSplit(pending, bid);
-            if (err.length) { JBLog(@"上下分屏失败：%@", err); gsShowToast(err, 0, 2); return; }
-            JBPendingSplit = nil;
-            JBSplitRemember(pending, bid);
-            JBLog(@"上下分屏：%@ 上 / %@ 下", pending, bid);
-            JBForceShowSplitWindows(pending, bid);
-            gsLayoutSplitWindows();
-            gsShowToast(@"上下分屏已开", 0, 2);
-        });
-    });
+    JBPendingSplit = nil;
+    [self buildSplitWith:pending and:bid];
 }
 
 - (void)rowTapped:(UITapGestureRecognizer *)g {
@@ -2321,14 +2366,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.21 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.22 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.21");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.22");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
