@@ -856,6 +856,24 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 
 @end
 
+// 短柄专用热区窗口：窗口本身就是热区，自带 scene；窗口内除热区外的区域一律穿透回桌面，
+// 否则拖动时扩成整条边缘会吞掉桌面滚动和系统边缘手势。
+@interface JBHotWindow : UIWindow
+@property (nonatomic, weak) UIView *hot;
+@end
+
+@implementation JBHotWindow
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *v = [super hitTest:point withEvent:event];
+    if (!v) return nil;
+    if (v == self || v == self.rootViewController.view) return nil;   // 背景穿透
+    if (self.hot && ([v isDescendantOfView:self.hot] || v == self.hot)) return v;
+    return nil;
+}
+
+@end
+
 @interface JBSplitUI : NSObject
 @property (nonatomic) BOOL booted;
 @property (nonatomic) BOOL engineLoaded;
@@ -864,7 +882,8 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 @property (nonatomic, strong) JBHandleView *handle;
 @property (nonatomic, strong) UIScreenEdgePanGestureRecognizer *edgeGesture;
 @property (nonatomic, strong) JBPanel *panel;
-@property (nonatomic, strong) UIWindow *handleWindow;   // 短柄专用窄窗口（28×96，0.3.0 就是用独立窗口才显示出来）
+@property (nonatomic, strong) UIWindow *handleWindow;   // 短柄专用窄窗口（0.3.0 就是用独立窗口才显示出来）
+@property (nonatomic) BOOL handleDragging;                  // 拖动时窗口扩成整条边缘，手指滑出去也不丢触摸
 @property (nonatomic, strong) UIView *quick;      // 环形快捷菜单
 @property (nonatomic) CGFloat dragStartMidY;
 @property (nonatomic) CGFloat dragInward;
@@ -997,9 +1016,10 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
-    BOOL vis = (self.handle && !self.handle.hidden && CGRectGetWidth(self.handle.frame) > 1);
-    toast.text = [NSString stringWithFormat:@"季伯分屏 0.6.2 已加载\n短柄%@ %@",
-                  vis ? @"已显示" : @"未显示", NSStringFromCGRect(self.handle.frame)];
+    BOOL vis = (self.handleWindow && !self.handleWindow.hidden && self.handle && !self.handle.hidden);
+    toast.text = [NSString stringWithFormat:@"季伯分屏 0.6.3 已加载\n短柄%@ %@",
+                  vis ? @"已显示" : @"未显示",
+                  self.handleWindow ? NSStringFromCGRect(self.handleWindow.frame) : @"无窗口"];
     toast.numberOfLines = 3;
 toast.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     toast.textAlignment = NSTextAlignmentCenter;
@@ -1088,25 +1108,25 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     else if (!want) JBLog(@"复查：显示边缘短柄开关是关的（ShowHandle=0）");
     if (show && self.handle.hidden) {
         JBLog(@"复查：短柄被藏起来了，重新加回去");
-        [self.window addSubview:self.handle];
+        UIView *host = self.handleWindow.rootViewController.view;
+        [host addSubview:self.handle];
         self.handle.hidden = NO;
         [self applyHandle];
     }
-    [self.window bringSubviewToFront:self.handle];
-    CGRect sb = [UIScreen mainScreen].bounds;
-    BOOL onScreen = CGRectIntersectsRect(self.handle.frame, sb) &&
-                    CGRectGetWidth(self.handle.frame) > 1 && CGRectGetHeight(self.handle.frame) > 10;
+    CGRect sb = [self jbScreenBounds];
+    CGRect hwf = self.handleWindow.frame;
+    BOOL onScreen = CGRectIntersectsRect(hwf, sb) && CGRectGetWidth(hwf) > 1 && CGRectGetHeight(hwf) > 10;
     BOOL visible = show && !self.handle.hidden && onScreen && !self.handleWindow.hidden;
-    JBLog(@"复查：frame=%@ hidden=%@ alpha=%.2f 窗口=%@ level=%.0f 可见=%@",
-          NSStringFromCGRect(self.handle.frame), self.handle.hidden ? @"是" : @"否",
-          (double)self.handle.alpha, self.window.hidden ? @"藏" : @"显",
-          (double)self.window.windowLevel, visible ? @"是" : @"否");
+    JBLog(@"复查：窗口=%@ 层=%.0f hidden=%@ 短柄hidden=%@ 可见=%@",
+          NSStringFromCGRect(hwf), (double)self.handleWindow.windowLevel,
+          self.handleWindow.hidden ? @"是" : @"否", self.handle.hidden ? @"是" : @"否",
+          visible ? @"是" : @"否");
     JBSetObject(@"JBHandleShown", @(visible));
 }
 
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.6.2"]) return;
+    if ([ver isEqualToString:@"0.6.3"]) return;
     BOOL enabled = JBBool(@"Enabled", YES);
     BOOL show = JBBool(@"ShowHandle", YES);
     JBLog(@"自检：Enabled=%@ ShowHandle=%@", enabled ? @"开" : @"关", show ? @"开" : @"关");
@@ -1119,41 +1139,44 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         JBLog(@"自愈：显示短柄被写成关，强制打开");
         JBSetObject(@"ShowHandle", @YES);
     }
-    JBSetObject(@"JBHealVer", @"0.6.2");
+    JBSetObject(@"JBHealVer", @"0.6.3");
     [self applyHandle];
 }
 
 - (void)ensureHandle {
     if (!self.handleWindow) {
         UIWindowScene *ws = self.window.windowScene ?: [self scene];
-        JBWindow *hw = ws ? [[JBWindow alloc] initWithWindowScene:ws]
-                          : [[JBWindow alloc] initWithFrame:CGRectMake(0, 0, 28, 96)];
-        hw.windowLevel = UIWindowLevelStatusBar + 1;
+        JBHotWindow *hw = ws ? [[JBHotWindow alloc] initWithWindowScene:ws]
+                             : [[JBHotWindow alloc] initWithFrame:CGRectMake(0, 0, 28, 96)];
+        hw.windowLevel = UIWindowLevelNormal + 100.0;   // 和 0.3.0 一致：层=100
         hw.backgroundColor = UIColor.clearColor;
-        hw.modalOpen = YES;                    // 窄窗口整块就是短柄热区，直接接触摸
+        hw.hidden = NO;
         UIViewController *vc = [UIViewController new];
         vc.view.backgroundColor = UIColor.clearColor;
         hw.rootViewController = vc;
-        hw.hidden = NO;
         self.handleWindow = hw;
-        JBLog(@"短柄：专用窄窗口已建 level=%.0f", (double)hw.windowLevel);
+        JBLog(@"短柄：专用窗口已建 level=%.0f scene=%@", (double)hw.windowLevel, ws ? @"有" : @"无");
     }
-    if (self.handle) return;
-    JBHandleView *h = [[JBHandleView alloc] initWithFrame:self.handleWindow.bounds];
+    UIView *host = self.handleWindow.rootViewController.view;
+    if (self.handle && self.handle.superview == host) return;
+    JBHandleView *h = [[JBHandleView alloc] initWithFrame:host.bounds];
     h.opaque = NO;
     h.backgroundColor = UIColor.clearColor;
-    [h addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTapped:)]];
+    h.userInteractionEnabled = YES;
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTapped:)];
+    tap.cancelsTouchesInView = NO;
+    [h addGestureRecognizer:tap];
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePanned:)];
     pan.maximumNumberOfTouches = 1;
+    pan.cancelsTouchesInView = NO;
     [h addGestureRecognizer:pan];
     UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPressed:)];
     lp.minimumPressDuration = 0.45;
     [h addGestureRecognizer:lp];
-    [self.handleWindow addSubview:h];
+    [host addSubview:h];
+    if ([self.handleWindow isKindOfClass:JBHotWindow.class]) ((JBHotWindow *)self.handleWindow).hot = h;
     self.handle = h;
-    if ([self.window isKindOfClass:[JBWindow class]]) ((JBWindow *)self.window).passthroughExcept = nil;
-    JBLog(@"短柄：视图已建（窄窗口 %.0fx%.0f）",
-          (double)CGRectGetWidth(self.handleWindow.bounds), (double)CGRectGetHeight(self.handleWindow.bounds));
+    JBLog(@"短柄：热区视图已建");
 }
 
 - (CGRect)jbScreenBounds {
@@ -1177,34 +1200,45 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
     CGRect sb = [self jbScreenBounds];
     CGFloat W = CGRectGetWidth(sb), H = CGRectGetHeight(sb);
+    if (W < 100 || H < 100) { CGSize s = [UIScreen mainScreen].bounds.size; W = s.width; H = s.height; }
     if (W < 100 || H < 100) { W = 430; H = 932; }
     UIEdgeInsets si = [self jbSafeInsets];
 
-    CGFloat touchW = 28.0, touchH = 96.0;      // 触摸热区 = 窗口大小
+    CGFloat barW = clampd(JBStringFloat(@"HandleBarW") > 0.5 ? JBStringFloat(@"HandleBarW") : 7.0, 6.0, 8.0);
+    CGFloat barH = clampd(JBStringFloat(@"HandleBarH") > 0.5 ? JBStringFloat(@"HandleBarH") : 48.0, 44.0, 52.0);
+    CGFloat touchW = MAX(28.0, barW + 18.0);        // 热区比可见胶囊大一圈，好点
+    CGFloat touchH = MAX(96.0, barH + 40.0);
+
     CGFloat topY = si.top + 8.0;
     CGFloat botY = H - si.bottom - 8.0;
     if (botY - topY < touchH) botY = topY + touchH;
-    CGFloat cy = topY + self.handleRatio * (botY - topY);
+    CGFloat cy = JBBool(@"HandleYSet", NO) ? (topY + self.handleRatio * (botY - topY))
+                                           : (topY + botY) / 2.0;   // 没有历史位置就落安全区中线
     cy = MIN(MAX(cy, topY + touchH / 2.0), botY - touchH / 2.0);
 
     BOOL right = [self.side isEqualToString:@"right"];
     CGFloat x = right ? (W - touchW) : 0.0;
-    CGRect hf = CGRectMake(x, cy - touchH / 2.0, touchW, touchH);
 
+    if (self.handleDragging) {
+        // 拖动中把窗口拉成整条边缘：手指纵向滑出热区也还在窗口里，不会半路丢触摸
+        self.handleWindow.frame = CGRectMake(x, 0, touchW, H);
+        self.handle.frame = CGRectMake(0, cy - touchH / 2.0, touchW, touchH);
+    } else {
+        self.handleWindow.frame = CGRectMake(x, cy - touchH / 2.0, touchW, touchH);
+        self.handle.frame = CGRectMake(0, 0, touchW, touchH);
+    }
     self.handleWindow.hidden = !show;
     self.handleWindow.alpha = 1.0;
-    self.handleWindow.windowLevel = UIWindowLevelStatusBar + 1;
-    self.handleWindow.frame = hf;
-    self.handle.frame = self.handleWindow.bounds;
+    self.handleWindow.windowLevel = UIWindowLevelNormal + 100.0;
     self.handle.hidden = !show;
     self.handle.sideRight = right;
-    self.handle.barW = clampd(JBStringFloat(@"HandleBarW") > 0.5 ? JBStringFloat(@"HandleBarW") : 7.0, 6.0, 8.0);
-    self.handle.barH = clampd(JBStringFloat(@"HandleBarH") > 0.5 ? JBStringFloat(@"HandleBarH") : 48.0, 44.0, 52.0);
+    self.handle.barW = barW;
+    self.handle.barH = barH;
     self.handle.barColor = JBColorFromHex(self.handleHex, self.handleAlpha);
     [self.handle setNeedsDisplay];
     JBSetObject(@"JBHandleShown", @(show));
     NSString *info = [NSString stringWithFormat:@"窗口=%@ frame=%@ 短柄=%@ level=%.0f 屏幕=%.0fx%.0f 安全区=%.0f/%.0f",
-                      self.handleWindow.hidden ? @"藏" : @"显", NSStringFromCGRect(hf),
+                      self.handleWindow.hidden ? @"藏" : @"显", NSStringFromCGRect(self.handleWindow.frame),
                       self.handle.hidden ? @"藏" : @"显",
                       (double)self.handleWindow.windowLevel, (double)W, (double)H,
                       (double)si.top, (double)si.bottom];
@@ -1229,14 +1263,25 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         return;
     }
     BOOL show = JBBool(@"Enabled", YES) && JBBool(@"ShowHandle", YES);
-    if (show && (self.handle.hidden || self.handle.superview != self.handleWindow)) {
-        [self.handleWindow addSubview:self.handle];
+    UIView *host = self.handleWindow.rootViewController.view;
+    if (show && (self.handle.hidden || self.handle.superview != host)) {
+        [host addSubview:self.handle];
+        if ([self.handleWindow isKindOfClass:JBHotWindow.class]) ((JBHotWindow *)self.handleWindow).hot = self.handle;
         [self applyHandle];
         JBLog(@"看门狗：短柄不在窗口上，已挂回去");
         return;
     }
+    // 场景变了（旧窗口的 windowScene 是粘住的）：拆掉重建
+    UIWindowScene *ws = [self scene];
+    if (ws && self.handleWindow.windowScene != ws) {
+        self.handleWindow = nil;
+        self.handle = nil;
+        [self applyHandle];
+        JBLog(@"看门狗：场景变了，短柄窗口已重建");
+        return;
+    }
     CGRect sb = [self jbScreenBounds];
-    if (!CGRectIntersectsRect(self.handle.frame, sb) && show) {
+    if (!CGRectIntersectsRect(self.handleWindow.frame, sb) && show) {
         [self applyHandle];
         JBLog(@"看门狗：短柄跑到屏幕外，已重新贴边");
     }
@@ -1260,75 +1305,54 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 - (void)handlePanned:(UIPanGestureRecognizer *)g {
     CGRect sb = [self jbScreenBounds];
     CGFloat H = CGRectGetHeight(sb), W = CGRectGetWidth(sb);
+    if (H < 100) { CGSize s = [UIScreen mainScreen].bounds.size; W = s.width; H = s.height; }
     if (H < 100) { H = 932; W = 430; }
     UIEdgeInsets si = [self jbSafeInsets];
-    CGFloat touchH = 96.0;
+    CGFloat touchH = MAX(96.0, CGRectGetHeight(self.handle.bounds));
     CGFloat topY = si.top + 8.0;
     CGFloat botY = H - si.bottom - 8.0;
 
-    CGPoint t = [g translationInView:self.window];
-    CGPoint v = [g velocityInView:self.window];
+    CGPoint t = [g translationInView:self.handleWindow];
     BOOL isLeft = [self.side isEqualToString:@"left"];
     BOOL inwardDir = isLeft ? (t.x > 0) : (t.x < 0);          // 朝屏幕内侧
     CGFloat inward = isLeft ? t.x : -t.x;                      // 内侧为正的位移量
-    BOOL mostlyHorizontal = fabs(t.x) > fabs(t.y) * 1.2;
+    BOOL mostlyHorizontal = fabs(t.x) > fabs(t.y) * 1.20;
 
     if (g.state == UIGestureRecognizerStateBegan) {
-        self.dragStartMidY = CGRectGetMidY(self.handle.frame);
+        self.dragStartMidY = CGRectGetMidY(self.handleWindow.frame);
         self.dragInward = 0;
-        return;
-    }
-
-    if (g.state == UIGestureRecognizerStateChanged) {
-        if (inwardDir && mostlyHorizontal) {
-            self.dragInward = MAX(self.dragInward, inward);
-            // 拖到 16pt 就开始让环形菜单跟着进度浮出来（还没到阈值就半透明）
-            if (self.dragInward > 16.0 && !self.quick) {
-                [self jbShowQuickRingAt:CGPointMake(CGRectGetMidX(self.handle.frame) + (isLeft ? 40 : -40),
-                                                    CGRectGetMidY(self.handle.frame))];
-            }
-            if (self.quick) {
-                CGFloat prog = MIN(MAX((self.dragInward - 16.0) / 32.0, 0.15), 1.0);
-                self.quick.alpha = prog;
-            }
-            return;
-        }
-        // 主要纵向 → 上下挪短柄
-        CGFloat midY = MIN(MAX(self.dragStartMidY + t.y, topY + touchH / 2.0), botY - touchH / 2.0);
-        self.handleRatio = MIN(MAX((midY - topY) / MAX(botY - topY, 1.0), 0.0), 1.0);
+        // 窗口扩成整条边缘，手指纵向滑出去也不会丢触摸
+        self.handleDragging = YES;
         [self applyHandle];
         return;
     }
 
-    if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
-        CGFloat speed = fabs(v.x);
-        BOOL enough = (self.dragInward >= 48.0) && mostlyHorizontal
-                      && (speed > 250.0 || self.dragInward > 90.0);
-        if (self.quick) {
-            if (enough) {
-                [UIView animateWithDuration:0.2 animations:^{ self.quick.alpha = 1.0; }];
+    if (g.state == UIGestureRecognizerStateChanged) {
+        // 向内侧扫够 46pt 就立刻出环（0.3.0 的点按式之外，只多这一种触发）
+        if (inwardDir && mostlyHorizontal && inward >= 46.0) {
+            if (!self.quick) {
+                self.handleDragging = NO;
+                [self applyHandle];
+                [self jbShowQuickRingAt:CGPointMake(CGRectGetMidX(self.handleWindow.frame) + (isLeft ? 40 : -40),
+                                                    CGRectGetMidY(self.handleWindow.frame))];
                 [self jbSyncModal];
-                JBLog(@"短柄：内滑 %.0fpt → 环形菜单展开", self.dragInward);
-            } else {
-                [(JBQuickController *)self.quick dismissQuick];
-                self.quick = nil;
-                JBLog(@"短柄：内滑 %.0fpt 未到阈值，回弹", self.dragInward);
+                JBLog(@"短柄：内滑 %.0fpt → 环形菜单", inward);
             }
-        } else if (enough) {
-            [self jbShowQuickRingAt:CGPointMake(CGRectGetMidX(self.handle.frame) + (isLeft ? 40 : -40),
-                                                CGRectGetMidY(self.handle.frame))];
-            [self jbSyncModal];
-            JBLog(@"短柄：内滑 %.0fpt → 环形菜单", self.dragInward);
+            return;
         }
+        // 主要纵向 → 上下挪短柄
+        if (fabs(t.y) > fabs(t.x) && fabs(t.y) > 4.0) {
+            CGFloat midY = MIN(MAX(self.dragStartMidY + t.y, topY + touchH / 2.0), botY - touchH / 2.0);
+            self.handleRatio = clampd((midY - topY) / MAX(botY - topY, 1.0), 0.0, 1.0);
+            [self applyHandle];
+        }
+        return;
+    }
 
-        // 松手吸附最近边 + 记住高度
-        BOOL nearestRight = CGRectGetMidX(self.handleWindow.frame) > W / 2.0;
-        if (nearestRight != !isLeft) {
-            self.side = nearestRight ? @"right" : @"left";
-            JBSetObject(@"HandleSide", self.side);
-            JBSetObject(@"HandleRight", @(nearestRight));
-            JBLog(@"短柄：自动吸到 %@ 边", self.side);
-        }
+    if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled ||
+        g.state == UIGestureRecognizerStateFailed) {
+        self.handleDragging = NO;
+        self.dragInward = 0;
         JBSetObject(@"HandleY", @(self.handleRatio));
         JBSetObject(@"HandleYSet", @YES);
         [UIView animateWithDuration:0.22 animations:^{ [self applyHandle]; }];
@@ -1350,7 +1374,6 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     if (self.panel.superview) {
         [self.panel dismiss];
         self.panel = nil;
-        [self.window bringSubviewToFront:self.handle];
         [self jbSyncModal];
         JBLog(@"面板：收起");
         return;
@@ -1605,7 +1628,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.6.2 已注入 SpringBoard");
+        JBLog(@"constructor：季伯分屏 0.6.3 已注入 SpringBoard");
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
