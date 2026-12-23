@@ -195,6 +195,49 @@ static NSString *JBString(NSString *key, NSString *def) {
     } else {
         [bits addObject:@"桌面侧dylib=没记录（桌面侧没跑过 0.7.7+）"];
     }
+    // 扫一遍所有可能的注入目录：本机很可能还留着一份旧的 JiboSplit.dylib 被优先进
+    NSArray *dirs = @[@"/var/jb/Library/MobileSubstrate/DynamicLibraries",
+                      @"/var/jb/usr/lib/TweakInject",
+                      @"/Library/MobileSubstrate/DynamicLibraries",
+                      @"/usr/lib/TweakInject"];
+    NSDateFormatter *df2 = [NSDateFormatter new];
+    df2.dateFormat = @"MM-dd HH:mm";
+    NSMutableArray *found = [NSMutableArray array];
+    for (NSString *dir in dirs) {
+        NSArray *ls = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL];
+        if (!ls) continue;
+        for (NSString *f in ls) {
+            if (![f hasPrefix:@"JiboSplit"]) continue;
+            NSString *fp = [dir stringByAppendingPathComponent:f];
+            NSDictionary *a = [[NSFileManager defaultManager] attributesOfItemAtPath:fp error:NULL];
+            NSDate *m = a[NSFileModificationDate];
+            [found addObject:[NSString stringWithFormat:@"%@/%@ %@ %lluK",
+                              [dir stringByReplacingOccurrencesOfString:@"/var/jb" withString:@""],
+                              f, (m ? [df2 stringFromDate:m] : @"?"),
+                              (unsigned long long)([a[NSFileSize] unsignedLongLongValue] / 1024)]];
+        }
+    }
+    if (found.count) {
+        [bits addObject:@"盘上的插件文件："];
+        [bits addObjectsFromArray:found];
+    } else {
+        [bits addObject:@"盘上的插件文件：四个注入目录都没读到 JiboSplit（沙箱可能挡住）"];
+    }
+    NSString *inst = [NSString stringWithContentsOfFile:@"/var/mobile/Library/JiboSplit/install.txt"
+                                               encoding:NSUTF8StringEncoding error:NULL];
+    if (inst.length) {
+        NSArray *ls = [inst componentsSeparatedByString:@"\n"];
+        NSMutableArray *keep = [NSMutableArray array];
+        for (NSString *l in ls) {
+            if (!l.length) continue;
+            [keep addObject:l];
+            if (keep.count >= 10) break;
+        }
+        [bits addObject:@"安装记录 install.txt："];
+        [bits addObjectsFromArray:keep];
+    } else {
+        [bits addObject:@"安装记录：读不到 install.txt"];
+    }
     NSString *rl = JBRead(@"JBRespringLog");
     if ([rl isKindOfClass:[NSString class]] && rl.length) {
         [bits addObject:[NSString stringWithFormat:@"上次注销：%@", rl]];
