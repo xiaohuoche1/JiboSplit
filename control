@@ -6,4 +6,4 @@ Description: 侧边短柄呼出面板，选应用直接以小窗浮在桌面（�
 Maintainer: 季伯腾
 Author: 季伯腾
 Section: Tweaks
-Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0)
+Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
