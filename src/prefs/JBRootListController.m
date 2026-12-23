@@ -1,9 +1,9 @@
 //
 //  JBRootListController.m
-//  季伯分屏 · PreferenceBundle 主控制器（0.5.1）
+//  季伯分屏 · PreferenceBundle 主控制器（0.5.2）
 //
 //  教训：用代码造 PSSpecifier 时 cell 类型在这个宿主里解析不出来，整页退化成纯文字行
-//  （0.4.7/0.5.1 就是这样），PSButtonCell 连符号都没有。所以这版回到
+//  （0.4.7/0.5.2 就是这样），PSButtonCell 连符号都没有。所以这版回到
 //  「Root.plist 描述 + 控制器只做逻辑」：cell 全部由 plist 声明（已验证能渲染），
 //  控制器只管三件 plist 表达不了的事：
 //    1) 多选一互斥（默认模式三行、每行个数五行）；
@@ -89,6 +89,29 @@ static NSString *JBString(NSString *key, NSString *def) {
             break;
         }
     }
+}
+
+- (NSString *)jbHandleDiagnosis {
+    NSMutableArray *bits = [NSMutableArray array];
+    id info = JBRead(@"JBHandleInfo");
+    if ([info isKindOfClass:[NSString class]] && [info length]) [bits addObject:info];
+    NSError *err = nil;
+    NSString *all = [NSString stringWithContentsOfFile:kLogPath encoding:NSUTF8StringEncoding error:&err];
+    if (all.length) {
+        NSMutableArray *keep = [NSMutableArray array];
+        for (NSString *l in [all componentsSeparatedByString:@"\n"]) {
+            if ([l rangeOfString:@"短柄"].location != NSNotFound ||
+                [l rangeOfString:@"复查"].location != NSNotFound ||
+                [l rangeOfString:@"看门狗"].location != NSNotFound ||
+                [l rangeOfString:@"自愈"].location != NSNotFound) {
+                [keep addObject:l];
+                if (keep.count > 5) [keep removeObjectAtIndex:0];
+            }
+        }
+        [bits addObjectsFromArray:keep];
+    }
+    NSString *out = [bits componentsJoinedByString:@"\n"];
+    return out.length ? out : @"还没有短柄相关日志";
 }
 
 - (NSString *)jbLogTail {
