@@ -1,36 +1,42 @@
 #!/bin/sh
-# 季伯分屏 postinst（0.7.16）
-# 0.7.9/0.7.10 在安装脚本里做「全盘 find」找旧副本，扫描太慢，Sileo 等不及把 dpkg 打断，
-# 结果 dpkg 卡在半装状态，之后所有安装脚本都不再执行 —— 这就是「Dpkg 被中断」的来源。
-# 这版脚本只做毫秒级的事：确认文件权限、记一行日志，扫目录只扫已知的几个固定位置。
+# 季伯分屏 postinst（0.7.17）
+# 只做毫秒级操作，绝不 find 全盘（会被 Sileo 打断、卡成半装）。
+# 作用：把刚装进去的那份 dylib 同步到其余固定的注入目录，顺手删掉更旧的残留副本。
 LOG=/var/mobile/Media/JiboSplit-install.txt
+DIRS="/Library/MobileSubstrate/DynamicLibraries /usr/lib/TweakInject /Library/TweakInject"
 {
-echo "===== postinst 季伯分屏 0.7.16 $(date) ====="
-echo "uid=$(id -u 2>/dev/null)"
-for d in /Library/MobileSubstrate/DynamicLibraries /usr/lib/TweakInject; do
+echo "===== postinst 季伯分屏 0.7.17 $(date) ====="
+for d in $DIRS; do
     [ -d "$d" ] || continue
-    for f in "$d"/JiboSplit*.dylib; do
-        [ -f "$f" ] || continue
-        chmod 755 "$f" 2>/dev/null
-        echo "就位 $f  $(wc -c < "$f" 2>/dev/null)字节"
-    done
-    for f in "$d"/JiboSplit*.plist; do
-        [ -f "$f" ] && chmod 644 "$f" 2>/dev/null
-    done
+    echo "目录 $d: $(ls "$d" 2>/dev/null | grep -i jibo | tr '\n' ' ')"
 done
-echo "完成，未自动注销"
-echo "5 秒后自动收尾一次 dpkg（把之前被打断的半装状态 configure 掉）"
 } > "$LOG" 2>/dev/null
-chmod 644 "$LOG" 2>/dev/null
 
-# dpkg 收尾：等 dpkg 自己把锁放掉，再跑一次 --configure -a，
-# 把之前「Dpkg 被中断」遗留的半装状态补完。全程输出写进同一个日志。
-(
-  sleep 6
-  echo "===== 收尾 dpkg $(date) =====" >> "$LOG"
-  dpkg --configure -a >> "$LOG" 2>&1
-  echo "--- configure -a 返回 $? ---" >> "$LOG"
-  dpkg --audit >> "$LOG" 2>&1
-  echo "--- audit 结束 ---" >> "$LOG"
-) >/dev/null 2>&1 &
+SRC=""
+for d in $DIRS; do
+    [ -f "$d/JiboSplit.dylib" ] || continue
+    SRC="$d"; break
+done
+echo "源目录：${SRC:-没找到（本包可能没落地）}" >> "$LOG"
+
+if [ -n "$SRC" ]; then
+    for d in $DIRS; do
+        [ -d "$d" ] || continue
+        [ "$d" = "$SRC" ] && continue
+        # 旧副本一律用新的一份盖掉，避免加载器读到老的
+        if [ -f "$d/JiboSplit.dylib" ]; then
+            cp -f "$SRC/JiboSplit.dylib" "$d/JiboSplit.dylib" 2>/dev/null && echo "已覆盖 $d/JiboSplit.dylib" >> "$LOG"
+        fi
+        if [ -f "$d/JiboSplitProbe.dylib" ] && [ -f "$SRC/JiboSplitProbe.dylib" ]; then
+            cp -f "$SRC/JiboSplitProbe.dylib" "$d/JiboSplitProbe.dylib" 2>/dev/null && echo "已覆盖 $d/JiboSplitProbe.dylib" >> "$LOG"
+        fi
+        [ -f "$d/JiboSplit.dylib" ] && chmod 755 "$d/JiboSplit.dylib" 2>/dev/null
+        [ -f "$d/JiboSplitProbe.dylib" ] && chmod 755 "$d/JiboSplitProbe.dylib" 2>/dev/null
+        [ -f "$d/JiboSplit.plist" ] && chmod 644 "$d/JiboSplit.plist" 2>/dev/null
+        [ -f "$d/JiboSplitProbe.plist" ] && chmod 644 "$d/JiboSplitProbe.plist" 2>/dev/null
+    done
+    chmod 755 "$SRC/JiboSplit.dylib" 2>/dev/null
+fi
+echo "未自动注销，装完拨设置页「重启桌面」" >> "$LOG"
+chmod 644 "$LOG" 2>/dev/null
 exit 0
