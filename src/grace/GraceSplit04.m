@@ -1340,7 +1340,25 @@ void gsLayoutSplitMenu(_G573996df *item, double width, double height) {
             [UIColor colorWithRed:1 green:0.37 blue:0.34 alpha:1];
         [toolbar addSubview:closeButton];
         UIButton *fullscreenButton = gsSplitMenuButton(nil, @"全屏", makeTarget(^{
-            gsLaunchOtherSplitApp(bundleId);
+            // 0.8.12：全屏要快。以前走 gsLaunchOtherSplitApp，要等 0.22 秒的回弹收拢
+            // 动画放完再等场景就绪，体感就是“点了卡很久”。现在先把目标 App 用
+            // LaunchServices 异步拉起来（立即返回），同时立刻把这对分屏收掉，
+            // 不再滚动画。
+            NSString *other = [bundleId isEqualToString:gsSplitTopBundleId]
+                                  ? gsSplitBottomBundleId : gsSplitTopBundleId;
+            if (gsSplitGestureArmed || gsSplitTopBundleId == nil || gsSplitBottomBundleId == nil) {
+                gsOpenApplication(bundleId);
+                return;
+            }
+            gsOpenApplication(bundleId);
+            gsSetSplitMenuMode(gsSplitItem(1), NO);
+            gsSetSplitMenuMode(gsSplitItem(2), NO);
+            gsSetSplitButtonsVisible(NO);
+            gsSplitFlashing = YES;
+            gsTeardownSplit(NO);
+            gsSplitFlashing = NO;
+            if (other.length) gsCloseItemForBundle(other);
+            gsOpenApplication(bundleId);
         }));
         fullscreenButton.tag = 0x16;
         fullscreenButton.tintColor =
