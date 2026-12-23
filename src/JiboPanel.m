@@ -1137,7 +1137,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
     BOOL vis = (self.hotView && !self.hotView.hidden && self.hotView.superview != nil);
-    toast.text = [NSString stringWithFormat:@"季伯分屏 0.7.5 已加载\n短柄%@ %@",
+    toast.text = [NSString stringWithFormat:@"季伯分屏 0.7.6 已加载\n短柄%@ %@",
                   vis ? @"已显示" : @"未显示",
                   self.hotView ? NSStringFromCGRect(self.hotView.frame) : @"无短柄"];
     toast.numberOfLines = 3;
@@ -1236,10 +1236,10 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.7.5"]) return;
+    if ([ver isEqualToString:@"0.7.6"]) return;
     if (!JBBool(@"Enabled", YES)) { JBLog(@"自愈：启用被关掉，强制打开"); JBSetObject(@"Enabled", @YES); }
     if (!JBBool(@"ShowHandle", YES)) { JBLog(@"自愈：显示短柄被关掉，强制打开"); JBSetObject(@"ShowHandle", @YES); }
-    JBSetObject(@"JBHealVer", @"0.7.5");
+    JBSetObject(@"JBHealVer", @"0.7.6");
     [self refreshHandle];
 }
 
@@ -1842,8 +1842,8 @@ __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
         NSDateFormatter *df = [NSDateFormatter new];
         df.dateFormat = @"MM-dd HH:mm:ss";
-        JBLog(@"constructor：季伯分屏 0.7.5 已注入 SpringBoard @%@", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.7.5");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBLog(@"constructor：季伯分屏 0.7.6 已注入 SpringBoard @%@", [df stringFromDate:[NSDate date]]);
+        JBSetObject(@"JBVer", @"0.7.6");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

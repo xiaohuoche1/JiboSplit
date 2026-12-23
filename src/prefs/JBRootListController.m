@@ -14,6 +14,10 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #include <notify.h>
+#include <spawn.h>
+#include <errno.h>
+
+extern char **environ;
 
 @interface PSSpecifier : NSObject
 - (void)setProperty:(id)value forKey:(NSString *)key;
@@ -32,6 +36,35 @@
 
 static NSString *const kDom = @"com.jiboteng.split";
 static NSString *const kLogPath = @"/var/mobile/Library/JiboSplit/trace.log";
+
+// 从设置页里直接注销桌面：先试 sbreload，再退到 killall SpringBoard
+static NSString *JBRespringNow(void) {
+    NSArray *tries = @[@[@"/var/jb/usr/bin/sbreload", @[]],
+                       @[@"/usr/bin/sbreload", @[]],
+                       @[@"/var/jb/usr/bin/killall", @[@"-9", @"SpringBoard"]],
+                       @[@"/usr/bin/killall", @[@"-9", @"SpringBoard"]],
+                       @[@"/bin/kill", @[@"-9", @"SpringBoard"]]];
+    NSMutableString *log = [NSMutableString string];
+    for (NSArray *one in tries) {
+        NSString *path = one[0];
+        if (![[NSFileManager defaultManager] isExecutableFileAtPath:path]) {
+            [log appendFormat:@"%@ 不存在；", path];
+            continue;
+        }
+        NSArray *extra = one[1];
+        const char *argv[6] = {0};
+        argv[0] = path.UTF8String;
+        for (NSUInteger i = 0; i < extra.count && i < 4; i++) argv[i + 1] = [extra[i] UTF8String];
+        pid_t pid = 0;
+        int rc = posix_spawn(&pid, argv[0], NULL, NULL, (char *const *)argv, environ);
+        if (rc == 0) {
+            [log appendFormat:@"已执行 %@ %@", path, [extra componentsJoinedByString:@" "]];
+            return log;
+        }
+        [log appendFormat:@"%@ 失败(%d)；", path, rc];
+    }
+    return log;
+}
 
 static id JBRead(NSString *key) {
     CFPreferencesAppSynchronize((__bridge CFStringRef)kDom);
@@ -143,6 +176,10 @@ static NSString *JBString(NSString *key, NSString *def) {
     } else {
         [bits addObject:@"日志更新=读不到 trace.log"];
     }
+    NSString *rl = JBRead(@"JBRespringLog");
+    if ([rl isKindOfClass:[NSString class]] && rl.length) {
+        [bits addObject:[NSString stringWithFormat:@"上次注销：%@", rl]];
+    }
     NSString *logs = [self jbHandleDiagnosis];
     if (logs.length) {
         [bits addObject:@"最近日志："];
@@ -235,6 +272,17 @@ static NSString *JBString(NSString *key, NSString *def) {
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)spec {
     NSString *key = [spec propertyForKey:@"key"];
+
+    // 注销桌面：拨一下执行一次，然后自己弹回关
+    if ([key isEqualToString:@"JBRespring"]) {
+        if ([value boolValue]) {
+            NSString *res = JBRespringNow();
+            JBWrite(@"JBRespringLog", res);
+            JBWrite(@"JBRespring", @NO);
+            [self jbReloadNext];
+        }
+        return;
+    }
 
     [super setPreferenceValue:value specifier:spec];
 

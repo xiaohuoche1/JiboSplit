@@ -8,9 +8,9 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>点短柄＝呼出面板；从短柄往屏幕内侧滑、或在屏幕边缘轻扫＝呼出环形快捷菜单，点一个应用就按“默认模式”打开。长按短柄换左右边，拖动松手自动吸最近边。</string>
+			<string>装完新包必须注销桌面，SpringBoard 才会加载新的 dylib。</string>
 			<key>label</key>
-			<string>季伯分屏 · 0.6.5</string>
+			<string>季伯分屏</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -235,6 +235,26 @@
 			<string>HandleAlpha</string>
 			<key>label</key>
 			<string>透明度</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>装完包桌面侧还是旧版本时，拨一下这个开关就注销桌面（等价 Sileo 的注销）。</string>
+			<key>label</key>
+			<string>重载插件</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.split</string>
+			<key>key</key>
+			<string>JBRespring</string>
+			<key>label</key>
+			<string>立即注销桌面</string>
 		</dict>
 		<dict>
 			<key>cell</key>
