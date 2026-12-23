@@ -1078,6 +1078,9 @@ UIColor *gsSplitCapColor(void) {
 }
 
 void gsLayoutSplitItem(_G573996df *item) {
+    if (item == gsHandOffItem) {
+        return;
+    }
     BOOL detached = NO;
     if (gsSplitGestureArmed == YES && item.sceneView.window != nil &&
         item.sceneView.superview != item.clip) {

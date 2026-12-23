@@ -48,10 +48,9 @@ else
         rm -f "$d/JiboSplit.dylib" "$d/JiboSplit.plist" 2>/dev/null
     done
 fi
-echo "下面会自动重启桌面（约 3 秒后），完成后设置页 footer 的「桌面侧」应与本页一致"
+echo "装完了。请手动注销一次（设置页里拨「重启桌面」，或终端 killall -9 SpringBoard）"
+echo "重启后设置页 footer 的「桌面侧」应与本页一致"
 } > "$LOG" 2>/dev/null
 chmod 644 "$LOG" 2>/dev/null
-# 装完自动重启桌面，省得每次都要手动拨「重启桌面」（否则会出现设置页已是最新、
-# 桌面还在跑旧包的假象）。放后台等 3 秒，避免打断 dpkg 收尾。
-(sleep 3; killall -9 SpringBoard >/dev/null 2>&1) >/dev/null 2>&1 &
+# 0.8.17 起按作者要求改回手动注销：装完不再自动重启桌面。
 exit 0

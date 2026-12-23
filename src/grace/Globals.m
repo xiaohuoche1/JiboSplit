@@ -156,6 +156,7 @@ UIView * gsSnapshotSource;
 GSIconAskWindow * gsIconAskWindow;
 BOOL gsLandscapeIslandApplied;
 BOOL gsSplitFlashing;
+_G573996df * gsHandOffItem;
 NSString * gsRecordedPairKey;
 double gsRecordedPairAt;
 NSInteger gsSplitMiniRole;

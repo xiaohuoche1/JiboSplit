@@ -278,6 +278,10 @@ void gsLayoutFloatWindow(_G573996df *item) {
     if (item.minimized) {
         return;
     }
+    // 0.8.17：正在移交全屏的那一块已经铺满整屏了，别再被这里弹回小窗
+    if (item == gsHandOffItem) {
+        return;
+    }
     if (item.throwing) {
         gsStopThrowing(item, nil);
     }

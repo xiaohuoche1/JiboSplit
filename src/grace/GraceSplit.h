@@ -921,6 +921,8 @@ extern UIView * gsSnapshotSource;
 extern GSIconAskWindow * gsIconAskWindow;
 extern BOOL gsLandscapeIslandApplied;
 extern BOOL gsSplitFlashing;
+// 0.8.17：正在移交全屏的那一块，布局回调要跳过它，否则会被弹回小窗
+extern _G573996df *gsHandOffItem;
 extern NSString * gsRecordedPairKey;
 extern double gsRecordedPairAt;
 extern NSInteger gsSplitMiniRole;
