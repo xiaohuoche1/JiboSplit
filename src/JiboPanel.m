@@ -901,18 +901,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     JBLog(@"启动：窗口已建好 level=%.0f 第%ld次", (double)win.windowLevel, (long)self.bootTries);
 
     [self loadHandlePrefs];
-    JBHandleView *h = [[JBHandleView alloc] initWithFrame:CGRectZero];
-    h.opaque = NO;
-    h.backgroundColor = UIColor.clearColor;
-    [h addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTapped:)]];
-    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePanned:)];
-    pan.maximumNumberOfTouches = 1;
-    [h addGestureRecognizer:pan];
-    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPressed:)];
-    lp.minimumPressDuration = 0.45;
-    [h addGestureRecognizer:lp];
-    [root addSubview:h];
-    self.handle = h;
+    [self ensureHandle];
 
     [self applyHandle];
 
@@ -946,7 +935,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
-    toast.text = @"季伯分屏 0.4.6 已加载\n点右缘细条呼出面板";
+    toast.text = @"季伯分屏 0.4.7 已加载\n点右缘细条呼出面板";
     toast.numberOfLines = 2;
     toast.textAlignment = NSTextAlignmentCenter;
     toast.textColor = UIColor.whiteColor;
@@ -1006,10 +995,14 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 }
 
 - (void)recheckHandle {
-    if (!self.window || !self.handle) {
-        JBLog(@"复查：窗口或短柄对象不在了");
+    if (!self.window) {
+        JBLog(@"复查：窗口不在了");
         JBSetObject(@"JBHandleShown", @NO);
         return;
+    }
+    if (!self.handle) {
+        JBLog(@"复查：短柄视图丢了，重建");
+        [self ensureHandle];
     }
     BOOL enabled = JBBool(@"Enabled", YES);
     BOOL want = JBBool(@"ShowHandle", YES);
@@ -1033,7 +1026,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.4.6"]) return;
+    if ([ver isEqualToString:@"0.4.7"]) return;
     BOOL enabled = JBBool(@"Enabled", YES);
     BOOL show = JBBool(@"ShowHandle", YES);
     JBLog(@"自检：Enabled=%@ ShowHandle=%@", enabled ? @"开" : @"关", show ? @"开" : @"关");
@@ -1046,12 +1039,34 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         JBLog(@"自愈：显示短柄被写成关，强制打开");
         JBSetObject(@"ShowHandle", @YES);
     }
-    JBSetObject(@"JBHealVer", @"0.4.6");
+    JBSetObject(@"JBHealVer", @"0.4.7");
     [self applyHandle];
 }
 
+- (void)ensureHandle {
+    if (self.handle) return;
+    if (!self.window) return;
+    UIView *root = self.window.rootViewController.view;
+    if (!root) return;
+    JBHandleView *h = [[JBHandleView alloc] initWithFrame:CGRectZero];
+    h.opaque = NO;
+    h.backgroundColor = UIColor.clearColor;
+    [h addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTapped:)]];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePanned:)];
+    pan.maximumNumberOfTouches = 1;
+    [h addGestureRecognizer:pan];
+    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPressed:)];
+    lp.minimumPressDuration = 0.45;
+    [h addGestureRecognizer:lp];
+    [root addSubview:h];
+    self.handle = h;
+    JBLog(@"短柄：视图已建（ensureHandle）");
+}
+
 - (void)applyHandle {
-    if (!self.handle || !self.window) return;
+    if (!self.window) return;
+    [self ensureHandle];
+    if (!self.handle) return;
     BOOL show = JBBool(@"Enabled", YES) && JBBool(@"ShowHandle", YES);
     self.handle.hidden = !show;
     if (!show) return;
@@ -1151,7 +1166,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.4.6 已注入 SpringBoard");
+        JBLog(@"constructor：季伯分屏 0.4.7 已注入 SpringBoard");
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
