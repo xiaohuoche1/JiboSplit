@@ -818,14 +818,16 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
         return;
     }
     BOOL full = ![self.mode isEqualToString:@"float"];
-    [self dismiss];
-    if (!full) {
-        [self openFloatOrReuse:bid done:nil];
-    } else {
-        // 全屏打开：面板要立刻让开，别挡着 App 启动
+    if (full) {
+        // 全屏打开：先把启动发出去，再让面板淡出 —— 两件事并行，
+        // 不用等 0.18 秒的收起动画放完才开始拉 App（这一步又快 0.2 秒）。
         JBRemember(bid);
         JBOpenFullscreen(bid);
+        [self dismiss];
+        return;
     }
+    [self dismiss];
+    [self openFloatOrReuse:bid done:nil];
 }
 
 - (void)rowLongPressed:(UILongPressGestureRecognizer *)g {
@@ -1192,8 +1194,8 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 @property (nonatomic, strong) UIView *hotView;       // 热区（比视觉短柄大）
 @property (nonatomic, strong) UIView *handleBar;     // 视觉短柄（专用窗口里）
 @property (nonatomic, strong) UIView *backupBar;
-@property (nonatomic, strong) UIView *splitBar;      // 上下分屏的中间拖动条（自己画，不依赖引擎）
-@property (nonatomic, strong) UIView *splitMenu;     // 点拖动条弹的小菜单
+      // 上下分屏的中间拖动条（自己画，不依赖引擎）
+
 @property (nonatomic, strong) NSTimer *splitTimer;
 @property (nonatomic, weak) UIWindow *mirrorHost;   // 真正可见的系统窗口（状态栏那层）     // 备用短柄（画在主窗口上，防止专用窗口被系统吃掉）
 @property (nonatomic) CGSize lastScreenSize;
@@ -1687,114 +1689,14 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     }];
 }
 
+// 0.7.30：自绘分隔条整套删除（拖动、弹菜单都不要）。
+// 分屏时只保留系统侧自己的分屏条；这里只负责把老版本残留的条清掉。
+// 0.7.30：自绘分隔条整套删除（拖动条、点按弹菜单都不要），分屏只保留系统自己的分隔。
 - (void)jbSyncSplitBar {
     if (!self.window) return;
-    BOOL on = [self jbSplitActive];
-    if (on) {
-        if (!self.splitBar) [self jbBuildSplitBar];
-        self.splitBar.hidden = NO;
-        [self jbLayoutSplitBar];
-        [self.window.rootViewController.view bringSubviewToFront:self.splitBar];
-        if (self.splitMenu.superview) [self.window.rootViewController.view bringSubviewToFront:self.splitMenu];
-    } else if (self.splitBar) {
-        self.splitBar.hidden = YES;
-        if (self.splitMenu) { [self.splitMenu removeFromSuperview]; self.splitMenu = nil; }
+    if ([self.window isKindOfClass:[JBWindow class]]) {
+        ((JBWindow *)self.window).passthroughExtra = nil;
     }
-}
-
-- (void)jbBuildSplitBar {
-    UIView *host = self.window.rootViewController.view ?: self.window;
-    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 100, 44)];
-    bar.backgroundColor = [UIColor clearColor];
-
-    // 一条淡淡的分隔线，让上下两个应用看起来是分开的
-    UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 21, 100, 1.5)];
-    line.backgroundColor = [UIColor colorWithWhite:1 alpha:0.35];
-    line.tag = 861;
-    line.userInteractionEnabled = NO;
-    [bar addSubview:line];
-
-    UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 64, 22)];
-    pill.backgroundColor = [UIColor colorWithWhite:0.20 alpha:0.82];
-    pill.layer.cornerRadius = 11;
-    pill.tag = 862;
-    pill.userInteractionEnabled = NO;
-    [bar addSubview:pill];
-
-    for (NSInteger i = 0; i < 3; i++) {
-        UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(11 + i * 5, 9, 3, 4)];
-        dot.backgroundColor = [UIColor colorWithWhite:1 alpha:0.85];
-        dot.layer.cornerRadius = 1.5;
-        [pill addSubview:dot];
-    }
-
-    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(splitBarPanned:)];
-    pan.cancelsTouchesInView = NO;
-    [bar addGestureRecognizer:pan];
-
-    [host addSubview:bar];
-    self.splitBar = bar;
-    if ([self.window isKindOfClass:[JBWindow class]]) ((JBWindow *)self.window).passthroughExtra = bar;
-}
-
-- (void)jbLayoutSplitBar {
-    if (!self.splitBar || !self.window) return;
-    CGRect screen = self.window.bounds;
-    CGFloat y = clampd(gsSplitRatioCurrent, 0.15, 0.85) * screen.size.height;
-    self.splitBar.frame = CGRectMake(0, y - 22, screen.size.width, 44);
-    UIView *line = [self.splitBar viewWithTag:861];
-    line.frame = CGRectMake(0, 21, screen.size.width, 1.5);
-    UIView *pill = [self.splitBar viewWithTag:862];
-    pill.frame = CGRectMake((screen.size.width - 64) / 2, 11, 64, 22);
-}
-
-- (void)splitBarPanned:(UIPanGestureRecognizer *)g {
-    if (!self.window) return;
-    CGRect screen = self.window.bounds;
-    CGPoint p = [g locationInView:self.window];
-    CGFloat ratio = p.y / MAX(1.0, screen.size.height);
-    if (g.state == UIGestureRecognizerStateBegan) {
-        [self jbHaptic:UIImpactFeedbackStyleLight];
-        if (self.splitMenu) { [self.splitMenu removeFromSuperview]; self.splitMenu = nil; }
-    }
-    if (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) {
-        gsSplitRatioCurrent = clampd(ratio, 0.18, 0.82);
-        gsLayoutSplitWindows();
-        [self jbLayoutSplitBar];
-        return;
-    }
-    if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
-        [self jbHaptic:UIImpactFeedbackStyleLight];
-        gsLayoutSplitWindows();
-        [self jbLayoutSplitBar];
-        JBLog(@"分屏：拖动分隔条到 %.2f", gsSplitRatioCurrent);
-    }
-}
-
-// 分隔条只负责拖动：点一下不再弹任何菜单
-- (void)splitBarTapped:(UITapGestureRecognizer *)g {
-    if (self.splitMenu) { [self.splitMenu removeFromSuperview]; self.splitMenu = nil; }
-}
-
-- (void)splitMenuSwap {
-    if (self.splitMenu) { [self.splitMenu removeFromSuperview]; self.splitMenu = nil; }
-    gsSwapSplitRoles(YES);
-    [self jbLayoutSplitBar];
-}
-
-- (void)splitMenuEven {
-    if (self.splitMenu) { [self.splitMenu removeFromSuperview]; self.splitMenu = nil; }
-    gsSplitRatioCurrent = 0.5;
-    gsLayoutSplitWindows();
-    [self jbLayoutSplitBar];
-}
-
-- (void)splitMenuClose {
-    if (self.splitMenu) { [self.splitMenu removeFromSuperview]; self.splitMenu = nil; }
-    gsTeardownSplit(YES);
-    if (self.splitBar) self.splitBar.hidden = YES;
-    if ([self.window isKindOfClass:[JBWindow class]]) ((JBWindow *)self.window).passthroughExtra = nil;
-    [self jbSyncModal];
 }
 
 - (void)jbSyncModal {
@@ -2192,14 +2094,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.7.29 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.7.30 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.7.29");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.7.30");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
