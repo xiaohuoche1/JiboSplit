@@ -214,7 +214,7 @@ static NSArray *JBLoadApps(void) {
 
     // 0.7.29：左右留 10pt，面板基本贴满屏宽，高度按屏幕 0.62 更协调
     CGFloat w = self.bounds.size.width - 20;
-    CGFloat h = self.bounds.size.height * 0.62;
+    CGFloat h = self.bounds.size.height * 0.56;   // 0.8.32：比 0.62 收一点，别留一大片空白
     UIView *card = [[UIView alloc] initWithFrame:CGRectMake(10, self.bounds.size.height - h, w, h)];
     card.backgroundColor = JBColorBg;
     card.layer.cornerRadius = 30;
@@ -237,17 +237,17 @@ static NSArray *JBLoadApps(void) {
 
     // ===== 0.8.25：面板改成 0.9.3 那套版式（标题/副标题/三个胶囊/三张大卡/底部四项） =====
     // 所有尺寸都按卡片宽度比例算，不同机型上比例一致
-    CGFloat pad = round(w * 0.067);          // 左右内边距
-    CGFloat titleSize = round(w * 0.062);
-    CGFloat subSize = round(w * 0.037);
-    CGFloat btnH = round(w * 0.074);
-    CGFloat btnSize = round(w * 0.036);
-    CGFloat cardsTop = round(w * 0.170);
-    CGFloat cardH = round(w * 0.252);
-    CGFloat gap = round(w * 0.024);
+    CGFloat pad = round(w * 0.058);          // 左右内边距
+    CGFloat titleSize = round(w * 0.058);
+    CGFloat subSize = round(w * 0.034);
+    CGFloat btnH = round(w * 0.076);
+    CGFloat btnSize = round(w * 0.034);
+    CGFloat cardsTop = round(w * 0.166);
+    CGFloat cardH = round(w * 0.240);
+    CGFloat gap = round(w * 0.021);
     CGFloat cw = floor((w - pad * 2 - gap * 2) / 3.0);
-    CGFloat cardRadius = round(w * 0.048);
-    CGFloat tabH = round(w * 0.077);
+    CGFloat cardRadius = round(w * 0.042);
+    CGFloat tabH = round(w * 0.100);
 
     JBLog(@"面板：阶段1 头部");
     // 顶部小横条
@@ -259,10 +259,12 @@ static NSArray *JBLoadApps(void) {
     [card addSubview:grab];
 
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(pad, round(w * 0.036),
-                                                               w - pad * 2, titleSize * 1.25)];
+                                                               w * 0.42, titleSize * 1.25)];
     title.text = @"季伯分屏";
     title.font = [UIFont systemFontOfSize:titleSize weight:UIFontWeightBold];
     title.textColor = JBColorText;
+    title.adjustsFontSizeToFitWidth = YES;
+    title.minimumScaleFactor = 0.8;
     [card addSubview:title];
 
     UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(pad + 1,
@@ -300,8 +302,10 @@ static NSArray *JBLoadApps(void) {
         }
         if (!pill) pill = [[UIControl alloc] initWithFrame:CGRectZero];
         if (pill.subviews.count == 0) {
-            pill.backgroundColor = [UIColor colorWithWhite:1 alpha:0.92];
+            pill.backgroundColor = [UIColor whiteColor];
             pill.layer.cornerRadius = btnH * 0.5;
+            pill.layer.borderWidth = 0.5;
+            pill.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.06].CGColor;
             UILabel *pl = [UILabel new];
             pl.text = btnTitles[i];
             pl.font = pillFont;
@@ -319,7 +323,7 @@ static NSArray *JBLoadApps(void) {
         [pill addTarget:self action:NSSelectorFromString(btnSels[i])
      forControlEvents:UIControlEventTouchUpInside];
         [card addSubview:pill];
-        bx = CGRectGetMinX(pf) - round(w * 0.017);
+        bx = CGRectGetMinX(pf) - round(w * 0.020);
         if (i == 0) self.searchButton = (UIButton *)pill;
     }
     (void)pills;
@@ -347,7 +351,7 @@ static NSArray *JBLoadApps(void) {
     NSArray *icons = @[@"square.split.1x2", @"square.on.square", @"arrow.up.right.square"];
     NSArray *modes = @[@"split", @"float", @"full"];
     self.modeCards = [NSMutableArray array];
-    CGFloat iconSide = round(w * 0.082);
+    CGFloat iconSide = round(w * 0.062);
     for (NSInteger i = 0; i < 3; i++) {
         UIView *c = [[UIView alloc] initWithFrame:CGRectMake(pad + i * (cw + gap),
                                                              cardsTop, cw, cardH)];
@@ -355,14 +359,18 @@ static NSArray *JBLoadApps(void) {
         c.layer.cornerRadius = cardRadius;
         c.layer.cornerCurve = kCACornerCurveContinuous;
         c.layer.borderWidth = 1;
-        c.layer.borderColor = [UIColor colorWithWhite:0.92 alpha:1].CGColor;
+        c.layer.borderColor = [UIColor colorWithWhite:0.93 alpha:1].CGColor;
+        c.layer.shadowColor = [UIColor blackColor].CGColor;
+        c.layer.shadowOpacity = 0.05;
+        c.layer.shadowRadius = 10.0;
+        c.layer.shadowOffset = CGSizeMake(0, 3.0);
         c.tag = 700 + i;   // 只给卡片自己用；内容控件用 6xx，绝不和卡片号撞
         [c addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
                                                                        action:@selector(modeTapped:)]];
         [card addSubview:c];
 
         UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake((cw - iconSide) / 2,
-                                                                       round(cardH * 0.17),
+                                                                       round(cardH * 0.19),
                                                                        iconSide, iconSide)];
         @try {
             UIImageSymbolConfiguration *cfg =
@@ -382,7 +390,7 @@ static NSArray *JBLoadApps(void) {
         UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(0, round(cardH * 0.60),
                                                                cw, round(w * 0.045))];
         t.text = titles[i];
-        t.font = [UIFont systemFontOfSize:round(w * 0.040) weight:UIFontWeightSemibold];
+        t.font = [UIFont systemFontOfSize:round(w * 0.038) weight:UIFontWeightSemibold];
         t.textAlignment = NSTextAlignmentCenter;
         t.textColor = JBColorText;
         t.tag = 602;
@@ -391,7 +399,7 @@ static NSArray *JBLoadApps(void) {
         UILabel *d = [[UILabel alloc] initWithFrame:CGRectMake(0, round(cardH * 0.795),
                                                                cw, round(w * 0.036))];
         d.text = descs[i];
-        d.font = [UIFont systemFontOfSize:round(w * 0.029) weight:UIFontWeightRegular];
+        d.font = [UIFont systemFontOfSize:round(w * 0.028) weight:UIFontWeightRegular];
         d.textAlignment = NSTextAlignmentCenter;
         d.textColor = [UIColor colorWithWhite:0.55 alpha:1];
         d.tag = 603;
@@ -405,7 +413,9 @@ static NSArray *JBLoadApps(void) {
     // 底部分类四项
     CGFloat tabY = cardsTop + cardH + round(w * 0.045);
     UIView *tabBg = [[UIView alloc] initWithFrame:CGRectMake(pad, tabY, w - pad * 2, tabH)];
-    tabBg.backgroundColor = [UIColor colorWithWhite:0.955 alpha:1];
+    tabBg.backgroundColor = [UIColor colorWithWhite:0.945 alpha:1];
+    tabBg.layer.borderWidth = 0.5;
+    tabBg.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.03].CGColor;
     tabBg.layer.cornerRadius = tabH * 0.5;
     tabBg.layer.cornerCurve = kCACornerCurveContinuous;
     [card addSubview:tabBg];
@@ -413,7 +423,7 @@ static NSArray *JBLoadApps(void) {
 
     NSArray *tabNames = @[@"常用", @"工作", @"生活", @"全部"];
     NSArray *tabKeys = @[@"star", @"work", @"life", @"all"];
-    CGFloat inset = round(w * 0.008);
+    CGFloat inset = round(w * 0.010);
     CGFloat tw = floor((tabBg.bounds.size.width - inset * 2) / 4.0);
     self.tabButtons = [NSMutableArray array];
     for (NSInteger i = 0; i < 4; i++) {
@@ -422,7 +432,7 @@ static NSArray *JBLoadApps(void) {
                              tabBg.bounds.size.height - inset * 2);
         b.layer.cornerRadius = b.bounds.size.height * 0.5;
         [b setTitle:tabNames[i] forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont systemFontOfSize:round(w * 0.037) weight:UIFontWeightMedium];
+        b.titleLabel.font = [UIFont systemFontOfSize:round(w * 0.035) weight:UIFontWeightMedium];
         [b addTarget:self action:@selector(tabTapped:) forControlEvents:UIControlEventTouchUpInside];
         objc_setAssociatedObject(b, "tab", tabKeys[i], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [tabBg addSubview:b];
@@ -638,13 +648,15 @@ static CFTimeInterval JBLastWarmAt = 0;
                            font:(UIFont *)font
                          height:(CGFloat)height {
     UIControl *pill = [[UIControl alloc] initWithFrame:CGRectZero];
-    pill.backgroundColor = [UIColor colorWithWhite:1 alpha:0.92];
+    pill.backgroundColor = [UIColor whiteColor];
     pill.layer.cornerRadius = height * 0.5;
     pill.layer.cornerCurve = kCACornerCurveContinuous;
+    pill.layer.borderWidth = 0.5;
+    pill.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.06].CGColor;
 
     CGFloat iconSide = round(height * 0.44);
-    CGFloat gapX = round(height * 0.13);
-    CGFloat lead = round(height * 0.55);
+    CGFloat gapX = round(height * 0.10);
+    CGFloat lead = round(height * 0.42);
     CGSize ts = [titleText sizeWithAttributes:@{NSFontAttributeName: font}];
     CGFloat total = lead + iconSide + gapX + ceil(ts.width) + lead;
 
@@ -711,7 +723,7 @@ static CFTimeInterval JBLastWarmAt = 0;
         BOOL on = [modes[i] isEqualToString:self.mode];
         c.backgroundColor = on ? [UIColor colorWithRed:0.906 green:0.945 blue:1.0 alpha:1]
                                : [UIColor whiteColor];
-        c.layer.borderWidth = on ? 2.5 : 1;
+        c.layer.borderWidth = on ? 2 : 1;
         c.layer.borderColor = (on ? JBColorBlue
                                   : [UIColor colorWithWhite:0.92 alpha:1]).CGColor;
         UIView *iv0 = [c viewWithTag:601];
@@ -2612,14 +2624,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.31 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.32 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.31");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.32");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
