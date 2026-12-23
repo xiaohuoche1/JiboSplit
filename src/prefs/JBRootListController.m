@@ -1,9 +1,9 @@
 //
 //  JBRootListController.m
-//  季伯分屏 · PreferenceBundle 主控制器（0.5.0）
+//  季伯分屏 · PreferenceBundle 主控制器（0.5.1）
 //
 //  教训：用代码造 PSSpecifier 时 cell 类型在这个宿主里解析不出来，整页退化成纯文字行
-//  （0.4.7/0.5.0 就是这样），PSButtonCell 连符号都没有。所以这版回到
+//  （0.4.7/0.5.1 就是这样），PSButtonCell 连符号都没有。所以这版回到
 //  「Root.plist 描述 + 控制器只做逻辑」：cell 全部由 plist 声明（已验证能渲染），
 //  控制器只管三件 plist 表达不了的事：
 //    1) 多选一互斥（默认模式三行、每行个数五行）；

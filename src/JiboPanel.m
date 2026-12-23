@@ -802,11 +802,19 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 @implementation JBHandleView
 - (void)drawRect:(CGRect)rect {
     [super drawRect:rect];
-    CGContextRef ctx = UIGraphicsGetCurrentContext();
-    CGContextSetFillColorWithColor(ctx, (self.barColor ?: [UIColor colorWithWhite:0.07 alpha:0.6]).CGColor);
-    UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:self.bounds
-                                                cornerRadius:MIN(self.bounds.size.width, self.bounds.size.height) / 2.0];
-    [p fill];
+    UIColor *base = self.barColor ?: [UIColor colorWithWhite:0.07 alpha:0.6];
+    CGFloat r = MIN(self.bounds.size.width, self.bounds.size.height) / 2.0;
+    UIBezierPath *capsule = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:r];
+    [base setFill];
+    [capsule fill];
+    // 内侧浅色细线：深色壁纸/浅色界面上都能认出来
+    CGRect in = CGRectInset(self.bounds, 4.0, 10.0);
+    if (in.size.width > 1 && in.size.height > 4) {
+        UIBezierPath *line = [UIBezierPath bezierPathWithRoundedRect:in
+                                                       cornerRadius:MIN(in.size.width, in.size.height) / 2.0];
+        [[UIColor colorWithWhite:1.0 alpha:0.72] setFill];
+        [line fill];
+    }
 }
 - (void)setBarColor:(UIColor *)c {
     _barColor = c;
@@ -937,7 +945,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
     BOOL vis = (self.handle && !self.handle.hidden && CGRectGetWidth(self.handle.frame) > 1);
-    toast.text = [NSString stringWithFormat:@"季伯分屏 0.5.0 已加载\n短柄%@ %@",
+    toast.text = [NSString stringWithFormat:@"季伯分屏 0.5.1 已加载\n短柄%@ %@",
                   vis ? @"已显示" : @"未显示", NSStringFromCGRect(self.handle.frame)];
     toast.numberOfLines = 3;
 toast.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
@@ -954,6 +962,11 @@ toast.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), (__bridge const void *)self,
                                     JBHandlePrefsChanged, CFSTR("com.jiboteng.split/changed"),
                                     NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(jbRelayout)
+                                                 name:UIDeviceOrientationDidChangeNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(jbRelayout)
+                                                 name:UIApplicationDidChangeStatusBarFrameNotification object:nil];
     } @catch (NSException *e) {
         JBLog(@"启动异常：%@ %@", e.name, e.reason);
     }
@@ -1014,11 +1027,11 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     else if (!want) JBLog(@"复查：显示边缘短柄开关是关的（ShowHandle=0）");
     if (show && self.handle.hidden) {
         JBLog(@"复查：短柄被藏起来了，重新加回去");
-        [self.window.rootViewController.view addSubview:self.handle];
+        [self.window addSubview:self.handle];
         self.handle.hidden = NO;
         [self applyHandle];
     }
-    [self.window.rootViewController.view bringSubviewToFront:self.handle];
+    [self.window bringSubviewToFront:self.handle];
     CGRect sb = [UIScreen mainScreen].bounds;
     BOOL onScreen = CGRectIntersectsRect(self.handle.frame, sb) &&
                     CGRectGetWidth(self.handle.frame) > 1 && CGRectGetHeight(self.handle.frame) > 10;
@@ -1032,7 +1045,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 - (void)healHandleIfNeeded {
     NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.5.0"]) return;
+    if ([ver isEqualToString:@"0.5.1"]) return;
     BOOL enabled = JBBool(@"Enabled", YES);
     BOOL show = JBBool(@"ShowHandle", YES);
     JBLog(@"自检：Enabled=%@ ShowHandle=%@", enabled ? @"开" : @"关", show ? @"开" : @"关");
@@ -1045,15 +1058,14 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         JBLog(@"自愈：显示短柄被写成关，强制打开");
         JBSetObject(@"ShowHandle", @YES);
     }
-    JBSetObject(@"JBHealVer", @"0.5.0");
+    JBSetObject(@"JBHealVer", @"0.5.1");
     [self applyHandle];
 }
 
 - (void)ensureHandle {
     if (self.handle) return;
     if (!self.window) return;
-    UIView *root = self.window.rootViewController.view;
-    if (!root) return;
+    UIView *root = self.window;      // 直接挂窗口上：比 rootViewController.view 更靠上，不会被内容盖住
     JBHandleView *h = [[JBHandleView alloc] initWithFrame:CGRectZero];
     h.opaque = NO;
     h.backgroundColor = UIColor.clearColor;
@@ -1069,6 +1081,19 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     JBLog(@"短柄：视图已建（ensureHandle）");
 }
 
+- (CGRect)jbScreenBounds {
+    UIWindowScene *ws = self.window.windowScene ?: [self scene];
+    if (ws) return ws.coordinateSpace.bounds;
+    return [UIScreen mainScreen].bounds;
+}
+
+- (UIEdgeInsets)jbSafeInsets {
+    UIEdgeInsets i = self.window.safeAreaInsets;
+    if (i.top < 20) i.top = 59;
+    if (i.bottom < 10) i.bottom = 34;
+    return i;
+}
+
 - (void)applyHandle {
     if (!self.window) return;
     [self ensureHandle];
@@ -1076,17 +1101,27 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     BOOL show = JBBool(@"Enabled", YES) && JBBool(@"ShowHandle", YES);
     self.handle.hidden = !show;
     if (!show) return;
-    CGSize scr = [UIScreen mainScreen].bounds.size;
-    if (scr.width < 100 || scr.height < 100) scr = self.window.bounds.size;   // 窗口还没 attach 时 bounds 可能是 0
-    if (scr.width < 100 || scr.height < 100) scr = CGSizeMake(390, 844);
-    CGFloat thick = 12.0;                     // 贴边厚度
-    CGFloat len = self.handleLength;
-    CGFloat y = MIN(MAX(scr.height * self.handleRatio - len / 2, 40), scr.height - len - 40);
-    CGFloat x = [self.side isEqualToString:@"left"] ? 0 : scr.width - thick;
+    CGRect sb = [self jbScreenBounds];
+    CGFloat W = CGRectGetWidth(sb), H = CGRectGetHeight(sb);
+    if (W < 100 || H < 100) { W = 430; H = 932; }
+    UIEdgeInsets si = [self jbSafeInsets];
+    CGFloat thick = 16.0;                     // 贴边厚度（视觉更明显）
+    CGFloat inset = 3.0;                      // 离屏幕边缘留一点点，避开曲边
+    CGFloat top = si.top + 10;
+    CGFloat bottom = H - si.bottom - 12;
+    CGFloat len = MIN(MAX(self.handleLength, 40.0), MAX(80.0, bottom - top));
+    CGFloat y = H * self.handleRatio - len / 2.0;
+    y = MIN(MAX(y, top), bottom - len);
+    CGFloat x = [self.side isEqualToString:@"left"] ? inset : W - thick - inset;
     self.handle.frame = CGRectMake(x, y, thick, len);
     self.handle.barColor = JBColorFromHex(self.handleHex, self.handleAlpha);
-    [self.window.rootViewController.view bringSubviewToFront:self.handle];
+    [self.window bringSubviewToFront:self.handle];
     JBSetObject(@"JBHandleShown", @(show && CGRectGetWidth(self.handle.frame) > 1));
+}
+
+- (void)jbRelayout {
+    // 转屏或状态栏高度变了：等布局稳定再重新贴边
+    [self performSelector:@selector(applyHandle) withObject:nil afterDelay:0.35];
 }
 
 - (void)handleTapped:(UITapGestureRecognizer *)g {
@@ -1095,7 +1130,8 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 }
 
 - (void)handlePanned:(UIPanGestureRecognizer *)g {
-    CGSize scr = self.window.bounds.size;
+    CGSize scr = [self jbScreenBounds].size;
+    if (scr.height < 100) scr = CGSizeMake(430, 932);
     CGPoint t = [g translationInView:self.window];
     BOOL isLeft = [self.side isEqualToString:@"left"];
     CGFloat inward = isLeft ? t.x : -t.x;     // 朝屏幕内侧为正
@@ -1121,8 +1157,20 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         return;
     }
     if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
+        // 松手自动吸到最近的那条边（慢慢拖到屏幕中间也不会掉在半空）
+        CGFloat W = CGRectGetWidth([self jbScreenBounds]);
+        if (W < 100) W = 430;
+        BOOL nearestRight = CGRectGetMidX(self.handle.frame) > W / 2.0;
+        BOOL nowRight = [self.side isEqualToString:@"right"];
+        if (nearestRight != nowRight) {
+            self.side = nearestRight ? @"right" : @"left";
+            JBSetObject(@"HandleSide", self.side);
+            JBSetObject(@"HandleRight", @(nearestRight));
+            JBLog(@"短柄：自动吸到 %@ 边", self.side);
+        }
         JBSetObject(@"HandleY", @(self.handleRatio));
         JBSetObject(@"HandleYSet", @YES);
+        [UIView animateWithDuration:0.18 animations:^{ [self applyHandle]; }];
         JBLog(@"短柄：位置 %.2f", self.handleRatio);
     }
 }
@@ -1142,7 +1190,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     if (self.panel.superview) {
         [self.panel dismiss];
         self.panel = nil;
-        [self.window.rootViewController.view bringSubviewToFront:self.handle];
+        [self.window bringSubviewToFront:self.handle];
         JBLog(@"面板：收起");
         return;
     }
@@ -1174,7 +1222,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 
 __attribute__((constructor)) static void JiboUIInit(void) {
     @autoreleasepool {
-        JBLog(@"constructor：季伯分屏 0.5.0 已注入 SpringBoard");
+        JBLog(@"constructor：季伯分屏 0.5.1 已注入 SpringBoard");
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
