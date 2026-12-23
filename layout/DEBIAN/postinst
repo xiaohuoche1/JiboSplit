@@ -1,38 +1,43 @@
 #!/bin/sh
-# 季伯分屏 postinst（0.7.24）
-# 只做毫秒级操作，绝不 find 全盘（会被 Sileo 打断、卡成半装）。
-# 教训（0.7.24）：不能把 dylib 直接打进 /usr/lib/TweakInject 这类可能不存在的目录，
-# dpkg 解包会报 "unable to open xxx.dpkg-new: No such file or directory" 并把包卡成半装。
-# 所以：包里只放标准目录，其余注入目录由这里 mkdir -p 建好再拷贝。
+# 季伯分屏 postinst（0.7.25）
+# 毫秒级，不做全盘 find（会被 Sileo 打断、卡成半装）。
+# 设备实测：隐根的注入器真正读的是 <jbroot>/usr/lib/TweakInject/JiboSplit.dylib，
+# 其中 jbroot = /private/var/containers/Bundle/Application/.jbroot-XXXXXXXX。
+# 所以这里显式把新 dylib 补进 jbroot 的 TweakInject，再顾及其它标准目录。
 LOG=/var/mobile/Media/JiboSplit-install.txt
 DIRS="/Library/MobileSubstrate/DynamicLibraries /usr/lib/TweakInject /Library/TweakInject"
+ROOTS="$(ls -d /private/var/containers/Bundle/Application/.jbroot-* 2>/dev/null) $(ls -d /var/containers/Bundle/Application/.jbroot-* 2>/dev/null)"
+for r in $ROOTS; do
+    [ -d "$r" ] || continue
+    DIRS="$DIRS $r/usr/lib/TweakInject $r/Library/MobileSubstrate/DynamicLibraries"
+done
 {
-echo "===== postinst 季伯分屏 0.7.24 $(date) ====="
+echo "===== postinst 季伯分屏 0.7.25 $(date) ====="
+echo "jbroot：${ROOTS:-未发现}"
 SRC=""
 for d in $DIRS; do
     if [ -f "$d/JiboSplit.dylib" ]; then SRC="$d"; break; fi
 done
-echo "源目录：${SRC:-没找到刚落地的那份}"
+echo "源目录：${SRC:-没找到刚落地的 dylib}"
 if [ -n "$SRC" ]; then
     for d in $DIRS; do
         [ -d "$d" ] || mkdir -p "$d" 2>/dev/null
-        [ -d "$d" ] || { echo "建不出目录 $d"; continue; }
-        if [ "$d" != "$SRC" ]; then
-            cp -f "$SRC/JiboSplit.dylib" "$d/JiboSplit.dylib" 2>/dev/null && echo "已补 $d/JiboSplit.dylib"
-            [ -f "$SRC/JiboSplit.plist" ] && cp -f "$SRC/JiboSplit.plist" "$d/JiboSplit.plist" 2>/dev/null
-            if [ -f "$d/JiboSplitProbe.dylib" ] && [ -f "$SRC/JiboSplitProbe.dylib" ]; then
-                cp -f "$SRC/JiboSplitProbe.dylib" "$d/JiboSplitProbe.dylib" 2>/dev/null && echo "已补 $d/JiboSplitProbe.dylib"
-            fi
+        [ -d "$d" ] || continue
+        [ "$d" = "$SRC" ] && continue
+        cp -f "$SRC/JiboSplit.dylib" "$d/JiboSplit.dylib" 2>/dev/null && echo "已补 $d/JiboSplit.dylib"
+        [ -f "$SRC/JiboSplit.plist" ] && cp -f "$SRC/JiboSplit.plist" "$d/JiboSplit.plist" 2>/dev/null
+        if [ -f "$d/JiboSplitProbe.dylib" ] && [ -f "$SRC/JiboSplitProbe.dylib" ]; then
+            cp -f "$SRC/JiboSplitProbe.dylib" "$d/JiboSplitProbe.dylib" 2>/dev/null && echo "已补 $d/JiboSplitProbe.dylib"
         fi
-        [ -f "$d/JiboSplit.dylib" ] && chmod 755 "$d/JiboSplit.dylib" 2>/dev/null
-        [ -f "$d/JiboSplitProbe.dylib" ] && chmod 755 "$d/JiboSplitProbe.dylib" 2>/dev/null
-        [ -f "$d/JiboSplit.plist" ] && chmod 644 "$d/JiboSplit.plist" 2>/dev/null
-        [ -f "$d/JiboSplitProbe.plist" ] && chmod 644 "$d/JiboSplitProbe.plist" 2>/dev/null
     done
 fi
 for d in $DIRS; do
-    [ -d "$d" ] || continue
-    echo "目录 $d -> $(ls -l "$d" 2>/dev/null | grep -i jibo | awk '{print $5, $NF}' | tr '\n' ' ')"
+    [ -f "$d/JiboSplit.dylib" ] || continue
+    chmod 755 "$d/JiboSplit.dylib" 2>/dev/null
+    [ -f "$d/JiboSplitProbe.dylib" ] && chmod 755 "$d/JiboSplitProbe.dylib" 2>/dev/null
+    [ -f "$d/JiboSplit.plist" ] && chmod 644 "$d/JiboSplit.plist" 2>/dev/null
+    [ -f "$d/JiboSplitProbe.plist" ] && chmod 644 "$d/JiboSplitProbe.plist" 2>/dev/null
+    echo "落地 $d/JiboSplit.dylib $(ls -l "$d/JiboSplit.dylib" 2>/dev/null | awk '{print $5}') 字节"
 done
 echo "未自动注销，装完拨设置页「重启桌面」"
 } > "$LOG" 2>/dev/null

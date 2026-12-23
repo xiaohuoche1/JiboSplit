@@ -1,19 +1,9 @@
 #!/bin/sh
-# 季伯分屏 preinst（0.7.24）
-# 只做毫秒级操作：把上一次装在不同注入目录里的旧副本先清干净，
-# 这样装新包时不会出现「加载器读到旧的一份」或「两个目录各一份互相打架」。
+# 季伯分屏 preinst（0.7.25）
+# 这里什么都不删：dpkg 解包本身就会覆盖同名文件。
+# 0.7.23 的教训：preinst 先删旧 dylib，一旦随后 unpack 失败（目录不存在等），
+# 桌面上就一个 dylib 都不剩，表现成「装完短柄直接消失」。
 LOG=/var/mobile/Media/JiboSplit-install.txt
-DIRS="/Library/MobileSubstrate/DynamicLibraries /usr/lib/TweakInject /Library/TweakInject"
-{
-echo "===== preinst 季伯分屏 0.7.24 $(date) ====="
-for d in $DIRS; do
-    [ -d "$d" ] || continue
-    for f in JiboSplit.dylib JiboSplit.plist; do
-        if [ -f "$d/$f" ]; then
-            rm -f "$d/$f" 2>/dev/null && echo "preinst 已清旧副本 $d/$f"
-        fi
-    done
-done
-} > "$LOG" 2>/dev/null
+echo "===== preinst 季伯分屏 0.7.25 $(date) 不做任何删除 =====" > "$LOG" 2>/dev/null
 chmod 644 "$LOG" 2>/dev/null
 exit 0
