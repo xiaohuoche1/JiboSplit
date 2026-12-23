@@ -79,16 +79,60 @@ static NSString *JBString(NSString *key, NSString *def) {
     return s;
 }
 
-// 把 trace.log 末尾几行写进「加载状态」组的 footer
+// 「短柄诊断」：状态灯 + 窗口实况 + 短柄相关日志，一次性写进该组 footer
 - (void)jbAttachLogFooter {
-    NSString *tail = [self jbLogTail];
-    for (PSSpecifier *s in [self specifiers]) {
-        NSString *nm = [s name];
-        if ([nm hasPrefix:@"加载状态"]) {
-            [s setProperty:tail forKey:@"footerText"];
+    NSString *text = [self jbDiagnosisText];
+    for (PSSpecifier *sp in [self specifiers]) {
+        NSString *nm = [sp name];
+        if ([nm hasPrefix:@"加载状态"] || [nm hasPrefix:@"短柄诊断"]) {
+            [sp setProperty:@"短柄诊断（每次进页面自动刷新）" forKey:@"label"];
+            [sp setProperty:text forKey:@"footerText"];
             break;
         }
     }
+}
+
+- (NSString *)jbVersion {
+    id v = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    return [v isKindOfClass:[NSString class]] ? v : @"?";
+}
+
+- (NSString *)jbDiagnosisText {
+    NSMutableArray *bits = [NSMutableArray array];
+    BOOL injected = [JBRead(@"JBAlive") boolValue];
+    BOOL windowOK = [JBRead(@"JBWindowOK") boolValue];
+    BOOL onScreen = [JBRead(@"JBHandleShown") boolValue];
+    NSString *mine = [self jbVersion];
+    NSString *sbv = JBString(@"JBVer", @"");
+    NSString *verLine;
+    if (!injected || !sbv.length) {
+        verLine = [NSString stringWithFormat:@"本页 %@ · 桌面侧没注入（插件没加载）", mine];
+    } else if (![sbv isEqualToString:mine]) {
+        verLine = [NSString stringWithFormat:@"本页 %@ · 桌面侧还在跑 %@ ← 没注销桌面，新代码没生效", mine, sbv];
+    } else {
+        verLine = [NSString stringWithFormat:@"本页 %@ · 桌面侧 %@ 一致", mine, sbv];
+    }
+    [bits addObject:verLine];
+    [bits addObject:[NSString stringWithFormat:@"注入%@ 建窗%@ 屏上%@",
+                     injected ? @"✓" : @"✗", windowOK ? @"✓" : @"✗", onScreen ? @"✓" : @"✗"]];
+    id info = JBRead(@"JBHandleInfo");
+    if ([info isKindOfClass:[NSString class]] && [info length]) {
+        [bits addObject:info];
+    } else {
+        [bits addObject:@"窗口实况：还没写入（SpringBoard 侧没跑到布局）"];
+    }
+    [bits addObject:[NSString stringWithFormat:@"启用=%@ 显示短柄=%@ 内扫=%@ 边=%@ 透明度=%@",
+                     [JBRead(@"Enabled") boolValue] ? @"开" : @"关",
+                     [JBRead(@"ShowHandle") boolValue] ? @"开" : @"关",
+                     [JBRead(@"SweepEdge") boolValue] ? @"开" : @"关",
+                     [JBRead(@"HandleRight") boolValue] ? @"右" : @"左",
+                     JBString(@"HandleAlpha", @"0.9")]];
+    NSString *logs = [self jbHandleDiagnosis];
+    if (logs.length) {
+        [bits addObject:@"最近日志："];
+        [bits addObject:logs];
+    }
+    return [bits componentsJoinedByString:@"\n"];
 }
 
 - (NSString *)jbHandleDiagnosis {
@@ -133,6 +177,8 @@ static NSString *JBString(NSString *key, NSString *def) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self jbNormalize];
+    [self jbAttachLogFooter];
+    [self reloadSpecifiers];      // 每次进页面都重新算一次诊断文本
 }
 
 #pragma mark - 互斥归一化
