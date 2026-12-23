@@ -200,10 +200,10 @@ static NSArray *JBLoadApps(void) {
     [self addSubview:dim];
     self.dim = dim;
 
-    CGFloat w = self.bounds.size.width - 16;
-    // 0.7.21：卡片高度改为屏幕五分之三，顶边落在屏幕 2/5 处
-    CGFloat h = self.bounds.size.height * 0.6;
-    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(8, self.bounds.size.height - h, w, h)];
+    // 0.7.29：左右留 10pt，面板基本贴满屏宽，高度按屏幕 0.62 更协调
+    CGFloat w = self.bounds.size.width - 20;
+    CGFloat h = self.bounds.size.height * 0.62;
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(10, self.bounds.size.height - h, w, h)];
     card.backgroundColor = JBColorBg;
     card.layer.cornerRadius = 30;
     card.layer.cornerCurve = kCACornerCurveContinuous;
@@ -212,14 +212,14 @@ static NSArray *JBLoadApps(void) {
     self.card = card;
 
     // 顶部小横条
-    UIView *grab = [[UIView alloc] initWithFrame:CGRectMake((w - 40) / 2, 6, 40, 4)];
+    UIView *grab = [[UIView alloc] initWithFrame:CGRectMake((w - 40) / 2, 8, 40, 4)];
     grab.backgroundColor = [UIColor colorWithWhite:0.78 alpha:1];
     grab.layer.cornerRadius = 2.5;
     [card addSubview:grab];
 
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(18, 14, w - 200, 24)];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(20, 18, w - 210, 26)];
     title.text = @"季伯分屏";
-    title.font = [UIFont systemFontOfSize:18 weight:UIFontWeightBold];
+    title.font = [UIFont systemFontOfSize:19 weight:UIFontWeightBold];
     title.textColor = JBColorText;
     [card addSubview:title];
 
@@ -232,7 +232,7 @@ static NSArray *JBLoadApps(void) {
     self.subLabel = sub;
 
     // 右上三个胶囊按钮
-    CGFloat bx = w - 20;
+    CGFloat bx = w - 18;
     NSArray *names = @[@"✕", @"结束", @"搜索"];
     NSArray *sels = @[@"closeTapped", @"endAll", @"toggleSearch"];
     for (NSInteger i = 0; i < 3; i++) {
@@ -240,9 +240,9 @@ static NSArray *JBLoadApps(void) {
         CGSize ts = [t sizeWithAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium]}];
         CGFloat bw = MAX(34, ts.width + 20);
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-        b.frame = CGRectMake(bx - bw, 12, bw, 26);
+        b.frame = CGRectMake(bx - bw, 16, bw, 28);
         b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.9];
-        b.layer.cornerRadius = 13;
+        b.layer.cornerRadius = 14;
         [b setTitle:t forState:UIControlStateNormal];
         [b setTitleColor:(i == 1 ? [UIColor colorWithRed:0.95 green:0.33 blue:0.30 alpha:1] : JBColorBlue)
                 forState:UIControlStateNormal];
@@ -254,7 +254,7 @@ static NSArray *JBLoadApps(void) {
     }
 
     // 搜索框（默认隐藏）
-    UITextField *tf = [[UITextField alloc] initWithFrame:CGRectMake(18, 40, w - 36, 32)];
+    UITextField *tf = [[UITextField alloc] initWithFrame:CGRectMake(20, 52, w - 40, 34)];
     tf.backgroundColor = [UIColor colorWithWhite:1 alpha:0.95];
     tf.layer.cornerRadius = 12;
     tf.placeholder = @"搜索应用";
@@ -269,24 +269,24 @@ static NSArray *JBLoadApps(void) {
     self.search = tf;
 
     // 三模式
-    CGFloat top = 42;
-    CGFloat gap = 8;
-    CGFloat cw = (w - 36 - gap * 2) / 3;
+    CGFloat top = 56;
+    CGFloat gap = 10;
+    CGFloat cw = (w - 40 - gap * 2) / 3;
     NSArray *titles = @[@"上下分屏", @"悬浮小窗", @"全屏打开"];
     NSArray *descs = @[@"两边对照", @"随手打开", @"整个屏幕"];
     NSArray *icons = @[@"rectangle.split.2x1", @"rectangle.on.rectangle", @"arrow.up.right"];
     NSArray *modes = @[@"split", @"float", @"full"];
     self.modeCards = [NSMutableArray array];
     for (NSInteger i = 0; i < 3; i++) {
-        UIView *c = [[UIView alloc] initWithFrame:CGRectMake(18 + i * (cw + gap), top, cw, 52)];
+        UIView *c = [[UIView alloc] initWithFrame:CGRectMake(20 + i * (cw + gap), top, cw, 70)];
         c.backgroundColor = JBColorCard;
-        c.layer.cornerRadius = 14;
+        c.layer.cornerRadius = 18;
         c.layer.cornerCurve = kCACornerCurveContinuous;
         c.tag = 400 + i;
         [c addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(modeTapped:)]];
         [card addSubview:c];
 
-        UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake((cw - 20) / 2, 9, 20, 20)];
+        UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake((cw - 24) / 2, 14, 24, 24)];
         iv.image = [UIImage systemImageNamed:icons[i]];
         iv.tintColor = JBColorText;
         iv.contentMode = UIViewContentModeScaleAspectFit;
@@ -294,14 +294,14 @@ static NSArray *JBLoadApps(void) {
         iv.userInteractionEnabled = NO;
         [c addSubview:iv];
 
-        UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(0, 32, cw, 18)];
+        UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(0, 43, cw, 18)];
         t.text = titles[i];
-        t.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
+        t.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
         t.textAlignment = NSTextAlignmentCenter;
         t.textColor = JBColorText;
         [c addSubview:t];
 
-        UILabel *d = [[UILabel alloc] initWithFrame:CGRectMake(0, 62, cw, 16)];
+        UILabel *d = [[UILabel alloc] initWithFrame:CGRectMake(0, 78, cw, 16)];
         d.text = descs[i];
         d.hidden = YES;
         d.font = [UIFont systemFontOfSize:10.5];
@@ -314,23 +314,23 @@ static NSArray *JBLoadApps(void) {
     }
 
     // 分类
-    CGFloat tabY = top + 52 + 10;
-    UIView *tabBg = [[UIView alloc] initWithFrame:CGRectMake(18, tabY, w - 36, 34)];
+    CGFloat tabY = top + 70 + 14;
+    UIView *tabBg = [[UIView alloc] initWithFrame:CGRectMake(20, tabY, w - 40, 38)];
     tabBg.backgroundColor = [UIColor colorWithWhite:0.93 alpha:1];
-    tabBg.layer.cornerRadius = 17;
+    tabBg.layer.cornerRadius = 19;
     [card addSubview:tabBg];
     self.tabBg = tabBg;
 
     NSArray *tabNames = @[@"常用", @"工作", @"生活", @"全部"];
     NSArray *tabKeys = @[@"star", @"work", @"life", @"all"];
-    CGFloat tw = (w - 36 - 6) / 4;
+    CGFloat tw = (w - 40 - 6) / 4;
     self.tabButtons = [NSMutableArray array];
     for (NSInteger i = 0; i < 4; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-        b.frame = CGRectMake(3 + i * tw, 3, tw, 28);
-        b.layer.cornerRadius = 14;
+        b.frame = CGRectMake(3 + i * tw, 3, tw, 32);
+        b.layer.cornerRadius = 16;
         [b setTitle:tabNames[i] forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+        b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
         [b addTarget:self action:@selector(tabTapped:) forControlEvents:UIControlEventTouchUpInside];
         objc_setAssociatedObject(b, "tab", tabKeys[i], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [tabBg addSubview:b];
@@ -338,14 +338,14 @@ static NSArray *JBLoadApps(void) {
     }
 
     // 列表
-    CGFloat listY = tabY + 34 + 8;
-    UIScrollView *list = [[UIScrollView alloc] initWithFrame:CGRectMake(0, listY, w, h - listY - 24)];
+    CGFloat listY = tabY + 38 + 10;
+    UIScrollView *list = [[UIScrollView alloc] initWithFrame:CGRectMake(0, listY, w, h - listY - 30)];
     list.alwaysBounceVertical = YES;
     list.showsVerticalScrollIndicator = NO;
     [card addSubview:list];
     self.list = list;
 
-    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(0, h - 20, w, 16)];
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(0, h - 24, w, 16)];
     hint.text = @"点应用直接开始 · 点四周收起";
     hint.font = [UIFont systemFontOfSize:10.5];
     hint.textColor = [UIColor colorWithWhite:0.62 alpha:1];
@@ -630,27 +630,28 @@ static void JBLaunchViaSBS(NSString *bid) {
 
 static void JBOpenFullscreen(NSString *bid) {
     if (!bid.length) return;
-    // 这个 App 之前被我们开成浮窗了：先把浮窗关掉，否则激活后还在小窗里
+    // 这个 App 之前被我们开成浮窗了：先收掉浮窗，否则激活后还是小窗
     if (gsItemsByBundle[bid] != nil) {
         @try { gsCloseBundle(bid); } @catch (NSException *e) {}
     }
+    JBRemember(bid);
+    // 0.7.29：先判进程。已经在跑就一次激活（几十毫秒就到位）；
+    // 没在跑直接走 LSApplicationWorkspace 启动 —— iOS 16 上 SBSLaunchApplicationWithIdentifier
+    // 是老接口，常常被忽略，原来要等 1.8 秒那次兜底才真的起来，所以体感特别慢。
     if (JBPidForBundle(bid) > 0) {
-        gsActivateApp(bid);          // 进程已经在跑：直接拉到前台，最快
+        gsActivateApp(bid);
     } else {
-        JBLaunchViaSBS(bid);         // 没在跑：交给系统启动服务
+        gsOpenApplication(bid);
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        if (JBPidForBundle(bid) > 0) {
-            gsActivateApp(bid);      // 起来了但没到最前面，再推一次
-        } else {
-            JBLaunchViaSBS(bid);
-        }
+        if (JBPidForBundle(bid) > 0) gsActivateApp(bid);
+        else gsOpenApplication(bid);
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.8 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        if (JBPidForBundle(bid) <= 0) gsOpenApplication(bid);   // 最后兜底一次
-        else gsActivateApp(bid);
+        if (JBPidForBundle(bid) > 0) gsActivateApp(bid);
+        else JBLaunchViaSBS(bid);      // 最后兜底
     });
 }
 
@@ -986,8 +987,8 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
     self.subLabel.hidden = s;
     for (UIView *c in self.modeCards) c.hidden = s;
     self.tabBg.hidden = s;
-    CGFloat listY = s ? 78 : (self.tabBg.frame.origin.y + 34 + 8);
-    self.list.frame = CGRectMake(0, listY, w, h - listY - 24);
+    CGFloat listY = s ? 94 : (self.tabBg.frame.origin.y + 38 + 10);
+    self.list.frame = CGRectMake(0, listY, w, h - listY - 30);
     self.hint.hidden = s;
     [self buildRows];
 }
@@ -2191,14 +2192,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.7.28 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.7.29 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.7.28");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.7.29");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
