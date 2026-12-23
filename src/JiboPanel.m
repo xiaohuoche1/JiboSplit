@@ -200,8 +200,8 @@ static NSArray *JBLoadApps(void) {
     self.dim = dim;
 
     CGFloat w = self.bounds.size.width - 16;
-    // 0.7.17：卡片整体下移到屏幕下半部分，顶边贴着屏幕中线
-    CGFloat h = self.bounds.size.height * 0.5;
+    // 0.7.18：卡片只占屏幕四分之一，顶边在屏幕 3/4 处
+    CGFloat h = self.bounds.size.height * 0.25;
     UIView *card = [[UIView alloc] initWithFrame:CGRectMake(8, self.bounds.size.height - h, w, h)];
     card.backgroundColor = JBColorBg;
     card.layer.cornerRadius = 30;
@@ -211,14 +211,14 @@ static NSArray *JBLoadApps(void) {
     self.card = card;
 
     // 顶部小横条
-    UIView *grab = [[UIView alloc] initWithFrame:CGRectMake((w - 40) / 2, 8, 40, 5)];
+    UIView *grab = [[UIView alloc] initWithFrame:CGRectMake((w - 40) / 2, 6, 40, 4)];
     grab.backgroundColor = [UIColor colorWithWhite:0.78 alpha:1];
     grab.layer.cornerRadius = 2.5;
     [card addSubview:grab];
 
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(22, 20, w - 210, 30)];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(18, 14, w - 200, 24)];
     title.text = @"季伯分屏";
-    title.font = [UIFont systemFontOfSize:24 weight:UIFontWeightBold];
+    title.font = [UIFont systemFontOfSize:18 weight:UIFontWeightBold];
     title.textColor = JBColorText;
     [card addSubview:title];
 
@@ -236,24 +236,24 @@ static NSArray *JBLoadApps(void) {
     NSArray *sels = @[@"closeTapped", @"endAll", @"toggleSearch"];
     for (NSInteger i = 0; i < 3; i++) {
         NSString *t = names[i];
-        CGSize ts = [t sizeWithAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightMedium]}];
-        CGFloat bw = MAX(38, ts.width + 26);
+        CGSize ts = [t sizeWithAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium]}];
+        CGFloat bw = MAX(34, ts.width + 20);
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-        b.frame = CGRectMake(bx - bw, 16, bw, 30);
+        b.frame = CGRectMake(bx - bw, 12, bw, 26);
         b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.9];
-        b.layer.cornerRadius = 15;
+        b.layer.cornerRadius = 13;
         [b setTitle:t forState:UIControlStateNormal];
         [b setTitleColor:(i == 1 ? [UIColor colorWithRed:0.95 green:0.33 blue:0.30 alpha:1] : JBColorBlue)
                 forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+        b.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
         [b addTarget:self action:NSSelectorFromString(sels[i]) forControlEvents:UIControlEventTouchUpInside];
         [card addSubview:b];
-        bx -= (bw + 8);
+        bx -= (bw + 6);
         if (i == 2) self.searchButton = b;
     }
 
     // 搜索框（默认隐藏）
-    UITextField *tf = [[UITextField alloc] initWithFrame:CGRectMake(20, 56, w - 40, 34)];
+    UITextField *tf = [[UITextField alloc] initWithFrame:CGRectMake(18, 40, w - 36, 32)];
     tf.backgroundColor = [UIColor colorWithWhite:1 alpha:0.95];
     tf.layer.cornerRadius = 12;
     tf.placeholder = @"搜索应用";
@@ -268,24 +268,24 @@ static NSArray *JBLoadApps(void) {
     self.search = tf;
 
     // 三模式
-    CGFloat top = 58;
-    CGFloat gap = 10;
-    CGFloat cw = (w - 40 - gap * 2) / 3;
+    CGFloat top = 42;
+    CGFloat gap = 8;
+    CGFloat cw = (w - 36 - gap * 2) / 3;
     NSArray *titles = @[@"上下分屏", @"悬浮小窗", @"全屏打开"];
     NSArray *descs = @[@"两边对照", @"随手打开", @"整个屏幕"];
     NSArray *icons = @[@"rectangle.split.2x1", @"rectangle.on.rectangle", @"arrow.up.right"];
     NSArray *modes = @[@"split", @"float", @"full"];
     self.modeCards = [NSMutableArray array];
     for (NSInteger i = 0; i < 3; i++) {
-        UIView *c = [[UIView alloc] initWithFrame:CGRectMake(20 + i * (cw + gap), top, cw, 84)];
+        UIView *c = [[UIView alloc] initWithFrame:CGRectMake(18 + i * (cw + gap), top, cw, 40)];
         c.backgroundColor = JBColorCard;
-        c.layer.cornerRadius = 18;
+        c.layer.cornerRadius = 14;
         c.layer.cornerCurve = kCACornerCurveContinuous;
         c.tag = 400 + i;
         [c addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(modeTapped:)]];
         [card addSubview:c];
 
-        UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake((cw - 26) / 2, 10, 26, 26)];
+        UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake(9, 12, 16, 16)];
         iv.image = [UIImage systemImageNamed:icons[i]];
         iv.tintColor = JBColorText;
         iv.contentMode = UIViewContentModeScaleAspectFit;
@@ -293,15 +293,16 @@ static NSArray *JBLoadApps(void) {
         iv.userInteractionEnabled = NO;
         [c addSubview:iv];
 
-        UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(0, 42, cw, 20)];
+        UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(30, 0, cw - 34, 40)];
         t.text = titles[i];
-        t.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
-        t.textAlignment = NSTextAlignmentCenter;
+        t.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
+        t.textAlignment = NSTextAlignmentLeft;
         t.textColor = JBColorText;
         [c addSubview:t];
 
         UILabel *d = [[UILabel alloc] initWithFrame:CGRectMake(0, 62, cw, 16)];
         d.text = descs[i];
+        d.hidden = YES;
         d.font = [UIFont systemFontOfSize:10.5];
         d.textAlignment = NSTextAlignmentCenter;
         d.textColor = JBColorSub;
@@ -312,23 +313,23 @@ static NSArray *JBLoadApps(void) {
     }
 
     // 分类
-    CGFloat tabY = top + 84 + 12;
-    UIView *tabBg = [[UIView alloc] initWithFrame:CGRectMake(20, tabY, w - 40, 38)];
+    CGFloat tabY = top + 40 + 8;
+    UIView *tabBg = [[UIView alloc] initWithFrame:CGRectMake(18, tabY, w - 36, 30)];
     tabBg.backgroundColor = [UIColor colorWithWhite:0.93 alpha:1];
-    tabBg.layer.cornerRadius = 19;
+    tabBg.layer.cornerRadius = 15;
     [card addSubview:tabBg];
     self.tabBg = tabBg;
 
     NSArray *tabNames = @[@"常用", @"工作", @"生活", @"全部"];
     NSArray *tabKeys = @[@"star", @"work", @"life", @"all"];
-    CGFloat tw = (w - 40 - 8) / 4;
+    CGFloat tw = (w - 36 - 6) / 4;
     self.tabButtons = [NSMutableArray array];
     for (NSInteger i = 0; i < 4; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-        b.frame = CGRectMake(4 + i * tw, 4, tw, 30);
-        b.layer.cornerRadius = 15;
+        b.frame = CGRectMake(3 + i * tw, 3, tw, 24);
+        b.layer.cornerRadius = 12;
         [b setTitle:tabNames[i] forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
+        b.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
         [b addTarget:self action:@selector(tabTapped:) forControlEvents:UIControlEventTouchUpInside];
         objc_setAssociatedObject(b, "tab", tabKeys[i], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [tabBg addSubview:b];
@@ -336,16 +337,16 @@ static NSArray *JBLoadApps(void) {
     }
 
     // 列表
-    CGFloat listY = tabY + 38 + 8;
-    UIScrollView *list = [[UIScrollView alloc] initWithFrame:CGRectMake(0, listY, w, h - listY - 28)];
+    CGFloat listY = tabY + 30 + 6;
+    UIScrollView *list = [[UIScrollView alloc] initWithFrame:CGRectMake(0, listY, w, h - listY - 22)];
     list.alwaysBounceVertical = YES;
     list.showsVerticalScrollIndicator = NO;
     [card addSubview:list];
     self.list = list;
 
-    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(0, h - 24, w, 18)];
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(0, h - 20, w, 16)];
     hint.text = @"点应用直接开始 · 点四周收起";
-    hint.font = [UIFont systemFontOfSize:11];
+    hint.font = [UIFont systemFontOfSize:10.5];
     hint.textColor = [UIColor colorWithWhite:0.62 alpha:1];
     hint.textAlignment = NSTextAlignmentCenter;
     [card addSubview:hint];
@@ -901,8 +902,8 @@ static int JBPidForBundle(NSString *bid) {
     self.subLabel.hidden = s;
     for (UIView *c in self.modeCards) c.hidden = s;
     self.tabBg.hidden = s;
-    CGFloat listY = s ? 96 : (self.tabBg.frame.origin.y + 38 + 8);
-    self.list.frame = CGRectMake(0, listY, w, h - listY - 28);
+    CGFloat listY = s ? 78 : (self.tabBg.frame.origin.y + 30 + 6);
+    self.list.frame = CGRectMake(0, listY, w, h - listY - 22);
     self.hint.hidden = s;
     [self buildRows];
 }
@@ -1047,17 +1048,28 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 // 不挡键盘、按钮和滚动。
 @interface JBWindow : UIWindow
 @property (nonatomic, weak) UIView *passthroughExcept;
+@property (nonatomic, weak) UIView *passthroughExtra;   // 分屏分隔条也放行
 @property (nonatomic) BOOL modalOpen;
 @end
 
 @implementation JBWindow
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    if (self.modalOpen) return [super hitTest:point withEvent:event];
+    UIView *v = [super hitTest:point withEvent:event];
+    // 命中的是窗口本身或它的空根视图，就说明这块地方什么都没画，必须透传；
+    // 以前 modalOpen 时无条件返回 super，面板一收就留下一层整屏吞触摸的窗口（表现为屏幕锁死）。
+    UIView *root = self.rootViewController.view;
+    if (!v || v == self || v == root) return nil;
+    if (self.modalOpen) return v;
     UIView *h = self.passthroughExcept;
     if (h && !h.hidden && h.superview) {
         CGPoint p = [h convertPoint:point fromView:self];
-        if (CGRectContainsPoint(h.bounds, p)) return [super hitTest:point withEvent:event];
+        if (CGRectContainsPoint(h.bounds, p)) return v;
+    }
+    UIView *x = self.passthroughExtra;
+    if (x && !x.hidden && x.superview) {
+        CGPoint p = [x convertPoint:point fromView:self];
+        if (CGRectContainsPoint(x.bounds, p)) return v;
     }
     return nil;                      // 其它地方一律透传
 }
@@ -1095,6 +1107,9 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 @property (nonatomic, strong) UIView *hotView;       // 热区（比视觉短柄大）
 @property (nonatomic, strong) UIView *handleBar;     // 视觉短柄（专用窗口里）
 @property (nonatomic, strong) UIView *backupBar;
+@property (nonatomic, strong) UIView *splitBar;      // 上下分屏的中间拖动条（自己画，不依赖引擎）
+@property (nonatomic, strong) UIView *splitMenu;     // 点拖动条弹的小菜单
+@property (nonatomic, strong) NSTimer *splitTimer;
 @property (nonatomic, weak) UIWindow *mirrorHost;   // 真正可见的系统窗口（状态栏那层）     // 备用短柄（画在主窗口上，防止专用窗口被系统吃掉）
 @property (nonatomic) CGSize lastScreenSize;
 @property (nonatomic) CGFloat handleCenterY;
@@ -1255,6 +1270,7 @@ toast.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
 
     [NSTimer scheduledTimerWithTimeInterval:4.0 target:self selector:@selector(jbWatchdog)
                                    userInfo:nil repeats:YES];
+    [self jbStartSplitBarTimer];
 
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(jbRelayout)
                                                  name:UIDeviceOrientationDidChangeNotification object:nil];
@@ -1555,6 +1571,168 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     [self layoutHandle];
 }
 
+#pragma mark - 上下分屏的中间分隔条
+
+- (BOOL)jbSplitActive {
+    return gsSplitTopBundleId.length > 0;
+}
+
+// 每 0.25 秒对一次位置：分屏开了就显示、关了立刻收起
+- (void)jbStartSplitBarTimer {
+    if (self.splitTimer) return;
+    __weak typeof(self) ws = self;
+    self.splitTimer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *t) {
+        [ws jbSyncSplitBar];
+    }];
+}
+
+- (void)jbSyncSplitBar {
+    if (!self.window) return;
+    BOOL on = [self jbSplitActive];
+    if (on) {
+        if (!self.splitBar) [self jbBuildSplitBar];
+        self.splitBar.hidden = NO;
+        [self jbLayoutSplitBar];
+        [self.window.rootViewController.view bringSubviewToFront:self.splitBar];
+        if (self.splitMenu.superview) [self.window.rootViewController.view bringSubviewToFront:self.splitMenu];
+    } else if (self.splitBar) {
+        self.splitBar.hidden = YES;
+        if (self.splitMenu) { [self.splitMenu removeFromSuperview]; self.splitMenu = nil; }
+    }
+}
+
+- (void)jbBuildSplitBar {
+    UIView *host = self.window.rootViewController.view ?: self.window;
+    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 100, 44)];
+    bar.backgroundColor = [UIColor clearColor];
+
+    // 一条淡淡的分隔线，让上下两个应用看起来是分开的
+    UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 21, 100, 1.5)];
+    line.backgroundColor = [UIColor colorWithWhite:1 alpha:0.35];
+    line.tag = 861;
+    line.userInteractionEnabled = NO;
+    [bar addSubview:line];
+
+    UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 64, 22)];
+    pill.backgroundColor = [UIColor colorWithWhite:0.20 alpha:0.82];
+    pill.layer.cornerRadius = 11;
+    pill.tag = 862;
+    pill.userInteractionEnabled = NO;
+    [bar addSubview:pill];
+
+    for (NSInteger i = 0; i < 3; i++) {
+        UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(11 + i * 5, 9, 3, 4)];
+        dot.backgroundColor = [UIColor colorWithWhite:1 alpha:0.85];
+        dot.layer.cornerRadius = 1.5;
+        [pill addSubview:dot];
+    }
+
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(splitBarPanned:)];
+    pan.cancelsTouchesInView = NO;
+    [bar addGestureRecognizer:pan];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(splitBarTapped:)];
+    [bar addGestureRecognizer:tap];
+
+    [host addSubview:bar];
+    self.splitBar = bar;
+    if ([self.window isKindOfClass:[JBWindow class]]) ((JBWindow *)self.window).passthroughExtra = bar;
+}
+
+- (void)jbLayoutSplitBar {
+    if (!self.splitBar || !self.window) return;
+    CGRect screen = self.window.bounds;
+    CGFloat y = clampd(gsSplitRatioCurrent, 0.15, 0.85) * screen.size.height;
+    self.splitBar.frame = CGRectMake(0, y - 22, screen.size.width, 44);
+    UIView *line = [self.splitBar viewWithTag:861];
+    line.frame = CGRectMake(0, 21, screen.size.width, 1.5);
+    UIView *pill = [self.splitBar viewWithTag:862];
+    pill.frame = CGRectMake((screen.size.width - 64) / 2, 11, 64, 22);
+}
+
+- (void)splitBarPanned:(UIPanGestureRecognizer *)g {
+    if (!self.window) return;
+    CGRect screen = self.window.bounds;
+    CGPoint p = [g locationInView:self.window];
+    CGFloat ratio = p.y / MAX(1.0, screen.size.height);
+    if (g.state == UIGestureRecognizerStateBegan) {
+        [self jbHaptic:UIImpactFeedbackStyleLight];
+        if (self.splitMenu) { [self.splitMenu removeFromSuperview]; self.splitMenu = nil; }
+    }
+    if (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) {
+        gsSplitRatioCurrent = clampd(ratio, 0.18, 0.82);
+        gsLayoutSplitWindows();
+        [self jbLayoutSplitBar];
+        return;
+    }
+    if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
+        [self jbHaptic:UIImpactFeedbackStyleLight];
+        gsLayoutSplitWindows();
+        [self jbLayoutSplitBar];
+        JBLog(@"分屏：拖动分隔条到 %.2f", gsSplitRatioCurrent);
+    }
+}
+
+- (void)splitBarTapped:(UITapGestureRecognizer *)g {
+    if (self.splitMenu) { [self.splitMenu removeFromSuperview]; self.splitMenu = nil; return; }
+    if (!self.splitBar) return;
+    UIView *host = self.window.rootViewController.view ?: self.window;
+    CGRect screen = self.window.bounds;
+
+    UIView *menu = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 250, 132)];
+    menu.backgroundColor = [UIColor colorWithWhite:0.13 alpha:0.95];
+    menu.layer.cornerRadius = 16;
+    menu.layer.cornerCurve = kCACornerCurveContinuous;
+    menu.tag = 870;
+
+    NSArray *names = @[@"交换上下", @"各占一半", @"关闭分屏"];
+    NSArray *icons = @[@"arrow.up.arrow.down", @"equal", @"xmark"];
+    NSArray *sels = @[@"splitMenuSwap", @"splitMenuEven", @"splitMenuClose"];
+    for (NSInteger i = 0; i < 3; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.frame = CGRectMake(10, 10 + i * 38, 230, 34);
+        b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.09];
+        b.layer.cornerRadius = 11;
+        [b setImage:[UIImage systemImageNamed:icons[i]] forState:UIControlStateNormal];
+        b.tintColor = (i == 2 ? [UIColor colorWithRed:1 green:0.42 blue:0.38 alpha:1] : UIColor.whiteColor);
+        [b setTitle:names[i] forState:UIControlStateNormal];
+        [b setTitleColor:(i == 2 ? [UIColor colorWithRed:1 green:0.42 blue:0.38 alpha:1] : UIColor.whiteColor)
+                forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+        b.titleEdgeInsets = UIEdgeInsetsMake(0, 8, 0, -8);
+        b.imageEdgeInsets = UIEdgeInsetsMake(0, -4, 0, 4);
+        [b addTarget:self action:NSSelectorFromString(sels[i]) forControlEvents:UIControlEventTouchUpInside];
+        [menu addSubview:b];
+    }
+
+    CGFloat y = clampd(gsSplitRatioCurrent, 0.18, 0.82) * screen.size.height;
+    CGFloat my = y + 26;
+    if (my + 132 > screen.size.height - 40) my = y - 26 - 132;
+    menu.frame = CGRectMake((screen.size.width - 250) / 2, my, 250, 132);
+    [host addSubview:menu];
+    self.splitMenu = menu;
+}
+
+- (void)splitMenuSwap {
+    if (self.splitMenu) { [self.splitMenu removeFromSuperview]; self.splitMenu = nil; }
+    gsSwapSplitRoles(YES);
+    [self jbLayoutSplitBar];
+}
+
+- (void)splitMenuEven {
+    if (self.splitMenu) { [self.splitMenu removeFromSuperview]; self.splitMenu = nil; }
+    gsSplitRatioCurrent = 0.5;
+    gsLayoutSplitWindows();
+    [self jbLayoutSplitBar];
+}
+
+- (void)splitMenuClose {
+    if (self.splitMenu) { [self.splitMenu removeFromSuperview]; self.splitMenu = nil; }
+    gsTeardownSplit(YES);
+    if (self.splitBar) self.splitBar.hidden = YES;
+    if ([self.window isKindOfClass:[JBWindow class]]) ((JBWindow *)self.window).passthroughExtra = nil;
+    [self jbSyncModal];
+}
+
 - (void)jbSyncModal {
     if ([self.window isKindOfClass:[JBWindow class]])
         ((JBWindow *)self.window).modalOpen = (self.panel.superview != nil) || (self.quick != nil);
@@ -1676,7 +1854,10 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
     JBPanel *p = [[JBPanel alloc] initWithFrame:CGRectMake(0, 0, b.size.width, b.size.height)];
     p.keyRestore = prev;
     __weak typeof(self) weakSelf = self;
-    p.onDismiss = ^{ [weakSelf jbRestoreHandleNow]; };   // 面板自己收完也让短柄马上回来
+    p.onDismiss = ^{
+        [weakSelf jbRestoreHandleNow];                   // 面板自己收完也让短柄马上回来
+        [weakSelf jbSyncModal];                          // 关键：把窗口的 modal 状态清掉，否则整屏吞触摸
+    };
     p.alpha = 0;
     [p build];
     [self.window.rootViewController.view addSubview:p];
