@@ -1036,13 +1036,34 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
     self.searchShown = !self.searchShown;
     if (self.searchShown) {
         [self layoutForSearch];
-        [self.search becomeFirstResponder];
+        // 0.8.7：这里以前只 becomeFirstResponder 一次，窗口还没真正拿到 key 时
+        // 这次调用会直接失败、键盘就再也不出来。改成先确保 key、失败就短间隔重试几次。
+        [self jbFocusSearch:0];
     } else {
         self.filter = nil;
         self.search.text = @"";
         [self.search resignFirstResponder];
         [self layoutForSearch];
     }
+}
+
+- (void)jbFocusSearch:(NSInteger)tryCount {
+    if (!self.searchShown || !self.search) return;
+    UIWindow *w = self.search.window ?: self.window;
+    if (w && !w.isKeyWindow) [w makeKeyWindow];
+    BOOL ok = NO;
+    @try { ok = [self.search becomeFirstResponder]; } @catch (NSException *e) {}
+    JBLog(@"搜索：取键盘 第%ld次 key=%d 成功=%d", (long)tryCount + 1,
+          w.isKeyWindow, ok);
+    if (!ok && tryCount < 6) {
+        [self performSelector:@selector(jbFocusSearchRetry:) withObject:@(tryCount + 1)
+                   afterDelay:0.15];
+    }
+}
+
+- (void)jbFocusSearchRetry:(NSNumber *)n {
+    if (!self.searchShown) return;
+    [self jbFocusSearch:n.integerValue];
 }
 
 - (void)searchChanged:(UITextField *)tf {
@@ -2131,14 +2152,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.6 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.7 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.6");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.7");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
