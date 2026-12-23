@@ -456,8 +456,12 @@ void gsSplitItemDrag(_G573996df *item, CGRect frame, UIGestureRecognizer *gestur
 }
 
 UIButton *gsSplitMenuButton(NSString *symbol, NSString *label, _G61912705 *target) {
+    // 0.7.35：分屏菜单条也改成中文文字（关闭/全屏/悬浮/居中/横屏/菜单）。
+    // 不显式设 titleColor，让按钮继续吃 tintColor —— 调用处那两处红/绿颜色照样生效。
+    (void)symbol;
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    [button setImage:gsSymbolImage(14.0, symbol, 6) forState:UIControlStateNormal];
+    [button setTitle:label forState:UIControlStateNormal];
+    button.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
     button.tintColor = [UIColor labelColor];
     button.backgroundColor = [UIColor colorWithWhite:0 alpha:1.0 / 255.0];
     button.accessibilityLabel = label;

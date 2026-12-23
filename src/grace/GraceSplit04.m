@@ -1319,34 +1319,34 @@ void gsLayoutSplitMenu(_G573996df *item, double width, double height) {
             UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [toolbarBlur.contentView addSubview:toolbarTint];
         [toolbar addSubview:toolbarBlur];
-        UIButton *closeButton = gsSplitMenuButton(@"xmark", @"关闭", makeTarget(^{
+        UIButton *closeButton = gsSplitMenuButton(nil, @"关闭", makeTarget(^{
             gsSwapToOtherApp(bundleId);
         }));
         closeButton.tintColor =
             [UIColor colorWithRed:1 green:0.37 blue:0.34 alpha:1];
         [toolbar addSubview:closeButton];
-        UIButton *fullscreenButton = gsSplitMenuButton(@"viewfinder", @"全屏", makeTarget(^{
+        UIButton *fullscreenButton = gsSplitMenuButton(nil, @"全屏", makeTarget(^{
             gsLaunchOtherSplitApp(bundleId);
         }));
         fullscreenButton.tag = 0x16;
         fullscreenButton.tintColor =
             [UIColor colorWithRed:0.16 green:0.79 blue:0.25 alpha:1];
         [toolbar addSubview:fullscreenButton];
-        [toolbar addSubview:gsSplitMenuButton(@"pip", @"变浮窗", makeTarget(^(_G573996df *menuItem) {
+        [toolbar addSubview:gsSplitMenuButton(nil, @"悬浮", makeTarget(^(_G573996df *menuItem) {
             gsSplitMenuSwap(menuItem);
         }))];
-        UIButton *zoomButton = gsSplitMenuButton(@"plus.magnifyingglass", @"放大", makeTarget(^(_G573996df *menuItem) {
+        UIButton *zoomButton = gsSplitMenuButton(nil, @"居中", makeTarget(^(_G573996df *menuItem) {
             gsSplitMenuFocus(menuItem);
         }));
         zoomButton.tag = 0x14;
         [toolbar addSubview:zoomButton];
         UIButton *rotateButton =
-            gsSplitMenuButton(@"rectangle.landscape.rotate", @"横屏", makeTarget(^(_G573996df *menuItem) {
+            gsSplitMenuButton(nil, @"横屏", makeTarget(^(_G573996df *menuItem) {
                 gsSplitMenuOrientation(menuItem);
             }));
         rotateButton.tag = 0x15;
         [toolbar addSubview:rotateButton];
-        [toolbar addSubview:gsSplitMenuButton(@"square.grid.2x2", @"替换 App", makeTarget(^(_G573996df *menuItem) {
+        [toolbar addSubview:gsSplitMenuButton(nil, @"菜单", makeTarget(^(_G573996df *menuItem) {
             gsSplitMenuRename(menuItem, menuItem.splitMenu.bounds.size);
         }))];
         [menu addSubview:toolbar];
