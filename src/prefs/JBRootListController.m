@@ -93,7 +93,12 @@ static NSString *JBString(NSString *key, NSString *def) {
 }
 
 - (NSString *)jbVersion {
-    id v = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    NSBundle *b = [NSBundle bundleForClass:[self class]];
+    id v = [b objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    if (![v isKindOfClass:[NSString class]]) {
+        b = [NSBundle bundleWithIdentifier:@"com.jiboteng.split.prefs"];
+        v = [b objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    }
     return [v isKindOfClass:[NSString class]] ? v : @"?";
 }
 
