@@ -200,8 +200,8 @@ static NSArray *JBLoadApps(void) {
     self.dim = dim;
 
     CGFloat w = self.bounds.size.width - 16;
-    // 0.7.18：卡片只占屏幕四分之一，顶边在屏幕 3/4 处
-    CGFloat h = self.bounds.size.height * 0.25;
+    // 0.7.21：卡片高度改为屏幕五分之三，顶边落在屏幕 2/5 处
+    CGFloat h = self.bounds.size.height * 0.6;
     UIView *card = [[UIView alloc] initWithFrame:CGRectMake(8, self.bounds.size.height - h, w, h)];
     card.backgroundColor = JBColorBg;
     card.layer.cornerRadius = 30;
@@ -277,7 +277,7 @@ static NSArray *JBLoadApps(void) {
     NSArray *modes = @[@"split", @"float", @"full"];
     self.modeCards = [NSMutableArray array];
     for (NSInteger i = 0; i < 3; i++) {
-        UIView *c = [[UIView alloc] initWithFrame:CGRectMake(18 + i * (cw + gap), top, cw, 40)];
+        UIView *c = [[UIView alloc] initWithFrame:CGRectMake(18 + i * (cw + gap), top, cw, 52)];
         c.backgroundColor = JBColorCard;
         c.layer.cornerRadius = 14;
         c.layer.cornerCurve = kCACornerCurveContinuous;
@@ -285,7 +285,7 @@ static NSArray *JBLoadApps(void) {
         [c addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(modeTapped:)]];
         [card addSubview:c];
 
-        UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake(9, 12, 16, 16)];
+        UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake((cw - 20) / 2, 9, 20, 20)];
         iv.image = [UIImage systemImageNamed:icons[i]];
         iv.tintColor = JBColorText;
         iv.contentMode = UIViewContentModeScaleAspectFit;
@@ -293,10 +293,10 @@ static NSArray *JBLoadApps(void) {
         iv.userInteractionEnabled = NO;
         [c addSubview:iv];
 
-        UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(30, 0, cw - 34, 40)];
+        UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(0, 32, cw, 18)];
         t.text = titles[i];
         t.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
-        t.textAlignment = NSTextAlignmentLeft;
+        t.textAlignment = NSTextAlignmentCenter;
         t.textColor = JBColorText;
         [c addSubview:t];
 
@@ -313,10 +313,10 @@ static NSArray *JBLoadApps(void) {
     }
 
     // 分类
-    CGFloat tabY = top + 40 + 8;
-    UIView *tabBg = [[UIView alloc] initWithFrame:CGRectMake(18, tabY, w - 36, 30)];
+    CGFloat tabY = top + 52 + 10;
+    UIView *tabBg = [[UIView alloc] initWithFrame:CGRectMake(18, tabY, w - 36, 34)];
     tabBg.backgroundColor = [UIColor colorWithWhite:0.93 alpha:1];
-    tabBg.layer.cornerRadius = 15;
+    tabBg.layer.cornerRadius = 17;
     [card addSubview:tabBg];
     self.tabBg = tabBg;
 
@@ -326,8 +326,8 @@ static NSArray *JBLoadApps(void) {
     self.tabButtons = [NSMutableArray array];
     for (NSInteger i = 0; i < 4; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-        b.frame = CGRectMake(3 + i * tw, 3, tw, 24);
-        b.layer.cornerRadius = 12;
+        b.frame = CGRectMake(3 + i * tw, 3, tw, 28);
+        b.layer.cornerRadius = 14;
         [b setTitle:tabNames[i] forState:UIControlStateNormal];
         b.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
         [b addTarget:self action:@selector(tabTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -337,8 +337,8 @@ static NSArray *JBLoadApps(void) {
     }
 
     // 列表
-    CGFloat listY = tabY + 30 + 6;
-    UIScrollView *list = [[UIScrollView alloc] initWithFrame:CGRectMake(0, listY, w, h - listY - 22)];
+    CGFloat listY = tabY + 34 + 8;
+    UIScrollView *list = [[UIScrollView alloc] initWithFrame:CGRectMake(0, listY, w, h - listY - 24)];
     list.alwaysBounceVertical = YES;
     list.showsVerticalScrollIndicator = NO;
     [card addSubview:list];
@@ -933,8 +933,8 @@ static int JBPidForBundle(NSString *bid) {
     self.subLabel.hidden = s;
     for (UIView *c in self.modeCards) c.hidden = s;
     self.tabBg.hidden = s;
-    CGFloat listY = s ? 78 : (self.tabBg.frame.origin.y + 30 + 6);
-    self.list.frame = CGRectMake(0, listY, w, h - listY - 22);
+    CGFloat listY = s ? 78 : (self.tabBg.frame.origin.y + 34 + 8);
+    self.list.frame = CGRectMake(0, listY, w, h - listY - 24);
     self.hint.hidden = s;
     [self buildRows];
 }

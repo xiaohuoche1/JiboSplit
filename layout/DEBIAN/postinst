@@ -1,42 +1,40 @@
 #!/bin/sh
-# 季伯分屏 postinst（0.7.17）
+# 季伯分屏 postinst（0.7.21）
 # 只做毫秒级操作，绝不 find 全盘（会被 Sileo 打断、卡成半装）。
-# 作用：把刚装进去的那份 dylib 同步到其余固定的注入目录，顺手删掉更旧的残留副本。
+# 关键改动：以前只在「目标目录里已经有同名旧文件」时才覆盖，全新目录一直不补，
+# 结果注入器扫的目录里根本没有主 dylib，桌面侧就完全不加载、短柄不显示。
+# 现在改成：找到刚落地的那份，主动补进每个存在的注入目录（不存在就创建）。
 LOG=/var/mobile/Media/JiboSplit-install.txt
 DIRS="/Library/MobileSubstrate/DynamicLibraries /usr/lib/TweakInject /Library/TweakInject"
 {
-echo "===== postinst 季伯分屏 0.7.17 $(date) ====="
-for d in $DIRS; do
-    [ -d "$d" ] || continue
-    echo "目录 $d: $(ls "$d" 2>/dev/null | grep -i jibo | tr '\n' ' ')"
-done
-} > "$LOG" 2>/dev/null
-
+echo "===== postinst 季伯分屏 0.7.21 $(date) ====="
 SRC=""
 for d in $DIRS; do
-    [ -f "$d/JiboSplit.dylib" ] || continue
-    SRC="$d"; break
+    if [ -f "$d/JiboSplit.dylib" ]; then SRC="$d"; break; fi
 done
-echo "源目录：${SRC:-没找到（本包可能没落地）}" >> "$LOG"
-
+echo "源目录：${SRC:-没找到刚落地的那份}"
 if [ -n "$SRC" ]; then
     for d in $DIRS; do
         [ -d "$d" ] || continue
-        [ "$d" = "$SRC" ] && continue
-        # 旧副本一律用新的一份盖掉，避免加载器读到老的
-        if [ -f "$d/JiboSplit.dylib" ]; then
-            cp -f "$SRC/JiboSplit.dylib" "$d/JiboSplit.dylib" 2>/dev/null && echo "已覆盖 $d/JiboSplit.dylib" >> "$LOG"
-        fi
-        if [ -f "$d/JiboSplitProbe.dylib" ] && [ -f "$SRC/JiboSplitProbe.dylib" ]; then
-            cp -f "$SRC/JiboSplitProbe.dylib" "$d/JiboSplitProbe.dylib" 2>/dev/null && echo "已覆盖 $d/JiboSplitProbe.dylib" >> "$LOG"
+        if [ "$d" != "$SRC" ]; then
+            cp -f "$SRC/JiboSplit.dylib" "$d/JiboSplit.dylib" 2>/dev/null && echo "已补 $d/JiboSplit.dylib"
+            [ -f "$SRC/JiboSplit.plist" ] && cp -f "$SRC/JiboSplit.plist" "$d/JiboSplit.plist" 2>/dev/null
+            # 探针只在目标目录原本就有的时候同步，不主动铺开
+            if [ -f "$d/JiboSplitProbe.dylib" ] && [ -f "$SRC/JiboSplitProbe.dylib" ]; then
+                cp -f "$SRC/JiboSplitProbe.dylib" "$d/JiboSplitProbe.dylib" 2>/dev/null && echo "已补 $d/JiboSplitProbe.dylib"
+            fi
         fi
         [ -f "$d/JiboSplit.dylib" ] && chmod 755 "$d/JiboSplit.dylib" 2>/dev/null
         [ -f "$d/JiboSplitProbe.dylib" ] && chmod 755 "$d/JiboSplitProbe.dylib" 2>/dev/null
         [ -f "$d/JiboSplit.plist" ] && chmod 644 "$d/JiboSplit.plist" 2>/dev/null
         [ -f "$d/JiboSplitProbe.plist" ] && chmod 644 "$d/JiboSplitProbe.plist" 2>/dev/null
     done
-    chmod 755 "$SRC/JiboSplit.dylib" 2>/dev/null
 fi
-echo "未自动注销，装完拨设置页「重启桌面」" >> "$LOG"
+for d in $DIRS; do
+    [ -d "$d" ] || continue
+    echo "目录 $d -> $(ls -l "$d" 2>/dev/null | grep -i jibo | awk '{print $5, $NF}' | tr '\n' ' ')"
+done
+echo "未自动注销，装完拨设置页「重启桌面」"
+} > "$LOG" 2>/dev/null
 chmod 644 "$LOG" 2>/dev/null
 exit 0
