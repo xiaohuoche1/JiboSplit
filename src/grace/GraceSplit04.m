@@ -1322,7 +1322,19 @@ void gsLayoutSplitMenu(_G573996df *item, double width, double height) {
         [toolbarBlur.contentView addSubview:toolbarTint];
         [toolbar addSubview:toolbarBlur];
         UIButton *closeButton = gsSplitMenuButton(nil, @"关闭", makeTarget(^{
-            gsSwapToOtherApp(bundleId);
+            // 0.8.11：这颗「关闭」跟分隔条那颗统一——上下分屏整体关掉（两半都收，回桌面），
+            // 不再是“换别的应用”。
+            if (gsSplitTopBundleId == nil || gsSplitBottomBundleId == nil ||
+                gsSplitGestureArmed) return;
+            NSString *topId = gsSplitTopBundleId;
+            NSString *bottomId = gsSplitBottomBundleId;
+            gsAnimateSplitClose(topId, ^{
+                gsSplitFlashing = YES;
+                gsTeardownSplit(NO);
+                gsSplitFlashing = NO;
+                gsCloseItemForBundle(topId);
+                gsCloseItemForBundle(bottomId);
+            });
         }));
         closeButton.tintColor =
             [UIColor colorWithRed:1 green:0.37 blue:0.34 alpha:1];
