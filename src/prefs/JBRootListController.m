@@ -215,7 +215,7 @@ static NSString *JBRepairInject(void) {
             [out appendFormat:@"写入失败 %@（%@）\n", f, err.localizedDescription ?: @"权限不足"];
         }
     }
-    [out appendString:@"\n写完拨一下「立即重启桌面」。"];
+    [out appendString:@"\n写完请手动注销桌面生效。"];
     return out;
 }
 
@@ -331,7 +331,7 @@ static NSString *JBString(NSString *key, NSString *def) {
     if (!sbv.length) {
         line = [NSString stringWithFormat:@"本页 %@ · 桌面侧还没注入", mine];
     } else if (![sbv isEqualToString:mine]) {
-        line = [NSString stringWithFormat:@"本页 %@ · 桌面侧 %@ ← 拨一下下面的「重启桌面」", mine, sbv];
+        line = [NSString stringWithFormat:@"本页 %@ · 桌面侧 %@ ← 装完/改完请手动注销桌面", mine, sbv];
     } else {
         line = [NSString stringWithFormat:@"本页 %@ · 桌面侧一致", mine];
     }
