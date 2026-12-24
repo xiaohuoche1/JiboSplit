@@ -472,34 +472,91 @@ void gsEnterDirectFullscreen(NSString *bundleId) {
 // 原因：被托管的场景在 SpringBoard 眼里不在前台，系统那套「上滑回桌面 / 上滑进多任务 /
 // 状态栏」全都不认这扇窗，用户整屏被困住（连续两版投诉切不出去）。
 // 交还系统后一切原生：手势、多任务、状态栏、锁屏都正常，也不再需要我们打补丁。
+// 0.8.42：SpringBoard 自己的启动接口。它只是“提交一次前台启动”就返回，
+// 不像 LS 的 openApplicationWithBundleID: 要一直等到 App 真的上屏
+// （真机日志两次 10010ms / 10008ms 就是它在等，主线程被一起拖住 = 冻屏）。
+// 而且它是由 SpringBoard 本体发起的前台请求，权限和前台语义都对。
+static BOOL gsLaunchBySpringBoard(NSString *bundleId) {
+    if (!bundleId.length) return NO;
+    __block BOOL ok = NO;
+    void (^work)(void) = ^{
+        @try {
+            UIApplication *app = [UIApplication sharedApplication];
+            SEL sel = NSSelectorFromString(@"launchApplicationWithIdentifier:suspended:");
+            if ([app respondsToSelector:sel]) {
+                ((void (*)(id, SEL, id, BOOL))objc_msgSend)(app, sel, bundleId, NO);
+                ok = YES;
+            }
+        } @catch (NSException *e) {
+            gsLog(@"全屏 %@ SpringBoard 通道异常 %@", bundleId, e.reason);
+        }
+    };
+    if ([NSThread isMainThread]) {
+        work();
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), work);
+    }
+    return ok;
+}
+
 void gsOpenNativeFullscreen(NSString *bundleId) {
     if (!bundleId.length) return;
     CFTimeInterval t0 = CACurrentMediaTime();
     if (gsIsDirectFullscreen(bundleId)) gsExitDirectFullscreen();
+
+    // 顺序很关键：0.8.38~0.8.41 都是“先收托管窗，再求系统打开”，
+    // 而先收窗这一下会把场景留在我们这门窗上，系统拿不到场景就一直等到超时（10 秒）。
+    // 现在反过来：先让 SpringBoard 提交前台启动（它会自己把场景接过去），
+    // 等系统接走了再收我们这扇窗，既不会卡，也不会把画面挡在后台。
+    double t1 = CACurrentMediaTime();
+    BOOL launched = gsLaunchBySpringBoard(bundleId);
+    gsLog(@"全屏 %@ %@ %.1fms", bundleId,
+          launched ? @"已提交前台启动（SpringBoard 通道）" : @"SpringBoard 通道不可用",
+          (CACurrentMediaTime() - t1) * 1000.0);
+
     _G573996df *item = gsItemsByBundle[bundleId];
     if (item) {
-        // 0.8.39：收窗不 background 场景（第二个参数 NO），场景还在，前台切换就是“切一下”。
-        // 0.8.40：第三个参数 NO 跳过整屏截图（renderInContext 一两百毫秒，正好卡在点击那一下）。
-        double t1 = CACurrentMediaTime();
-        gsCloseItemEx(item, NO, NO);
-        gsLog(@"全屏 %@ 收托管窗 %.1fms（保留场景、不截图）", bundleId,
-              (CACurrentMediaTime() - t1) * 1000.0);
+        NSString *bidForClose = [bundleId copy];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            _G573996df *it = gsItemsByBundle[bidForClose];
+            if (!it) return;
+            double t2 = CACurrentMediaTime();
+            // 第三个参数 NO：跳过整屏截图（renderInContext 一两百毫秒，正好卡在点击那一下）
+            gsCloseItemEx(it, NO, NO);
+            gsLog(@"全屏 %@ 系统已接手，收托管窗 %.1fms", bidForClose,
+                  (CACurrentMediaTime() - t2) * 1000.0);
+        });
     }
-    // 0.8.41：这里绝不能同步发 LS —— 真机实测 openApplicationWithBundleID: 会等 XPC，
-    // 主线程上一点就卡 10 秒（0.8.38/0.8.39 日志里的 10010ms/10008ms）。
-    // 丢到后台线程去发，调用方立刻返回，面板收起和后续渲染都不受影响。
-    NSString *bid = [bundleId copy];
-    double t2 = CACurrentMediaTime();
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        BOOL ok = gsOpenApplicationQuick(bid);
-        gsLog(@"全屏 %@ 发出系统打开请求 %.1fms（%@，主线程没被堵）", bid,
-              (CACurrentMediaTime() - t2) * 1000.0, ok ? @"已受理" : @"被拒，走兜底");
-        if (!ok) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                gsOpenApplication(bid);
-            });
-        }
+
+    if (!launched) {
+        NSString *bid = [bundleId copy];
+        double t3 = CACurrentMediaTime();
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            BOOL ok = gsOpenApplicationQuick(bid);
+            gsLog(@"全屏 %@ 发出系统打开请求 %.1fms（%@，主线程没被堵）", bid,
+                  (CACurrentMediaTime() - t3) * 1000.0, ok ? @"已受理" : @"被拒");
+        });
+    }
+
+    // 结果自检：0.6s 看有没有真到前台，2.5s 还没到就补一次后台 LS 请求。
+    NSString *watchBid = [bundleId copy];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        gsLog(@"全屏 %@ 0.6s 校验：pid=%d 前台=%d", watchBid,
+              gsTouchPidForBundle(watchBid), gsAppIsForeground(watchBid) ? 1 : 0);
     });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        BOOL fg = gsAppIsForeground(watchBid);
+        gsLog(@"全屏 %@ 2.5s 校验：pid=%d 前台=%d%@", watchBid,
+              gsTouchPidForBundle(watchBid), fg ? 1 : 0, fg ? @"" : @"，补发一次请求");
+        if (fg) return;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            gsOpenApplicationQuick(watchBid);
+        });
+    });
+
     gsLog(@"全屏 %@ 已交还系统前台（原生全屏）调用返回 %.1fms", bundleId,
           (CACurrentMediaTime() - t0) * 1000.0);
 }
