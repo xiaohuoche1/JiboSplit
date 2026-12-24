@@ -692,6 +692,32 @@ static BOOL gsActivateRunningApplication(NSString *bundleId) {
     return NO;
 }
 
+// 0.8.41：只发 LS 请求、不做任何等待的打开方式。
+// 真机日志实测：主线程上调 openApplicationWithBundleID: 会同步等 XPC，
+// 点了「全屏」能堵 10 秒（0.8.38 10010ms、0.8.39 10008ms 都是它），
+// 表现就是整屏卡住不动。这个函数必须在后台线程调用。
+BOOL gsOpenApplicationQuick(NSString *bundleId) {
+    if (!bundleId.length) return NO;
+    char name[23];
+    const unsigned char bytes[] = {0x5e, 0x8e, 0xe9, 0x03, 0x4e, 0x65, 0xbd, 0xfc, 0x0b, 0x41,
+                                   0x69, 0xa4, 0xf8, 0x36, 0x43, 0x85, 0xa9, 0xfe, 0x28, 0x42,
+                                   0x8d, 0xdc};
+    for (NSInteger i = 0; i < 22; i++) {
+        name[i] = (char)(bytes[i] ^ (i * -0x35 + 0x12));
+    }
+    name[22] = 0;
+    BOOL opened = NO;
+    @try {
+        NSString *className = [NSString stringWithUTF8String:name];
+        memset(name, 0, 23);
+        id workspace = [NSClassFromString(className) defaultWorkspace];
+        opened = [workspace respondsToSelector:@selector(openApplicationWithBundleID:)] &&
+                 [workspace openApplicationWithBundleID:bundleId];
+    } @catch (NSException *exception) {
+    }
+    return opened;
+}
+
 void gsOpenApplication(NSString *bundleId) {
     if (!bundleId.length) {
         return;

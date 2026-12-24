@@ -509,6 +509,7 @@ void gsOpenAppAtPoint(CGPoint point, NSString *bundleId, NSInteger tries, BOOL f
 void gsOpenAppCompletion(NSString *bundleId, BOOL added, BOOL flagA, BOOL flagB, id error);
 void gsOpenAppRetry(NSString *bundleId, CGPoint point, NSInteger tries, BOOL flagA, BOOL flagB);
 void gsOpenApplication(NSString *bundleId);
+BOOL gsOpenApplicationQuick(NSString *bundleId);
 void gsOpenFloatAfterCheck(NSString *bundleId, id a, id b);
 void gsOpenFloatWindow(CGPoint spot, NSString *bundleId, void (^done)(NSString *error));
 void gsOpenSplitPair(_G1027eee4 *pair);

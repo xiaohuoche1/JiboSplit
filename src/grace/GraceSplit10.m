@@ -478,17 +478,30 @@ void gsOpenNativeFullscreen(NSString *bundleId) {
     if (gsIsDirectFullscreen(bundleId)) gsExitDirectFullscreen();
     _G573996df *item = gsItemsByBundle[bundleId];
     if (item) {
-        // 0.8.39：收窗时不要 background 场景（第二个参数 NO），场景还在，前台切换就是“切一下”。
+        // 0.8.39：收窗不 background 场景（第二个参数 NO），场景还在，前台切换就是“切一下”。
         // 0.8.40：第三个参数 NO 跳过整屏截图（renderInContext 一两百毫秒，正好卡在点击那一下）。
         double t1 = CACurrentMediaTime();
         gsCloseItemEx(item, NO, NO);
         gsLog(@"全屏 %@ 收托管窗 %.1fms（保留场景、不截图）", bundleId,
               (CACurrentMediaTime() - t1) * 1000.0);
     }
+    // 0.8.41：这里绝不能同步发 LS —— 真机实测 openApplicationWithBundleID: 会等 XPC，
+    // 主线程上一点就卡 10 秒（0.8.38/0.8.39 日志里的 10010ms/10008ms）。
+    // 丢到后台线程去发，调用方立刻返回，面板收起和后续渲染都不受影响。
+    NSString *bid = [bundleId copy];
     double t2 = CACurrentMediaTime();
-    gsOpenApplication(bundleId);
-    gsLog(@"全屏 %@ 已交还系统前台（原生全屏）切换调用 %.1fms 总 %.1fms", bundleId,
-          (CACurrentMediaTime() - t2) * 1000.0, (CACurrentMediaTime() - t0) * 1000.0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL ok = gsOpenApplicationQuick(bid);
+        gsLog(@"全屏 %@ 发出系统打开请求 %.1fms（%@，主线程没被堵）", bid,
+              (CACurrentMediaTime() - t2) * 1000.0, ok ? @"已受理" : @"被拒，走兜底");
+        if (!ok) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                gsOpenApplication(bid);
+            });
+        }
+    });
+    gsLog(@"全屏 %@ 已交还系统前台（原生全屏）调用返回 %.1fms", bundleId,
+          (CACurrentMediaTime() - t0) * 1000.0);
 }
 
 void gsToggleDirectFullscreen(NSString *bundleId) {
