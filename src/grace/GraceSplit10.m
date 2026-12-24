@@ -1,4 +1,14 @@
 #import "GraceSplit.h"
+// 0.8.43：这里要用到几个私有方法，声明一下让编译器放行（实现在系统里）。
+@interface NSObject (JBHandoffPrivate)
++ (id)serviceWithDefaultShellEndpoint;
+- (id)optionsWithDictionary:(id)dictionary;
+- (void)openApplication:(id)application withOptions:(id)options completion:(id)completion;
+- (void)updateSettingsWithBlock:(void (^)(id settings))block;
+- (void)setForeground:(BOOL)foreground;
+- (void)setBackgrounded:(BOOL)backgrounded;
+@end
+
 #import <Foundation/Foundation.h>
 #import <stdarg.h>
 #import <CoreFoundation/CoreFoundation.h>
@@ -473,9 +483,7 @@ void gsEnterDirectFullscreen(NSString *bundleId) {
 // 状态栏」全都不认这扇窗，用户整屏被困住（连续两版投诉切不出去）。
 // 交还系统后一切原生：手势、多任务、状态栏、锁屏都正常，也不再需要我们打补丁。
 // 0.8.42：SpringBoard 自己的启动接口。它只是“提交一次前台启动”就返回，
-// 不像 LS 的 openApplicationWithBundleID: 要一直等到 App 真的上屏
-// （真机日志两次 10010ms / 10008ms 就是它在等，主线程被一起拖住 = 冻屏）。
-// 而且它是由 SpringBoard 本体发起的前台请求，权限和前台语义都对。
+// 不像 LS 的 openApplicationWithBundleID: 要一直等到 App 真的上屏。
 static BOOL gsLaunchBySpringBoard(NSString *bundleId) {
     if (!bundleId.length) return NO;
     __block BOOL ok = NO;
@@ -488,15 +496,75 @@ static BOOL gsLaunchBySpringBoard(NSString *bundleId) {
                 ok = YES;
             }
         } @catch (NSException *e) {
-            gsLog(@"全屏 %@ SpringBoard 通道异常 %@", bundleId, e.reason);
+            gsLog(@"全屏 %@ 通道A 异常 %@", bundleId, e.reason);
         }
     };
-    if ([NSThread isMainThread]) {
-        work();
-    } else {
-        dispatch_sync(dispatch_get_main_queue(), work);
-    }
+    if ([NSThread isMainThread]) work(); else dispatch_sync(dispatch_get_main_queue(), work);
     return ok;
+}
+
+// 0.8.43：通道B —— SpringBoardServices 的 C 接口，jailbreak 圈里最常见的“前台拉起”，
+// 只提交，不等上屏。dlsym 探测，没有就跳过。
+static BOOL gsLaunchBySBS(NSString *bundleId) {
+    typedef int (*GSSBSLaunchFn)(CFStringRef, Boolean);
+    static GSSBSLaunchFn fn = NULL;
+    static BOOL probed = NO;
+    if (!probed) {
+        probed = YES;
+        fn = (GSSBSLaunchFn)dlsym(RTLD_DEFAULT, "SBSLaunchApplicationWithIdentifier");
+        if (!fn) gsLog(@"全屏 %@ 通道B 不可用（没有 SBSLaunchApplicationWithIdentifier）", bundleId);
+    }
+    if (!fn) return NO;
+    int result = -1;
+    @try {
+        result = fn((__bridge CFStringRef)bundleId, false);
+    } @catch (NSException *e) {
+        gsLog(@"全屏 %@ 通道B 异常 %@", bundleId, e.reason);
+        return NO;
+    }
+    gsLog(@"全屏 %@ 通道B SBSLaunchApplicationWithIdentifier 返回=%d", bundleId, result);
+    return result == 0;
+}
+
+// 0.8.43：通道C —— FrontBoard 前台打开（预启动用的是同一条路，只是这里不要挂起）。
+static BOOL gsLaunchByFrontBoard(NSString *bundleId) {
+    Class serviceClass = NSClassFromString(gsShellServiceClassName());
+    Class optionsClass = NSClassFromString(gsShellOptionsClassName());
+    if (!serviceClass || !optionsClass) return NO;
+    id service = [serviceClass respondsToSelector:@selector(serviceWithDefaultShellEndpoint)]
+        ? [serviceClass serviceWithDefaultShellEndpoint] : [serviceClass new];
+    id options = [optionsClass optionsWithDictionary:@{
+        @"__ActivateSuspended": @NO,
+        @"FBSOpenApplicationOptionKeyLaunchOrigin": @"com.apple.springboard",
+    }];
+    SEL openSel = NSSelectorFromString(@"openApplication:withOptions:completion:");
+    if (!service || !options || ![service respondsToSelector:openSel]) return NO;
+    ((void (*)(id, SEL, id, id, id))objc_msgSend)(service, openSel, bundleId, options,
+                                                 ^(id result, NSError *error) {
+        gsLog(@"全屏 %@ 通道C FrontBoard %@", bundleId,
+              error ? error.localizedDescription : @"已受理");
+    });
+    return YES;
+}
+
+// 0.8.43：把托管场景干净地交回系统 —— 先让它退回后台（App 就像被切走一样），
+// 再收掉我们的场景视图和窗口。不这么做，场景一直挂在我们窗口上，
+// 系统认为“它已经在显示”，前台请求等于空转，表现就是点了完全没反应。
+static void gsDetachHostedForHandoff(_G573996df *item) {
+    if (!item) return;
+    @try {
+        id scene = item.scene;
+        if (scene) {
+            [scene updateSettingsWithBlock:^(id settings) {
+                [settings setForeground:NO];
+                if ([settings respondsToSelector:@selector(setBackgrounded:)]) {
+                    [settings setBackgrounded:YES];
+                }
+            }];
+        }
+    } @catch (NSException *e) {
+    }
+    gsCloseItemEx(item, NO, NO);
 }
 
 void gsOpenNativeFullscreen(NSString *bundleId) {
@@ -504,57 +572,50 @@ void gsOpenNativeFullscreen(NSString *bundleId) {
     CFTimeInterval t0 = CACurrentMediaTime();
     if (gsIsDirectFullscreen(bundleId)) gsExitDirectFullscreen();
 
-    // 顺序很关键：0.8.38~0.8.41 都是“先收托管窗，再求系统打开”，
-    // 而先收窗这一下会把场景留在我们这门窗上，系统拿不到场景就一直等到超时（10 秒）。
-    // 现在反过来：先让 SpringBoard 提交前台启动（它会自己把场景接过去），
-    // 等系统接走了再收我们这扇窗，既不会卡，也不会把画面挡在后台。
-    double t1 = CACurrentMediaTime();
-    BOOL launched = gsLaunchBySpringBoard(bundleId);
-    gsLog(@"全屏 %@ %@ %.1fms", bundleId,
-          launched ? @"已提交前台启动（SpringBoard 通道）" : @"SpringBoard 通道不可用",
-          (CACurrentMediaTime() - t1) * 1000.0);
-
     _G573996df *item = gsItemsByBundle[bundleId];
     if (item) {
-        NSString *bidForClose = [bundleId copy];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            _G573996df *it = gsItemsByBundle[bidForClose];
-            if (!it) return;
-            double t2 = CACurrentMediaTime();
-            // 第三个参数 NO：跳过整屏截图（renderInContext 一两百毫秒，正好卡在点击那一下）
-            gsCloseItemEx(it, NO, NO);
-            gsLog(@"全屏 %@ 系统已接手，收托管窗 %.1fms", bidForClose,
-                  (CACurrentMediaTime() - t2) * 1000.0);
-        });
+        double t1 = CACurrentMediaTime();
+        gsDetachHostedForHandoff(item);
+        gsLog(@"全屏 %@ 托管场景已交回后台并收窗 %.1fms", bundleId,
+              (CACurrentMediaTime() - t1) * 1000.0);
     }
 
-    if (!launched) {
-        NSString *bid = [bundleId copy];
-        double t3 = CACurrentMediaTime();
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            BOOL ok = gsOpenApplicationQuick(bid);
-            gsLog(@"全屏 %@ 发出系统打开请求 %.1fms（%@，主线程没被堵）", bid,
-                  (CACurrentMediaTime() - t3) * 1000.0, ok ? @"已受理" : @"被拒");
-        });
-    }
-
-    // 结果自检：0.6s 看有没有真到前台，2.5s 还没到就补一次后台 LS 请求。
-    NSString *watchBid = [bundleId copy];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+    NSString *bid = [bundleId copy];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        gsLog(@"全屏 %@ 0.6s 校验：pid=%d 前台=%d", watchBid,
+        double t2 = CACurrentMediaTime();
+        BOOL done = gsLaunchBySpringBoard(bid);
+        if (done) {
+            gsLog(@"全屏 %@ 走通道A（UIApplication 前台启动）%.1fms", bid,
+                  (CACurrentMediaTime() - t2) * 1000.0);
+        } else if (gsLaunchBySBS(bid)) {
+            gsLog(@"全屏 %@ 走通道B（SBSLaunch）%.1fms", bid, (CACurrentMediaTime() - t2) * 1000.0);
+        } else if (gsLaunchByFrontBoard(bid)) {
+            gsLog(@"全屏 %@ 走通道C（FrontBoard）%.1fms", bid, (CACurrentMediaTime() - t2) * 1000.0);
+        } else {
+            double t3 = CACurrentMediaTime();
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                BOOL ok = gsOpenApplicationQuick(bid);
+                gsLog(@"全屏 %@ 走通道D（LS）%.1fms %@", bid,
+                      (CACurrentMediaTime() - t3) * 1000.0, ok ? @"已受理" : @"被拒");
+            });
+        }
+    });
+
+    NSString *watchBid = [bundleId copy];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        gsLog(@"全屏 %@ 0.7s 校验：pid=%d 前台=%d", watchBid,
               gsTouchPidForBundle(watchBid), gsAppIsForeground(watchBid) ? 1 : 0);
     });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         BOOL fg = gsAppIsForeground(watchBid);
         gsLog(@"全屏 %@ 2.5s 校验：pid=%d 前台=%d%@", watchBid,
-              gsTouchPidForBundle(watchBid), fg ? 1 : 0, fg ? @"" : @"，补发一次请求");
+              gsTouchPidForBundle(watchBid), fg ? 1 : 0, fg ? @"" : @"，补一次通道B/C");
         if (fg) return;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            gsOpenApplicationQuick(watchBid);
-        });
+        if (gsLaunchBySBS(watchBid)) return;
+        gsLaunchByFrontBoard(watchBid);
     });
 
     gsLog(@"全屏 %@ 已交还系统前台（原生全屏）调用返回 %.1fms", bundleId,
