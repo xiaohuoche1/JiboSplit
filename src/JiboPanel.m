@@ -602,16 +602,10 @@ static NSArray *JBLoadApps(void) {
         cell.backgroundColor = UIColor.clearColor;
         [cell addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
                                                                        action:@selector(rowTapped:)]];
-        // 0.8.40：手指按下就把进程拉起来（0 秒长按 = touchDown 立刻触发），
-        // 等手指抬起、面板收起的这 150~200ms 里，App 已经在起了 —— 观感上快一截。
-        if ([self.mode isEqualToString:@"full"]) {
-            UILongPressGestureRecognizer *pre = [[UILongPressGestureRecognizer alloc]
-                initWithTarget:self action:@selector(cellPressed:)];
-            pre.minimumPressDuration = 0.0;
-            pre.cancelsTouchesInView = NO;
-            pre.delaysTouchesBegan = NO;
-            [cell addGestureRecognizer:pre];
-        }
+        // 0.8.47：这里原来挂了一个 0 秒长按做「按下即预启动」，但它会让同一格子上的
+        // 点击手势永远输掉竞争（长按一按下就 Began，tap 被判失败），结果就是
+        // 全屏模式下点卡片**完全没有反应**，连 rowTapped 都不进。删掉，预启动改由
+        // 面板打开时的 warmVisibleApps 统一做，点击手感优先。
         objc_setAssociatedObject(cell, "bid", a.bundleId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
         BOOL picked = [self.mode isEqualToString:@"split"] &&
@@ -2711,14 +2705,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.46 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.47 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.46");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.47");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

@@ -669,9 +669,15 @@ static void gsHandoffTry(NSString *bid, NSInteger step);
 
 // 0.8.45：四通道阶梯 + 每一步都校验“是不是真的到前台了”。
 // 之前每版都只发一次请求就结束，成了成了、败了也无声无息，只能靠猜。
+static NSInteger gsHandoffFgStreak = 0;
+
 static void gsHandoffTry(NSString *bid, NSInteger step) {
     if (!bid.length) return;
-    if (gsAppIsForeground(bid)) {
+    // 0.8.47：前台判定会偶发假阳性（日志里出现过 pid=0 却“前台=1”），
+    // 所以要求连续两次都判定在前台才收工，否则继续往上试下一个通道。
+    BOOL fg = gsAppIsForeground(bid);
+    gsHandoffFgStreak = fg ? (gsHandoffFgStreak + 1) : 0;
+    if (gsHandoffFgStreak >= 2) {
         gsLog(@"全屏 %@ 已到前台（第 %ld 步）", bid, (long)step);
         gsHandoffToast(@"已切到前台");
         return;
@@ -712,6 +718,7 @@ void gsOpenNativeFullscreen(NSString *bundleId) {
               (CACurrentMediaTime() - t1) * 1000.0);
     }
     NSString *bid = [bundleId copy];
+    gsHandoffFgStreak = 0;
     gsHandoffToast(@"全屏打开：正在交给系统…");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
