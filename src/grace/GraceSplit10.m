@@ -482,52 +482,96 @@ void gsEnterDirectFullscreen(NSString *bundleId) {
 // 原因：被托管的场景在 SpringBoard 眼里不在前台，系统那套「上滑回桌面 / 上滑进多任务 /
 // 状态栏」全都不认这扇窗，用户整屏被困住（连续两版投诉切不出去）。
 // 交还系统后一切原生：手势、多任务、状态栏、锁屏都正常，也不再需要我们打补丁。
-// 0.8.42：SpringBoard 自己的启动接口。它只是“提交一次前台启动”就返回，
-// 不像 LS 的 openApplicationWithBundleID: 要一直等到 App 真的上屏。
-static BOOL gsLaunchBySpringBoard(NSString *bundleId) {
-    if (!bundleId.length) return NO;
+// 0.8.45：给用户看得见的反馈 —— 点下去有没有反应，屏幕上一眼就能看出来。
+// 之前几版都是“静默发请求”，成功了是它，失败了也是它，用户只能干等，判断不了。
+static void gsHandoffToast(NSString *text) {
+    if (!text.length) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static UIWindow *tw = nil;
+        static UILabel *tl = nil;
+        static NSInteger gen = 0;
+        if (!tw) {
+            CGRect sb = [UIScreen mainScreen].bounds;
+            tw = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, sb.size.width - 72, 46)];
+            tw.windowLevel = UIWindowLevelStatusBar + 5;
+            tw.backgroundColor = [UIColor colorWithWhite:0 alpha:0.74];
+            tw.layer.cornerRadius = 23;
+            tw.layer.masksToBounds = YES;
+            tw.hidden = YES;
+            tl = [[UILabel alloc] initWithFrame:tw.bounds];
+            tl.textColor = [UIColor whiteColor];
+            tl.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+            tl.textAlignment = NSTextAlignmentCenter;
+            tl.numberOfLines = 2;
+            [tw addSubview:tl];
+        }
+        CGRect sb = [UIScreen mainScreen].bounds;
+        tw.frame = CGRectMake(36, sb.size.height - 120, sb.size.width - 72, 46);
+        tl.frame = tw.bounds;
+        tl.text = text;
+        tw.alpha = 1;
+        tw.hidden = NO;
+        gen++;
+        NSInteger mine = gen;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            if (mine != gen) return;
+            [UIView animateWithDuration:0.25 animations:^{ tw.alpha = 0; }
+                             completion:^(BOOL f) { if (mine == gen) tw.hidden = YES; }];
+        });
+    });
+}
+
+// 通道 A：SpringBoard 自己的启动接口。系统版本之间方法名变过，两个都试。
+static BOOL gsChannelA(NSString *bid) {
+    if (!bid.length) return NO;
     __block BOOL ok = NO;
     void (^work)(void) = ^{
-        @try {
-            UIApplication *app = [UIApplication sharedApplication];
-            SEL sel = NSSelectorFromString(@"launchApplicationWithIdentifier:suspended:");
-            if ([app respondsToSelector:sel]) {
-                ((void (*)(id, SEL, id, BOOL))objc_msgSend)(app, sel, bundleId, NO);
+        UIApplication *app = [UIApplication sharedApplication];
+        NSArray *sels = @[@"launchApplicationWithIdentifier:suspended:",
+                          @"_launchApplicationWithIdentifier:suspended:"];
+        for (NSString *name in sels) {
+            SEL sel = NSSelectorFromString(name);
+            if (![app respondsToSelector:sel]) continue;
+            @try {
+                ((void (*)(id, SEL, id, BOOL))objc_msgSend)(app, sel, bid, NO);
                 ok = YES;
+                gsLog(@"全屏 %@ 通道A 命中 %@", bid, name);
+                break;
+            } @catch (NSException *e) {
+                gsLog(@"全屏 %@ 通道A %@ 异常 %@", bid, name, e.reason);
             }
-        } @catch (NSException *e) {
-            gsLog(@"全屏 %@ 通道A 异常 %@", bundleId, e.reason);
         }
+        if (!ok) gsLog(@"全屏 %@ 通道A 两个方法名都不支持", bid);
     };
     if ([NSThread isMainThread]) work(); else dispatch_sync(dispatch_get_main_queue(), work);
     return ok;
 }
 
-// 0.8.43：通道B —— SpringBoardServices 的 C 接口，jailbreak 圈里最常见的“前台拉起”，
-// 只提交，不等上屏。dlsym 探测，没有就跳过。
-static BOOL gsLaunchBySBS(NSString *bundleId) {
+// 通道 B：SpringBoardServices 的 C 接口（jailbreak 圈最常用），只提交不等上屏。
+static BOOL gsChannelB(NSString *bid) {
     typedef int (*GSSBSLaunchFn)(CFStringRef, Boolean);
     static GSSBSLaunchFn fn = NULL;
     static BOOL probed = NO;
     if (!probed) {
         probed = YES;
         fn = (GSSBSLaunchFn)dlsym(RTLD_DEFAULT, "SBSLaunchApplicationWithIdentifier");
-        if (!fn) gsLog(@"全屏 %@ 通道B 不可用（没有 SBSLaunchApplicationWithIdentifier）", bundleId);
+        if (!fn) gsLog(@"通道B 不可用（符号没导出）");
     }
-    if (!fn) return NO;
+    if (!fn || !bid.length) return NO;
     int result = -1;
     @try {
-        result = fn((__bridge CFStringRef)bundleId, false);
+        result = fn((__bridge CFStringRef)bid, false);
     } @catch (NSException *e) {
-        gsLog(@"全屏 %@ 通道B 异常 %@", bundleId, e.reason);
+        gsLog(@"全屏 %@ 通道B 异常 %@", bid, e.reason);
         return NO;
     }
-    gsLog(@"全屏 %@ 通道B SBSLaunchApplicationWithIdentifier 返回=%d", bundleId, result);
+    gsLog(@"全屏 %@ 通道B 返回=%d", bid, result);
     return result == 0;
 }
 
-// 0.8.43：通道C —— FrontBoard 前台打开（预启动用的是同一条路，只是这里不要挂起）。
-static BOOL gsLaunchByFrontBoard(NSString *bundleId) {
+// 通道 C：FrontBoard 前台打开（预启动走的是同一条路，只是这里不挂起）。
+static BOOL gsChannelC(NSString *bid) {
     Class serviceClass = NSClassFromString(gsShellServiceClassName());
     Class optionsClass = NSClassFromString(gsShellOptionsClassName());
     if (!serviceClass || !optionsClass) return NO;
@@ -539,17 +583,24 @@ static BOOL gsLaunchByFrontBoard(NSString *bundleId) {
     }];
     SEL openSel = NSSelectorFromString(@"openApplication:withOptions:completion:");
     if (!service || !options || ![service respondsToSelector:openSel]) return NO;
-    ((void (*)(id, SEL, id, id, id))objc_msgSend)(service, openSel, bundleId, options,
+    ((void (*)(id, SEL, id, id, id))objc_msgSend)(service, openSel, bid, options,
                                                  ^(id result, NSError *error) {
-        gsLog(@"全屏 %@ 通道C FrontBoard %@", bundleId,
-              error ? error.localizedDescription : @"已受理");
+        gsLog(@"全屏 %@ 通道C 结果 %@", bid, error ? error.localizedDescription : @"已受理");
     });
     return YES;
 }
 
-// 0.8.43：把托管场景干净地交回系统 —— 先让它退回后台（App 就像被切走一样），
-// 再收掉我们的场景视图和窗口。不这么做，场景一直挂在我们窗口上，
-// 系统认为“它已经在显示”，前台请求等于空转，表现就是点了完全没反应。
+// 通道 D：LaunchServices，最后一档，必须后台线程（主线程会等上屏，堵 10 秒）。
+static BOOL gsChannelD(NSString *bid) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL ok = gsOpenApplicationQuick(bid);
+        gsLog(@"全屏 %@ 通道D LS %@", bid, ok ? @"已受理" : @"被拒");
+    });
+    return YES;
+}
+
+// 把托管场景干净地交回系统：先让它退回后台（等于正常被切走），再收我们的场景视图和窗口。
+// 场景还被我们的窗口占着时，任何前台请求都是空转，表现就是“点了没反应”。
 static void gsDetachHostedForHandoff(_G573996df *item) {
     if (!item) return;
     @try {
@@ -567,6 +618,39 @@ static void gsDetachHostedForHandoff(_G573996df *item) {
     gsCloseItemEx(item, NO, NO);
 }
 
+static void gsHandoffTry(NSString *bid, NSInteger step);
+
+// 0.8.45：四通道阶梯 + 每一步都校验“是不是真的到前台了”。
+// 之前每版都只发一次请求就结束，成了成了、败了也无声无息，只能靠猜。
+static void gsHandoffTry(NSString *bid, NSInteger step) {
+    if (!bid.length) return;
+    if (gsAppIsForeground(bid)) {
+        gsLog(@"全屏 %@ 已到前台（第 %ld 步）", bid, (long)step);
+        gsHandoffToast(@"已切到前台");
+        return;
+    }
+    NSArray *names = @[@"A", @"B", @"C", @"D"];
+    if (step >= (NSInteger)names.count) {
+        gsLog(@"全屏 %@ 四个通道都没把 App 顶到前台", bid);
+        gsHandoffToast(@"没顶到前台，请把 trace.log 发我");
+        return;
+    }
+    NSString *name = names[(NSUInteger)step];
+    BOOL sent = NO;
+    switch (step) {
+        case 0: sent = gsChannelA(bid); break;
+        case 1: sent = gsChannelB(bid); break;
+        case 2: sent = gsChannelC(bid); break;
+        default: sent = gsChannelD(bid); break;
+    }
+    gsLog(@"全屏 %@ 第 %ld 步 通道%@ %@", bid, (long)step + 1, name, sent ? @"已发出" : @"不可用");
+    gsHandoffToast([NSString stringWithFormat:@"通道%@%@，等系统接手…", name, sent ? @"已发出" : @"不可用"]);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        gsHandoffTry(bid, step + 1);
+    });
+}
+
 void gsOpenNativeFullscreen(NSString *bundleId) {
     if (!bundleId.length) return;
     CFTimeInterval t0 = CACurrentMediaTime();
@@ -579,45 +663,12 @@ void gsOpenNativeFullscreen(NSString *bundleId) {
         gsLog(@"全屏 %@ 托管场景已交回后台并收窗 %.1fms", bundleId,
               (CACurrentMediaTime() - t1) * 1000.0);
     }
-
     NSString *bid = [bundleId copy];
+    gsHandoffToast(@"全屏打开：正在交给系统…");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        double t2 = CACurrentMediaTime();
-        BOOL done = gsLaunchBySpringBoard(bid);
-        if (done) {
-            gsLog(@"全屏 %@ 走通道A（UIApplication 前台启动）%.1fms", bid,
-                  (CACurrentMediaTime() - t2) * 1000.0);
-        } else if (gsLaunchBySBS(bid)) {
-            gsLog(@"全屏 %@ 走通道B（SBSLaunch）%.1fms", bid, (CACurrentMediaTime() - t2) * 1000.0);
-        } else if (gsLaunchByFrontBoard(bid)) {
-            gsLog(@"全屏 %@ 走通道C（FrontBoard）%.1fms", bid, (CACurrentMediaTime() - t2) * 1000.0);
-        } else {
-            double t3 = CACurrentMediaTime();
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                BOOL ok = gsOpenApplicationQuick(bid);
-                gsLog(@"全屏 %@ 走通道D（LS）%.1fms %@", bid,
-                      (CACurrentMediaTime() - t3) * 1000.0, ok ? @"已受理" : @"被拒");
-            });
-        }
+        gsHandoffTry(bid, 0);
     });
-
-    NSString *watchBid = [bundleId copy];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        gsLog(@"全屏 %@ 0.7s 校验：pid=%d 前台=%d", watchBid,
-              gsTouchPidForBundle(watchBid), gsAppIsForeground(watchBid) ? 1 : 0);
-    });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        BOOL fg = gsAppIsForeground(watchBid);
-        gsLog(@"全屏 %@ 2.5s 校验：pid=%d 前台=%d%@", watchBid,
-              gsTouchPidForBundle(watchBid), fg ? 1 : 0, fg ? @"" : @"，补一次通道B/C");
-        if (fg) return;
-        if (gsLaunchBySBS(watchBid)) return;
-        gsLaunchByFrontBoard(watchBid);
-    });
-
     gsLog(@"全屏 %@ 已交还系统前台（原生全屏）调用返回 %.1fms", bundleId,
           (CACurrentMediaTime() - t0) * 1000.0);
 }
