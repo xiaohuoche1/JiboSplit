@@ -602,6 +602,16 @@ static NSArray *JBLoadApps(void) {
         cell.backgroundColor = UIColor.clearColor;
         [cell addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
                                                                        action:@selector(rowTapped:)]];
+        // 0.8.40：手指按下就把进程拉起来（0 秒长按 = touchDown 立刻触发），
+        // 等手指抬起、面板收起的这 150~200ms 里，App 已经在起了 —— 观感上快一截。
+        if ([self.mode isEqualToString:@"full"]) {
+            UILongPressGestureRecognizer *pre = [[UILongPressGestureRecognizer alloc]
+                initWithTarget:self action:@selector(cellPressed:)];
+            pre.minimumPressDuration = 0.0;
+            pre.cancelsTouchesInView = NO;
+            pre.delaysTouchesBegan = NO;
+            [cell addGestureRecognizer:pre];
+        }
         objc_setAssociatedObject(cell, "bid", a.bundleId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
         BOOL picked = [self.mode isEqualToString:@"split"] &&
@@ -895,8 +905,8 @@ static void JBWatchCover(NSString *bid, int left) {
     if (!bid.length) return;
     static NSMutableDictionary *starts = nil;
     if (!starts) starts = [NSMutableDictionary dictionary];
-    if (left >= 25) starts[bid] = @(CACurrentMediaTime());
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
+    if (left >= 50) starts[bid] = @(CACurrentMediaTime());
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         if (gsAppIsForeground(bid) || left <= 1) {
             NSNumber *st = starts[bid];
@@ -942,7 +952,7 @@ static void JBOpenFullscreen(NSString *bid) {
     BOOL warm = JBPidForBundleFast(bid) > 1;
     if (!warm) gsShowLaunchCover(bid);
     gsOpenNativeFullscreen(bid);
-    if (!warm) JBWatchCover(bid, 25);        // 冷启动：到前台（或 2.5 秒）再撤盖布
+    if (!warm) JBWatchCover(bid, 50);        // 冷启动：到前台（或 2.5 秒）再撤盖布
     JBLog(@"全屏打开 %@ 走系统前台通道（%@，%.0fms 发出）", bid,
           warm ? @"热启动" : @"冷启动", (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
 }
@@ -1188,6 +1198,18 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
     }
     [self dismiss];
     [self openFloatOrReuse:bid done:nil];
+}
+
+// 0.8.40：按下即预启动（只对「全屏打开」模式，冷进程才拉，限流走 gsPrewarmApp 自己那套）
+- (void)cellPressed:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    if (![self.mode isEqualToString:@"full"]) return;
+    NSString *bid = objc_getAssociatedObject(g.view, "bid");
+    if (!bid.length) return;
+    if (gsItemsByBundle[bid] != nil) return;
+    if (JBPidForBundleFast(bid) > 1) return;
+    gsPrewarmApp(bid);
+    JBLog(@"全屏：按下即预启动 %@", bid);
 }
 
 - (void)rowLongPressed:(UILongPressGestureRecognizer *)g {
@@ -2689,14 +2711,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 0.8.39 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 0.8.40 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"0.8.39");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"0.8.40");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

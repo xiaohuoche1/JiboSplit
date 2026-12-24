@@ -334,6 +334,7 @@ void gsSaveAppShot(NSString *bundleId, UIImage *shot);
 void gsShowLaunchCover(NSString *bundleId);
 void gsHideLaunchCover(NSString *bundleId);
 void gsCloseItem(_G573996df *item, BOOL background);
+void gsCloseItemEx(_G573996df *item, BOOL background, BOOL saveShot);
 void gsCloseItemForBundle(NSString *bundleId);
 void gsCloseScreen(NSString *bundleId);
 void gsCloseScreenAndCollapse(NSString *bundleId);

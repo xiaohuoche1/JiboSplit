@@ -591,8 +591,14 @@ void gsCloseItemForBundle(NSString *bundleId) {
 }
 
 void gsCloseItem(_G573996df *item, BOOL background) {
+    gsCloseItemEx(item, background, YES);
+}
+
+// 0.8.40：全屏切系统前台时不能在这里截图（整屏 renderInContext 要一两百毫秒，
+// 正好卡在用户点下去那一下）。saveShot=NO 就跳过截图。
+void gsCloseItemEx(_G573996df *item, BOOL background, BOOL saveShot) {
     // 0.8.23：关之前先留一张截图，下次「全屏打开」这张直接铺满整屏，看起来就像已经开着
-    if (item.window && item.bundleId.length && !item.minimized) {
+    if (saveShot && item.window && item.bundleId.length && !item.minimized) {
         @try {
             UIImage *shot = gsSnapshotItem(item);
             if (shot) gsSaveAppShot(item.bundleId, shot);

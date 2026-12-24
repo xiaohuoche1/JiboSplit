@@ -478,14 +478,17 @@ void gsOpenNativeFullscreen(NSString *bundleId) {
     if (gsIsDirectFullscreen(bundleId)) gsExitDirectFullscreen();
     _G573996df *item = gsItemsByBundle[bundleId];
     if (item) {
-        // 0.8.39：收窗时不要 background 场景（gsCloseItem 的第二个参数传 NO），
-        // 场景还在，紧接着的前台切换就是“切一下”，不用重新起场景。
-        gsLog(@"全屏 %@ 先收掉托管窗（保留场景）", bundleId);
-        gsCloseItem(item, NO);
+        // 0.8.39：收窗时不要 background 场景（第二个参数 NO），场景还在，前台切换就是“切一下”。
+        // 0.8.40：第三个参数 NO 跳过整屏截图（renderInContext 一两百毫秒，正好卡在点击那一下）。
+        double t1 = CACurrentMediaTime();
+        gsCloseItemEx(item, NO, NO);
+        gsLog(@"全屏 %@ 收托管窗 %.1fms（保留场景、不截图）", bundleId,
+              (CACurrentMediaTime() - t1) * 1000.0);
     }
+    double t2 = CACurrentMediaTime();
     gsOpenApplication(bundleId);
-    gsLog(@"全屏 %@ 已交还系统前台（原生全屏）耗时=%.0fms", bundleId,
-          (CACurrentMediaTime() - t0) * 1000.0);
+    gsLog(@"全屏 %@ 已交还系统前台（原生全屏）切换调用 %.1fms 总 %.1fms", bundleId,
+          (CACurrentMediaTime() - t2) * 1000.0, (CACurrentMediaTime() - t0) * 1000.0);
 }
 
 void gsToggleDirectFullscreen(NSString *bundleId) {
@@ -508,7 +511,7 @@ void gsHideLaunchCover(NSString *bundleId) {
     UIWindow *window = gsCoverWindow;
     gsCoverWindow = nil;
     gsCoverBundle = nil;
-    [UIView animateWithDuration:0.18 animations:^{
+    [UIView animateWithDuration:0.12 animations:^{
         window.alpha = 0;
     } completion:^(BOOL finished) {
         window.hidden = YES;
@@ -608,15 +611,31 @@ void gsShowLaunchCover(NSString *bundleId) {
     UIView *root = host.view;
     root.backgroundColor = [UIColor systemBackgroundColor];
 
-    UIImage *snapshot = gsCoverSnapshotForBundle(bundleId);
-    if (snapshot) {
-        UIImageView *shotView = [[UIImageView alloc] initWithImage:snapshot];
-        shotView.contentMode = UIViewContentModeScaleAspectFill;
-        shotView.clipsToBounds = YES;
-        shotView.frame = root.bounds;
-        shotView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [root addSubview:shotView];
-    }
+    // 0.8.40：截图改成后台读盘+解码，缓存图到位再贴上。
+    // 以前这里是同步 imageWithContentsOfFile:（懒解码，真正解码发生在首帧绘制时），
+    // 点了全屏先卡二三十毫秒在解码上，正是用户能感觉到的那一下。
+    UIImageView *shotView = [[UIImageView alloc] init];
+    shotView.contentMode = UIViewContentModeScaleAspectFill;
+    shotView.clipsToBounds = YES;
+    shotView.frame = root.bounds;
+    shotView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    shotView.hidden = YES;
+    [root addSubview:shotView];
+    NSString *coverBid = [bundleId copy];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        UIImage *shot = gsCoverSnapshotForBundle(coverBid);
+        if (!shot) return;
+        UIGraphicsBeginImageContextWithOptions(shot.size, YES, 1.0);   // 在这里把解码做掉
+        [shot drawAtPoint:CGPointZero];
+        UIImage *decoded = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        if (!decoded) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!gsCoverWindow || !gsCoverBundle || ![gsCoverBundle isEqualToString:coverBid]) return;
+            shotView.image = decoded;
+            shotView.hidden = NO;
+        });
+    });
 
     UIImage *icon = gsAppIcon(bundleId);
     UIImageView *iconView = [[UIImageView alloc] initWithImage:icon];
@@ -632,7 +651,7 @@ void gsShowLaunchCover(NSString *bundleId) {
                                 UIViewAutoresizingFlexibleRightMargin |
                                 UIViewAutoresizingFlexibleTopMargin |
                                 UIViewAutoresizingFlexibleBottomMargin;
-    iconView.hidden = (snapshot != nil);
+    iconView.hidden = NO;
     [root addSubview:iconView];
 
     NSString *name = nil;
@@ -654,7 +673,7 @@ void gsShowLaunchCover(NSString *bundleId) {
     label.autoresizingMask = UIViewAutoresizingFlexibleWidth |
                              UIViewAutoresizingFlexibleTopMargin |
                              UIViewAutoresizingFlexibleBottomMargin;
-    label.hidden = (snapshot != nil);
+    label.hidden = NO;
     [root addSubview:label];
 
     window.alpha = 0;
