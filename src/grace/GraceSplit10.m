@@ -7,6 +7,9 @@
 - (void)updateSettingsWithBlock:(void (^)(id settings))block;
 - (void)setForeground:(BOOL)foreground;
 - (void)setBackgrounded:(BOOL)backgrounded;
++ (id)defaultWorkspace;
+- (id)applicationProxyForIdentifier:(id)identifier;
+- (id)infoDictionary;
 @end
 
 #import <Foundation/Foundation.h>
@@ -497,6 +500,8 @@ static void gsHandoffToast(NSString *text) {
             tw.backgroundColor = [UIColor colorWithWhite:0 alpha:0.74];
             tw.layer.cornerRadius = 23;
             tw.layer.masksToBounds = YES;
+            id scene = gsSceneManager() ? [gsSceneManager() windowScene] : nil;
+            if (scene) tw.windowScene = scene;   // 不挂 scene 的话 iOS 16 上这个窗口永远不显示
             tw.hidden = YES;
             tl = [[UILabel alloc] initWithFrame:tw.bounds];
             tl.textColor = [UIColor whiteColor];
@@ -618,6 +623,48 @@ static void gsDetachHostedForHandoff(_G573996df *item) {
     gsCloseItemEx(item, NO, NO);
 }
 
+// 通道 E：拿 App 自己声明的 URL scheme 走 openURL。系统把它当"用户点了个链接"，
+// 前台语义最正常，也不依赖任何私有启动接口 —— 前四条全废时的兜底。
+static BOOL gsChannelE(NSString *bid) {
+    if (!bid.length) return NO;
+    NSString *scheme = nil;
+    @try {
+        Class wsClass = NSClassFromString(@"LSApplicationWorkspace");
+        id ws = [wsClass respondsToSelector:@selector(defaultWorkspace)] ? [wsClass defaultWorkspace] : nil;
+        id proxy = [ws respondsToSelector:@selector(applicationProxyForIdentifier:)]
+            ? [ws applicationProxyForIdentifier:bid] : nil;
+        NSDictionary *info = [proxy respondsToSelector:@selector(infoDictionary)]
+            ? [proxy infoDictionary] : nil;
+        id types = info[@"CFBundleURLTypes"];
+        if ([types isKindOfClass:[NSArray class]]) {
+            for (id one in types) {
+                id schemes = [one isKindOfClass:[NSDictionary class]] ? one[@"CFBundleURLSchemes"] : nil;
+                if ([schemes isKindOfClass:[NSArray class]] && [schemes count]) {
+                    id first = schemes[0];
+                    if ([first isKindOfClass:[NSString class]] && [first length]) {
+                        scheme = first;
+                        break;
+                    }
+                }
+            }
+        }
+    } @catch (NSException *e) {
+        gsLog(@"全屏 %@ 通道E 取 scheme 异常 %@", bid, e.reason);
+    }
+    if (!scheme.length) {
+        gsLog(@"全屏 %@ 通道E 没有可用 URL scheme", bid);
+        return NO;
+    }
+    NSURL *url = [NSURL URLWithString:[scheme stringByAppendingString:@"://"]];
+    if (!url) return NO;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:^(BOOL ok) {
+            gsLog(@"全屏 %@ 通道E %@ %@", bid, scheme, ok ? @"已打开" : @"被系统拒绝");
+        }];
+    });
+    return YES;
+}
+
 static void gsHandoffTry(NSString *bid, NSInteger step);
 
 // 0.8.45：四通道阶梯 + 每一步都校验“是不是真的到前台了”。
@@ -629,9 +676,9 @@ static void gsHandoffTry(NSString *bid, NSInteger step) {
         gsHandoffToast(@"已切到前台");
         return;
     }
-    NSArray *names = @[@"A", @"B", @"C", @"D"];
+    NSArray *names = @[@"A", @"B", @"C", @"E", @"D"];
     if (step >= (NSInteger)names.count) {
-        gsLog(@"全屏 %@ 四个通道都没把 App 顶到前台", bid);
+        gsLog(@"全屏 %@ 五个通道都没把 App 顶到前台", bid);
         gsHandoffToast(@"没顶到前台，请把 trace.log 发我");
         return;
     }
@@ -641,6 +688,7 @@ static void gsHandoffTry(NSString *bid, NSInteger step) {
         case 0: sent = gsChannelA(bid); break;
         case 1: sent = gsChannelB(bid); break;
         case 2: sent = gsChannelC(bid); break;
+        case 3: sent = gsChannelE(bid); break;
         default: sent = gsChannelD(bid); break;
     }
     gsLog(@"全屏 %@ 第 %ld 步 通道%@ %@", bid, (long)step + 1, name, sent ? @"已发出" : @"不可用");
