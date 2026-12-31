@@ -302,6 +302,18 @@ void gsCloseBundle(NSString *bundleId) {
 // 0.8.16：这里原来直接调 JBLog，那是 JiboPanel.m 里的 static 函数，别的文件用不了
 // （隐式声明能编过，但链接期找不到符号，真机可能直接崩）。改成自带的小日志，
 // 写同一个 trace.log，格式跟桌面侧一致。
+// 1.0.1：gsLog 同样改串行后台队列异步写（与 JiboPanel 的 JBLog 同理）。
+// 通道发送、盖布显示都在点击路径上打日志，同步写盘会堵主线程。
+static dispatch_queue_t gsLogQueue(void) {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        q = dispatch_queue_create("com.jiboteng.split.gslog",
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    });
+    return q;
+}
+
 void gsLog(NSString *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -309,27 +321,29 @@ void gsLog(NSString *fmt, ...) {
     va_end(ap);
     if (!msg.length) return;
     NSString *line = [NSString stringWithFormat:@"UI %@\n", msg];
-    NSString *path = @"/var/mobile/Library/JiboSplit/trace.log";
-    @try {
-        NSFileManager *fm = [NSFileManager defaultManager];
-        if (![fm fileExistsAtPath:path]) {
-            [fm createDirectoryAtPath:@"/var/mobile/Library/JiboSplit"
-          withIntermediateDirectories:YES attributes:nil error:NULL];
-            [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
-            return;
-        }
-        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
-        if (!fh) return;
-        unsigned long long size = [fh seekToEndOfFile];
-        if (size > 512 * 1024) {
+    dispatch_async(gsLogQueue(), ^{
+        NSString *path = @"/var/mobile/Library/JiboSplit/trace.log";
+        @try {
+            NSFileManager *fm = [NSFileManager defaultManager];
+            if (![fm fileExistsAtPath:path]) {
+                [fm createDirectoryAtPath:@"/var/mobile/Library/JiboSplit"
+              withIntermediateDirectories:YES attributes:nil error:NULL];
+                [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+                return;
+            }
+            NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+            if (!fh) return;
+            unsigned long long size = [fh seekToEndOfFile];
+            if (size > 512 * 1024) {
+                [fh closeFile];
+                [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+                return;
+            }
+            [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
             [fh closeFile];
-            [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
-            return;
+        } @catch (NSException *e) {
         }
-        [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
-        [fh closeFile];
-    } @catch (NSException *e) {
-    }
+    });
 }
 
 // 0.8.17 核心：点「全屏」的这一刻，先把我们手上这块窗口一帧铺满整屏。
@@ -528,7 +542,10 @@ static void gsHandoffToast(NSString *text) {
 }
 
 // 通道 A：SpringBoard 自己的启动接口。系统版本之间方法名变过，两个都试。
-static BOOL gsChannelA(NSString *bid) {
+// 1.0.1 真机 trace.log 实锤：A（launchApplicationWithIdentifier:suspended:）
+// 在微信/高德上同步堵住 10364ms / 10071ms / 10063ms 才返回，面板冻住 10 秒。
+// 因此 A 已从自动通道顺序中彻底移除，函数仅保留备查，gsFsSendNext 永不选中它。
+__attribute__((unused)) static BOOL gsChannelA(NSString *bid) {
     if (!bid.length) return NO;
     __block BOOL ok = NO;
     void (^work)(void) = ^{
@@ -549,49 +566,98 @@ static BOOL gsChannelA(NSString *bid) {
         }
         if (!ok) gsLog(@"全屏 %@ 通道A 两个方法名都不支持", bid);
     };
-    if ([NSThread isMainThread]) work(); else dispatch_sync(dispatch_get_main_queue(), work);
-    return ok;
+    // 1.0.1：A 通道是 UIApplication 私有方法，必须主线程；但绝不 dispatch_sync
+    // 等主线程（发送已挪后台队列，同步等会把后台发送堵回主线程节奏，
+    // 主线程忙时整条启动链跟着卡）。不在主线程就 dispatch_async 提交，
+    // 返回 YES 表示「已提交」，真没生效由 gsHandoffPoll 1.2 秒补发兜底。
+    if ([NSThread isMainThread]) { work(); return ok; }
+    dispatch_async(dispatch_get_main_queue(), work);
+    return YES;
 }
 
 // 通道 B：SpringBoardServices 的 C 接口（jailbreak 圈最常用），只提交不等上屏。
+// 真机上 B 对微信/高德返回 11 失败；失败一次后本次注销内直接跳过 B，
+// 不再每次全屏打开都白试一档（补发顺序自动少一档）。
+static BOOL gsChannelBUnavailable = NO;
 static BOOL gsChannelB(NSString *bid) {
+    if (gsChannelBUnavailable) {
+        gsLog(@"全屏 %@ 通道B 不可用（本次注销内已失败过，跳过）", bid);
+        return NO;
+    }
     typedef int (*GSSBSLaunchFn)(CFStringRef, Boolean);
     static GSSBSLaunchFn fn = NULL;
     static BOOL probed = NO;
     if (!probed) {
         probed = YES;
         fn = (GSSBSLaunchFn)dlsym(RTLD_DEFAULT, "SBSLaunchApplicationWithIdentifier");
-        if (!fn) gsLog(@"通道B 不可用（符号没导出）");
+        if (!fn) {
+            gsChannelBUnavailable = YES;
+            gsLog(@"通道B 不可用（符号没导出，本次注销内跳过）");
+        }
     }
     if (!fn || !bid.length) return NO;
     int result = -1;
     @try {
         result = fn((__bridge CFStringRef)bid, false);
     } @catch (NSException *e) {
-        gsLog(@"全屏 %@ 通道B 异常 %@", bid, e.reason);
+        gsChannelBUnavailable = YES;
+        gsLog(@"全屏 %@ 通道B 不可用（异常 %@，本次注销内跳过）", bid, e.reason);
         return NO;
     }
-    gsLog(@"全屏 %@ 通道B 返回=%d", bid, result);
-    return result == 0;
+    if (result != 0) {
+        gsChannelBUnavailable = YES;
+        gsLog(@"全屏 %@ 通道B 不可用（返回=%d，本次注销内跳过）", bid, result);
+        return NO;
+    }
+    gsLog(@"全屏 %@ 通道B 返回=0", bid);
+    return YES;
 }
 
-// 通道 C：FrontBoard 前台打开（预启动走的是同一条路，只是这里不挂起）。
+// 通道 C：FrontBoard 前台打开（预启动 gsPrewarmApp 走的是同一条路，
+// 真机日志里几十次全部「已后台拉起」成功，所以 C 排第一）。
+// 参数与预启动对齐：预启动只有 __ActivateSuspended=YES，前台打开改为 NO，
+// 并补 launch origin 标明来自 SpringBoard；预启动里没有 unlock 相关键，
+// 这里也不臆造未知键。service/options 构造方式与 gsPrewarmApp 一致
+// （serviceWithDefaultShellEndpoint 优先、new 兜底，optionsWithDictionary:
+// 先查 respondsToSelector）。
 static BOOL gsChannelC(NSString *bid) {
     Class serviceClass = NSClassFromString(gsShellServiceClassName());
     Class optionsClass = NSClassFromString(gsShellOptionsClassName());
-    if (!serviceClass || !optionsClass) return NO;
-    id service = [serviceClass respondsToSelector:@selector(serviceWithDefaultShellEndpoint)]
-        ? [serviceClass serviceWithDefaultShellEndpoint] : [serviceClass new];
-    id options = [optionsClass optionsWithDictionary:@{
-        @"__ActivateSuspended": @NO,
-        @"FBSOpenApplicationOptionKeyLaunchOrigin": @"com.apple.springboard",
-    }];
+    if (!serviceClass || !optionsClass) {
+        gsLog(@"全屏 %@ 通道C 不可用（FrontBoard 类缺失）", bid);
+        return NO;
+    }
+    id (*sendId)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    id service = nil;
+    SEL defaultSel = NSSelectorFromString(@"serviceWithDefaultShellEndpoint");
+    if ([serviceClass respondsToSelector:defaultSel]) {
+        service = sendId(serviceClass, defaultSel);
+    }
+    if (!service) {
+        service = ((id (*)(id, SEL))objc_msgSend)((id)serviceClass, NSSelectorFromString(@"new"));
+    }
+    SEL optionsSel = NSSelectorFromString(@"optionsWithDictionary:");
+    id options = [(id)optionsClass respondsToSelector:optionsSel]
+        ? ((id (*)(id, SEL, id))objc_msgSend)((id)optionsClass, optionsSel, @{
+            @"__ActivateSuspended": @NO,
+            @"FBSOpenApplicationOptionKeyLaunchOrigin": @"com.apple.springboard",
+        })
+        : nil;
     SEL openSel = NSSelectorFromString(@"openApplication:withOptions:completion:");
-    if (!service || !options || ![service respondsToSelector:openSel]) return NO;
-    ((void (*)(id, SEL, id, id, id))objc_msgSend)(service, openSel, bid, options,
-                                                 ^(id result, NSError *error) {
-        gsLog(@"全屏 %@ 通道C 结果 %@", bid, error ? error.localizedDescription : @"已受理");
-    });
+    if (!service || !options || ![service respondsToSelector:openSel]) {
+        gsLog(@"全屏 %@ 通道C 不可用（service/options/open 方法缺失）", bid);
+        return NO;
+    }
+    void (^send)(void) = ^{
+        ((void (*)(id, SEL, id, id, id))objc_msgSend)(service, openSel, bid, options,
+                                                     ^(id result, NSError *error) {
+            gsLog(@"全屏 %@ 通道C 结果 %@", bid, error ? error.localizedDescription : @"已受理");
+        });
+    };
+    // 1.0.1：发送挪后台后 C 可能在后台被调；FrontBoard service 线程安全没把握，
+    // 不在主线程就异步提交回主线程（不阻塞发送队列），返回 YES=已提交，失败靠轮询 0.8 秒补发 B。
+    if ([NSThread isMainThread]) send();
+    else dispatch_async(dispatch_get_main_queue(), send);
     return YES;
 }
 
@@ -669,12 +735,14 @@ static BOOL gsChannelE(NSString *bid) {
 // 旧版 0.05 秒延迟后每 0.45 秒轮流发一个通道（A→B→C→E→D）还每步弹 toast，
 // 冷启动本来就要 1 秒上下，期间反复发启动请求让系统反复重启动画，就是卡顿/闪烁来源。
 // 新版：优先上次成功过的通道（记在引擎域 com.zer0.gracesplit 的 lastFsChannel），
-// 没记录时 B（SBSLaunch，不等上屏）→ A → C → E → D，哪个可用发哪个、只发一个；
-// 发出后 0.15 秒轮询前台，超过 1.2 秒仍不在前台且进程也没起来，才换下一个通道补发，
+// 没记录时 C（FrontBoard，预启动同路、真机全成功）→ B（SBSLaunch）→ E → D，
+// 哪个可用发哪个、只发一个。通道 A 已移除：真机同步堵 10 秒（见 gsChannelA 注释），
+// lastFsChannel 若存的是 A 也忽略、当没记录；B 失败一次后本次注销内跳过。
+// 发出后 0.15 秒轮询前台，进程没起来才换下一个通道补发（C 等 0.8 秒、其余 1.2 秒），
 // 最多补发 2 次；进程已起来就只等它上屏，绝不重发。只保留最终失败 toast。
 
 static BOOL gsFsChannelSend(NSString *name, NSString *bid) {
-    if ([name isEqualToString:@"A"]) return gsChannelA(bid);
+    // 注意：这里故意没有 A——A 真机同步堵 10 秒，永不自动选中。
     if ([name isEqualToString:@"B"]) return gsChannelB(bid);
     if ([name isEqualToString:@"C"]) return gsChannelC(bid);
     if ([name isEqualToString:@"E"]) return gsChannelE(bid);
@@ -692,7 +760,8 @@ static NSString *gsFsLastChannel(void) {
         }
         CFRelease(v);
     }
-    if (name && [@[@"A", @"B", @"C", @"E", @"D"] containsObject:name]) {
+    // A 已移除：lastFsChannel 存的是 A 时不在名单内，当没记录处理
+    if (name && [@[@"C", @"B", @"E", @"D"] containsObject:name]) {
         return name;
     }
     return nil;
@@ -700,17 +769,25 @@ static NSString *gsFsLastChannel(void) {
 
 static void gsFsSaveLastChannel(NSString *name) {
     if (!name.length) return;
-    CFPreferencesSetAppValue(CFSTR("lastFsChannel"), (__bridge CFStringRef)name,
-                             CFSTR("com.zer0.gracesplit"));
-    CFPreferencesAppSynchronize(CFSTR("com.zer0.gracesplit"));
+    // 1.0.1：CFPreferencesAppSynchronize 是同步落盘，挪后台，别在轮询主线程上做
+    NSString *n = [name copy];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        CFPreferencesSetAppValue(CFSTR("lastFsChannel"), (__bridge CFStringRef)n,
+                                 CFSTR("com.zer0.gracesplit"));
+        CFPreferencesAppSynchronize(CFSTR("com.zer0.gracesplit"));
+    });
 }
 
-// 通道顺序：上次成功的排第一，其余按 B→A→C→E→D 跟上（去重）。
+// 通道顺序：上次成功的排第一，其余按 C→B→E→D 跟上（去重）。
+// B 本次注销内已失败过就整档去掉，补发顺序自动少一档。
 static NSArray *gsFsChannelOrder(void) {
     NSMutableArray *order = [NSMutableArray array];
     NSString *last = gsFsLastChannel();
-    if (last) [order addObject:last];
-    for (NSString *name in @[@"B", @"A", @"C", @"E", @"D"]) {
+    if (last && !([last isEqualToString:@"B"] && gsChannelBUnavailable)) {
+        [order addObject:last];
+    }
+    for (NSString *name in @[@"C", @"B", @"E", @"D"]) {
+        if ([name isEqualToString:@"B"] && gsChannelBUnavailable) continue;
         if (![order containsObject:name]) [order addObject:name];
     }
     return order;
@@ -727,6 +804,34 @@ static NSString *gsFsSendNext(NSArray *order, NSUInteger *nextIdx, NSString *bid
         }
     }
     return nil;
+}
+
+// 1.0.1：启动发送专用串行后台队列。通道 B 的 SBSLaunchApplicationWithIdentifier
+// 会等启动受理才返回（冷启动时几百毫秒级），以前在主线程同步发，面板动画
+// 一帧都跑不了，就是「面板停住一会才跳」。现在发送全在后台：B 直接后台发，
+// C 必须主线程的在函数里 dispatch_async 提交回主线程（不阻塞本队列），
+// E 的 LS 查询后台做、openURL 异步回主线程，D 本来就异步。
+static dispatch_queue_t gsFsLaunchQueue(void) {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        q = dispatch_queue_create("com.jiboteng.split.fslaunch",
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    });
+    return q;
+}
+
+// 在后台队列里从 order[idx] 起找第一个可用通道发出去，完成后回主线程回调
+// (channel=实际用的通道，nil=全不可用；nextIdx=推到该通道之后的位置)。
+static void gsFsSendNextAsync(NSArray *order, NSUInteger idx, NSString *bid,
+                              void (^done)(NSString *channel, NSUInteger nextIdx)) {
+    dispatch_async(gsFsLaunchQueue(), ^{
+        NSUInteger i = idx;
+        NSString *channel = gsFsSendNext(order, &i, bid);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (done) done(channel, i);
+        });
+    });
 }
 
 static NSInteger gsHandoffGeneration = 0;
@@ -750,22 +855,28 @@ static void gsHandoffPoll(NSString *bid, NSArray *order, NSUInteger nextIdx,
         return;
     }
     BOOL running = gsAppIsRunning(bid);
-    if (!fg && !running && now - lastSendAt >= 1.2) {
-        // 超过 1.2 秒进程都没起来，说明这条通道没生效：换下一个补发，最多补发 2 次。
+    // C 是异步提交、失败当时不知道，等待缩短到 0.8 秒就补发 B；
+    // 其余通道维持 1.2 秒。进程已起来则只等上屏，绝不补发（逻辑不变）。
+    CFTimeInterval retryAfter = [channel isEqualToString:@"C"] ? 0.8 : 1.2;
+    if (!fg && !running && now - lastSendAt >= retryAfter) {
+        // 超过等待时间进程都没起来，说明这条通道没生效：换下一个补发，最多补发 2 次。
         if (sends <= 2) {
-            NSString *next = gsFsSendNext(order, &nextIdx, bid);
-            if (next) {
-                sends++;
-                channel = next;
-                lastSendAt = CACurrentMediaTime();
-                gsLog(@"全屏 %@ 1.2秒未起进程，补发通道%@（第%ld次发送）",
-                      bid, channel, (long)sends);
-            } else {
-                gsLog(@"全屏 %@ 通道%@ 失败：没有可用通道可补发 总耗时=%.0fms",
-                      bid, channel, (now - startAt) * 1000.0);
-                gsHandoffToast(@"没顶到前台，请把 trace.log 发我");
-                return;
-            }
+            // 1.0.1：补发也走后台队列，不在主线程同步发 B；
+            // 发送期间不再排下一轮轮询，回调里接着轮询（generation 防过期）。
+            gsFsSendNextAsync(order, nextIdx, bid, ^(NSString *next, NSUInteger ni) {
+                if (generation != gsHandoffGeneration) return;
+                if (next) {
+                    gsLog(@"全屏 %@ %.1f秒未起进程，补发通道%@（第%ld次发送）",
+                          bid, retryAfter, next, (long)(sends + 1));
+                    gsHandoffPoll(bid, order, ni, sends + 1, next,
+                                  startAt, CACurrentMediaTime(), 0, generation);
+                } else {
+                    gsLog(@"全屏 %@ 通道%@ 失败：没有可用通道可补发 总耗时=%.0fms",
+                          bid, channel, (CACurrentMediaTime() - startAt) * 1000.0);
+                    gsHandoffToast(@"没顶到前台，请把 trace.log 发我");
+                }
+            });
+            return;
         } else {
             gsLog(@"全屏 %@ 通道%@ 补发2次仍未起进程，放弃 总耗时=%.0fms",
                   bid, channel, (now - startAt) * 1000.0);
@@ -789,6 +900,12 @@ static void gsHandoffPoll(NSString *bid, NSArray *order, NSUInteger nextIdx,
 
 void gsOpenNativeFullscreen(NSString *bundleId) {
     if (!bundleId.length) return;
+    // 托管场景交回涉及 UIKit/scene，必须主线程；不在主线程就整单转回主线程。
+    if (![NSThread isMainThread]) {
+        NSString *b = [bundleId copy];
+        dispatch_async(dispatch_get_main_queue(), ^{ gsOpenNativeFullscreen(b); });
+        return;
+    }
     CFTimeInterval t0 = CACurrentMediaTime();
     if (gsIsDirectFullscreen(bundleId)) gsExitDirectFullscreen();
 
@@ -796,25 +913,28 @@ void gsOpenNativeFullscreen(NSString *bundleId) {
     if (item) {
         // 顺序不能变：托管场景先交回系统（退后台+收窗），再发启动请求，
         // 场景还被我们的窗口占着时任何前台请求都是空转。
+        // 这步留在主线程同步做（scene 设置更新+收窗，应该快），发送本身异步。
         gsDetachHostedForHandoff(item);
     }
     NSString *bid = [bundleId copy];
     NSInteger generation = ++gsHandoffGeneration;
     NSArray *order = gsFsChannelOrder();
-    NSUInteger nextIdx = 0;
-    // 立即在当前线程发一次，不延迟、不弹 toast。
-    NSString *channel = gsFsSendNext(order, &nextIdx, bid);
-    if (!channel) {
-        gsLog(@"全屏 %@ 没有可用启动通道", bid);
-        gsHandoffToast(@"没顶到前台，请把 trace.log 发我");
-        return;
-    }
-    CFTimeInterval sentAt = CACurrentMediaTime();
-    gsLog(@"全屏 %@ 通道%@ 已发出（交回托管+发送=%.1fms）只轮询不再重发",
-          bid, channel, (sentAt - t0) * 1000.0);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        gsHandoffPoll(bid, order, nextIdx, 1, channel, t0, sentAt, 0, generation);
+    // 1.0.1：发送挪后台队列，主线程立刻返回——面板已消失、盖布已显示，
+    // SBSLaunch 等受理的那几百毫秒不再冻住 SpringBoard 主线程。
+    gsFsSendNextAsync(order, 0, bid, ^(NSString *channel, NSUInteger nextIdx) {
+        if (generation != gsHandoffGeneration) return;
+        if (!channel) {
+            gsLog(@"全屏 %@ 没有可用启动通道", bid);
+            gsHandoffToast(@"没顶到前台，请把 trace.log 发我");
+            return;
+        }
+        CFTimeInterval sentAt = CACurrentMediaTime();
+        gsLog(@"全屏 %@ 通道%@ 已发出（提交到发出=%.1fms）只轮询不再重发",
+              bid, channel, (sentAt - t0) * 1000.0);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            gsHandoffPoll(bid, order, nextIdx, 1, channel, t0, sentAt, 0, generation);
+        });
     });
 }
 
@@ -928,6 +1048,7 @@ static UIImage *gsCoverSnapshotForBundle(NSString *bundleId) {
 // 点全屏当帧铺满；以前是点了才后台解码再贴，慢半拍还带图标名字像加载页。
 // 上限 8 张（整屏图一张几 MB），超了清最旧；NSLock 保护，预载在后台、取图在主线程。
 static NSMutableDictionary *gsCoverCache = nil;
+static NSMutableDictionary *gsCoverNameCache = nil;   // 1.0.1：盖布名字缓存，预载时填
 static NSMutableArray *gsCoverCacheOrder = nil;
 static NSMutableSet *gsCoverPreloading = nil;
 static NSLock *gsCoverCacheLock = nil;
@@ -936,6 +1057,7 @@ static void gsCoverCacheInit(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         gsCoverCache = [NSMutableDictionary dictionary];
+        gsCoverNameCache = [NSMutableDictionary dictionary];
         gsCoverCacheOrder = [NSMutableArray array];
         gsCoverPreloading = [NSMutableSet set];
         gsCoverCacheLock = [[NSLock alloc] init];
@@ -979,6 +1101,43 @@ static UIImage *gsCoverCacheTake(NSString *bundleId) {
     return image;
 }
 
+// 1.0.1：盖布图标/名字也预载。以前 gsShowLaunchCover 在点击路径同步
+// gsAppIcon（未命中要现生成图标）+ SBApplicationController 查 displayName，
+// 都是主线程同步活。预载时后台把图标填进 gsAppIconCache、名字存字典，
+// 点击时只读缓存；没缓存就先只显示背景/截图，后台取到再贴。
+static NSString *gsCoverCachedName(NSString *bundleId) {
+    gsCoverCacheInit();
+    [gsCoverCacheLock lock];
+    NSString *name = gsCoverNameCache[bundleId];
+    [gsCoverCacheLock unlock];
+    return name;
+}
+
+static UIImage *gsCoverCachedIcon(NSString *bundleId) {
+    // 只读缓存，绝不在点击路径现生成图标
+    return gsAppIconCache ? [gsAppIconCache objectForKey:bundleId] : nil;
+}
+
+static void gsPreloadCoverIconName(NSString *bid) {
+    // 在后台队列调用：图标生成+名字查询都放这里，不占主线程
+    (void)gsAppIcon(bid);   // 填 gsAppIconCache
+    if (gsCoverCachedName(bid)) return;
+    NSString *name = nil;
+    @try {
+        Class cls = NSClassFromString(@"SBApplicationController");
+        id ctrl = [cls sharedInstance];
+        id app = [ctrl applicationWithBundleIdentifier:bid];
+        if ([app respondsToSelector:@selector(displayName)]) name = [app displayName];
+    } @catch (NSException *e) {
+    }
+    if (name.length) {
+        gsCoverCacheInit();
+        [gsCoverCacheLock lock];
+        gsCoverNameCache[bid] = name;
+        [gsCoverCacheLock unlock];
+    }
+}
+
 void gsPreloadCover(NSString *bundleId) {
     if (!bundleId.length) return;
     gsCoverCacheInit();
@@ -986,14 +1145,16 @@ void gsPreloadCover(NSString *bundleId) {
     BOOL busy = gsCoverCache[bundleId] != nil || [gsCoverPreloading containsObject:bundleId];
     if (!busy) [gsCoverPreloading addObject:bundleId];
     [gsCoverCacheLock unlock];
-    if (busy) return;
     NSString *bid = [bundleId copy];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        UIImage *decoded = gsDecodeCoverImage(gsCoverSnapshotForBundle(bid));
-        if (decoded) gsCoverCacheStore(bid, decoded);
-        [gsCoverCacheLock lock];
-        [gsCoverPreloading removeObject:bid];
-        [gsCoverCacheLock unlock];
+        gsPreloadCoverIconName(bid);
+        if (!busy) {
+            UIImage *decoded = gsDecodeCoverImage(gsCoverSnapshotForBundle(bid));
+            if (decoded) gsCoverCacheStore(bid, decoded);
+            [gsCoverCacheLock lock];
+            [gsCoverPreloading removeObject:bid];
+            [gsCoverCacheLock unlock];
+        }
     });
 }
 
@@ -1057,14 +1218,15 @@ void gsShowLaunchCover(NSString *bundleId) {
             });
         });
 
-        UIImage *icon = gsAppIcon(bundleId);
-        iconView = [[UIImageView alloc] initWithImage:icon];
+        // 1.0.1：只读预载缓存，不在点击路径同步生成图标/查名字。
+        // 没缓存先空着（背景已铺满），后台取到再贴，盖布已显示不卡帧。
+        CGRect bounds = root.bounds;
+        CGFloat side = 96.0;
+        iconView = [[UIImageView alloc] initWithImage:gsCoverCachedIcon(bundleId)];
         iconView.contentMode = UIViewContentModeScaleAspectFit;
         iconView.layer.cornerRadius = 22;
         iconView.layer.cornerCurve = kCACornerCurveContinuous;
         iconView.clipsToBounds = YES;
-        CGFloat side = 96.0;
-        CGRect bounds = root.bounds;
         iconView.frame = CGRectMake(round((bounds.size.width - side) * 0.5),
                                     round(bounds.size.height * 0.5 - side * 0.85), side, side);
         iconView.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
@@ -1074,18 +1236,8 @@ void gsShowLaunchCover(NSString *bundleId) {
         iconView.userInteractionEnabled = NO;
         [root addSubview:iconView];
 
-        NSString *name = nil;
-        @try {
-            Class cls = NSClassFromString(@"SBApplicationController");
-            id ctrl = [cls sharedInstance];
-            id app = [ctrl applicationWithBundleIdentifier:bundleId];
-            if ([app respondsToSelector:@selector(displayName)]) {
-                name = [app displayName];
-            }
-        } @catch (NSException *e) {
-        }
         label = [UILabel new];
-        label.text = name.length ? name : bundleId;
+        label.text = gsCoverCachedName(bundleId) ?: @"";
         label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
         label.textColor = [UIColor secondaryLabelColor];
         label.textAlignment = NSTextAlignmentCenter;
@@ -1095,6 +1247,22 @@ void gsShowLaunchCover(NSString *bundleId) {
                                  UIViewAutoresizingFlexibleBottomMargin;
         label.userInteractionEnabled = NO;
         [root addSubview:label];
+
+        if (!iconView.image || !label.text.length) {
+            __weak UIImageView *weakIcon = iconView;
+            __weak UILabel *weakLabel = label;
+            NSString *fillBid = [bundleId copy];
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                gsPreloadCoverIconName(fillBid);
+                UIImage *icon = gsCoverCachedIcon(fillBid);
+                NSString *name = gsCoverCachedName(fillBid);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!gsCoverWindow || ![gsCoverBundle isEqualToString:fillBid]) return;
+                    if (icon && !weakIcon.image) weakIcon.image = icon;
+                    if (name.length && !weakLabel.text.length) weakLabel.text = name;
+                });
+            });
+        }
     }
 
     window.alpha = 1;        // 1.0.1：无淡入，当帧就满屏

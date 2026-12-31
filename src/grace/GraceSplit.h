@@ -334,7 +334,8 @@ void gsSaveAppShot(NSString *bundleId, UIImage *shot);
 void gsShowLaunchCover(NSString *bundleId);
 void gsHideLaunchCover(NSString *bundleId);
 // 1.0.1 秒开观感：提前把盖布截图读盘+解码好缓存（上限约 8 张），
-// 点全屏时 gsShowLaunchCover 直接取缓存当帧铺满，不等解码
+// 图标/名字也一并预载；点全屏时 gsShowLaunchCover 只读缓存当帧铺满，
+// 不在点击路径同步生成图标/查名字/等解码
 void gsPreloadCover(NSString *bundleId);
 void gsCloseItem(_G573996df *item, BOOL background);
 void gsCloseItemEx(_G573996df *item, BOOL background, BOOL saveShot);

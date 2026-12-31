@@ -78,44 +78,60 @@ static NSInteger JBInt(NSString *key, NSInteger def) {
     return r;
 }
 
+// 1.0.1：日志改串行后台队列异步写。以前每次 JBLog 都在调用线程同步
+// createDirectory+open+seek+write+close，点击全屏那一下主线程被写盘堵住，
+// 面板停住一会才跳。格式化在调用线程做（便宜），写盘全挪后台；串行队列保序，
+// 队列优先级拉高保证关键日志及时落盘（进程被杀时队列里未写的会丢，可接受）。
+static dispatch_queue_t JBLogQueue(void) {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        q = dispatch_queue_create("com.jiboteng.split.log",
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    });
+    return q;
+}
+
 static void JBLog(NSString *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     NSString *body = [[NSString alloc] initWithFormat:fmt arguments:ap];
     va_end(ap);
-    NSString *dir = @"/var/mobile/Library/JiboSplit";
-    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
-    NSString *path = [dir stringByAppendingPathComponent:@"trace.log"];
     NSString *line = [NSString stringWithFormat:@"UI %@\n", body];
-    NSFileHandle *fh = [NSFileHandle fileHandleForUpdatingAtPath:path];
-    if (!fh) {
-        [line writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:NULL];
-        return;
-    }
-    @try {
-        unsigned long long end = [fh seekToEndOfFile];
-        // 1.0.1：日志轮转，超过约 512KB 只保留尾部约 256KB（从换行处截，免得半行）
-        if (end > 512 * 1024) {
-            unsigned long long keep = 256 * 1024;
-            [fh seekToFileOffset:end - keep];
-            NSData *tail = [fh readDataToEndOfFile];
-            const char *bytes = tail.bytes;
-            NSUInteger cut = 0;
-            for (NSUInteger i = 0; i < tail.length; i++) {
-                if (bytes[i] == '\n') { cut = i + 1; break; }
-            }
-            if (cut > 0 && cut < tail.length)
-                tail = [tail subdataWithRange:NSMakeRange(cut, tail.length - cut)];
-            [fh truncateFileAtOffset:0];
-            [fh seekToFileOffset:0];
-            [fh writeData:tail];
-            [fh seekToEndOfFile];
+    dispatch_async(JBLogQueue(), ^{
+        NSString *dir = @"/var/mobile/Library/JiboSplit";
+        [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+        NSString *path = [dir stringByAppendingPathComponent:@"trace.log"];
+        NSFileHandle *fh = [NSFileHandle fileHandleForUpdatingAtPath:path];
+        if (!fh) {
+            [line writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+            return;
         }
-        [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
-    } @catch (NSException *e) {
-    } @finally {
-        [fh closeFile];
-    }
+        @try {
+            unsigned long long end = [fh seekToEndOfFile];
+            // 日志轮转，超过约 512KB 只保留尾部约 256KB（从换行处截，免得半行）
+            if (end > 512 * 1024) {
+                unsigned long long keep = 256 * 1024;
+                [fh seekToFileOffset:end - keep];
+                NSData *tail = [fh readDataToEndOfFile];
+                const char *bytes = tail.bytes;
+                NSUInteger cut = 0;
+                for (NSUInteger i = 0; i < tail.length; i++) {
+                    if (bytes[i] == '\n') { cut = i + 1; break; }
+                }
+                if (cut > 0 && cut < tail.length)
+                    tail = [tail subdataWithRange:NSMakeRange(cut, tail.length - cut)];
+                [fh truncateFileAtOffset:0];
+                [fh seekToFileOffset:0];
+                [fh writeData:tail];
+                [fh seekToEndOfFile];
+            }
+            [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+        } @catch (NSException *e) {
+        } @finally {
+            [fh closeFile];
+        }
+    });
 }
 
 #pragma mark - 应用清单
@@ -213,6 +229,7 @@ static NSArray *JBLoadApps(void) {
 - (void)buildSplitWith:(NSString *)first and:(NSString *)second;
 - (void)finishSplitWith:(NSString *)first and:(NSString *)second startedAt:(CFTimeInterval)t0;
 @property (nonatomic, copy) void (^onDismiss)(void);
+- (void)dismissImmediately;   // 1.0.1：全屏打开时无动画立即消失
 @property (nonatomic, copy) NSString *splitFirst;   // 上下分屏：已选中的第一个 App（等第二个）
 @property (nonatomic) CGRect cardFrame0;                 // 0.8.10：卡片原始框，键盘收起时还原
 @property (nonatomic) BOOL cardLifted;                   // 0.8.10：卡片是否已被键盘顶起来
@@ -1089,7 +1106,7 @@ static void JBOpenFullscreen(NSString *bid) {
     if (!warm) gsShowLaunchCover(bid);
     gsOpenNativeFullscreen(bid);
     if (!warm) JBWatchCover(bid, 50);        // 冷启动：到前台（或 2.5 秒）再撤盖布
-    JBLog(@"全屏打开 %@ 走系统前台通道（%@，%.0fms 发出）", bid,
+    JBLog(@"全屏打开 %@ 走系统前台通道（%@，%.0fms 提交异步启动）", bid,
           warm ? @"热启动" : @"冷启动", (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
     dispatch_async(dispatch_get_main_queue(), ^{ JBRemember(bid); });
 }
@@ -1326,14 +1343,13 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
     }
     BOOL full = ![self.mode isEqualToString:@"float"];
     if (full) {
-        // 全屏打开：先把启动发出去，再让面板淡出 —— 两件事并行，
-        // 不用等 0.18 秒的收起动画放完才开始拉 App（这一步又快 0.2 秒）。
-        // 1.0.1：日志（同步写盘）和 JBRemember 都挪到启动发出之后，别挡启动请求
+        // 1.0.1：顺序重排——面板先无动画立即消失，盖布当帧显示，
+        // 启动请求在 JBOpenFullscreen 里异步发（后台队列，不堵主线程）。
+        // 以前先同步跑完整条启动链（盖布取图标+SBSLaunch+写日志）才 dismiss，
+        // 主线程被堵，面板停住一会才跳。
+        [self dismissImmediately];
         JBOpenFullscreen(bid);
-        [self dismiss];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            JBLog(@"开始 %@ 模式=full", bid);
-        });
+        JBLog(@"开始 %@ 模式=full", bid);   // JBLog 已异步写盘，不挡点击路径
         return;
     }
     JBLog(@"开始 %@ 模式=%@", bid, self.mode);
@@ -1707,7 +1723,13 @@ static void JBAssassinate(NSString *bid, NSInteger attempt, void (^done)(BOOL ki
     [self dismiss];
 }
 
-- (void)dismiss {
+- (void)dismiss { [self jbDismissAnimated:YES]; }
+
+// 1.0.1：全屏打开专用——点下去第一帧面板就消失，不等 0.18 秒淡出，
+// 更不等启动请求跑完。清理逻辑与 dismiss 完全一致（onDismiss 只跑一次、清 panel）。
+- (void)dismissImmediately { [self jbDismissAnimated:NO]; }
+
+- (void)jbDismissAnimated:(BOOL)animated {
     if (self.dismissing) return;   // 1.0.1：动画期间重复触发直接忽略，防双重回调
     self.dismissing = YES;
     self.warmGen++;                // 作废未发出的预热
@@ -1715,6 +1737,14 @@ static void JBAssassinate(NSString *bid, NSInteger attempt, void (^done)(BOOL ki
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [self.search resignFirstResponder];
     if (self.keyRestore && !self.keyRestore.hidden) [self.keyRestore makeKeyWindow];
+    if (!animated) {
+        self.alpha = 0;
+        [self removeFromSuperview];
+        void (^cb)(void) = self.onDismiss;
+        self.onDismiss = nil;
+        if (cb) cb();
+        return;
+    }
     [UIView animateWithDuration:0.18 animations:^{
         self.alpha = 0;
     } completion:^(BOOL finished) {
@@ -2953,8 +2983,7 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
     JBLog(@"环形菜单：%@ 模式=%@", bid, mode);
 
     if ([mode isEqualToString:@"full"] && !inFloat) {
-        JBRemember(bid);
-        JBOpenFullscreen(bid);
+        JBOpenFullscreen(bid);   // JBRemember 在里面启动后异步做，不同步挡点击
         return;
     }
     if ([mode isEqualToString:@"split"]) {
@@ -3025,14 +3054,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 1.0.1 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 1.0.2 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"1.0.1");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"1.0.2");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
