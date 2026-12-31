@@ -4,3 +4,7 @@
 packages/
 out/
 *.deb
+.build-probe/
+dist/
+theos-roothide/
+layout/Library/PreferenceBundles/JiboSplit.bundle/JiboSplit

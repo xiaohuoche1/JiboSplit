@@ -1,5 +1,5 @@
 #!/bin/sh
-# 季伯分屏 postinst（0.8.5）
+# 季伯分屏 postinst（1.0.1）
 #
 # 病史：
 #  - 0.8.1 之前用 "$JBROOT/usr/lib/TweakInject" 这种绝对路径，在 chroot 里不存在，cp 静默失败。
@@ -8,49 +8,89 @@
 #    于是 postinst 找不到源文件，注入目录里就一直留着旧 dylib（设置页新、桌面侧旧的假象）。
 #  - 0.8.5：随包在 PreferenceBundle 里带一份 dylib + plist 当「保底源」（这个目录 dpkg 一定写得进去），
 #    postinst 从它拷进所有注入目录，并顺手清掉 0.8.0 之前的旧文件名 JiboSplit.dylib / JiboSplit.plist。
+#  - 1.0.1：保底副本在源搜索里排最前（避免 rootless 下拿 MobileSubstrate 里的旧 dylib 当源传播）；
+#    拷贝改「临时文件 + rename」原子替换，不原地截断 SpringBoard 正映射着的 dylib；
+#    找不到源或全部目录写失败时 exit 非 0，让包管理器把失败显示出来，不再装成成功。
 LOG=/var/mobile/Media/JiboSplit-install.txt
 
 SRC=""
 for d in /Library/PreferenceBundles/JiboSplit.bundle \
+         /var/jb/Library/PreferenceBundles/JiboSplit.bundle \
          /Library/JiboSplit \
          /Library/MobileSubstrate/DynamicLibraries \
-         /var/jb/Library/MobileSubstrate/DynamicLibraries \
-         /var/jb/Library/PreferenceBundles/JiboSplit.bundle; do
+         /var/jb/Library/MobileSubstrate/DynamicLibraries; do
     if [ -f "$d/JiboSplitCore.dylib" ]; then SRC="$d"; break; fi
 done
 
 DIRS="/usr/lib/TweakInject /Library/MobileSubstrate/DynamicLibraries /Library/TweakInject /var/jb/usr/lib/TweakInject /var/jb/Library/MobileSubstrate/DynamicLibraries /var/jb/Library/TweakInject"
 
+# 原子拷贝：先写同目录临时文件再 rename，目标要么是旧的要么是新的，不会出现半截文件
+atomic_cp() {
+    # $1=源 $2=目标 $3=权限
+    tmp="$2.tmp.$$"
+    rm -f "$tmp" 2>/dev/null
+    if cp -f "$1" "$tmp" 2>/dev/null && chmod "$3" "$tmp" 2>/dev/null && mv -f "$tmp" "$2" 2>/dev/null; then
+        return 0
+    fi
+    rm -f "$tmp" 2>/dev/null
+    return 1
+}
+
+OK=0
 {
-echo "===== postinst 季伯分屏 0.8.5 $(date) ====="
+echo "===== postinst 季伯分屏 1.0.1 $(date) ====="
 if [ -z "$SRC" ]; then
-    echo "源目录：没找到 JiboSplitCore.dylib（包里自带的保底副本也没落进去）"
+    echo "源目录：没找到 JiboSplitCore.dylib（包里自带的保底副本也没落进去），安装失败"
 else
     echo "源目录：$SRC"
     echo "源文件：$(ls -l "$SRC/JiboSplitCore.dylib" 2>/dev/null | awk '{print $5}') 字节"
     for d in $DIRS; do
-        [ "$d" = "$SRC" ] && continue
+        # 0.8.0 之前的旧文件名，留着会被同时注入、把旧界面逻辑带回来（源目录本身也清）
+        rm -f "$d/JiboSplit.dylib" "$d/JiboSplit.plist" 2>/dev/null
+        if [ "$d" = "$SRC" ]; then
+            echo "源即目标 $d（dylib 已在注入目录）"
+            OK=$((OK + 1))
+            continue
+        fi
         if [ ! -d "$d" ]; then mkdir -p "$d" 2>/dev/null; fi
         if [ ! -d "$d" ]; then echo "跳过 $d（建不了目录）"; continue; fi
+        dylib_ok=0
         if [ -f "$d/JiboSplitCore.dylib" ] && cmp -s "$SRC/JiboSplitCore.dylib" "$d/JiboSplitCore.dylib" 2>/dev/null; then
             echo "已是最新 $d（内容一致）"
-        elif cp -f "$SRC/JiboSplitCore.dylib" "$d/JiboSplitCore.dylib" 2>/dev/null; then
-            chmod 755 "$d/JiboSplitCore.dylib" 2>/dev/null
+            dylib_ok=1
+        elif atomic_cp "$SRC/JiboSplitCore.dylib" "$d/JiboSplitCore.dylib" 755; then
             echo "已写入 $d/JiboSplitCore.dylib $(ls -l "$d/JiboSplitCore.dylib" 2>/dev/null | awk '{print $5}') 字节"
+            dylib_ok=1
         else
             echo "写入失败 $d"
         fi
+        plist_ok=0
         if [ -f "$SRC/JiboSplitCore.plist" ]; then
-            cp -f "$SRC/JiboSplitCore.plist" "$d/JiboSplitCore.plist" 2>/dev/null && \
-                chmod 644 "$d/JiboSplitCore.plist" 2>/dev/null
+            if atomic_cp "$SRC/JiboSplitCore.plist" "$d/JiboSplitCore.plist" 644; then
+                plist_ok=1
+            else
+                echo "plist 写入失败 $d"
+            fi
+        elif [ -f "$d/JiboSplitCore.plist" ]; then
+            plist_ok=1
+        else
+            echo "源和目标都没有 JiboSplitCore.plist $d"
         fi
-        # 0.8.0 之前的旧文件名，留着会被同时注入、把旧界面逻辑带回来
-        rm -f "$d/JiboSplit.dylib" "$d/JiboSplit.plist" 2>/dev/null
+        if [ "$dylib_ok" = 1 ] && [ "$plist_ok" = 1 ]; then
+            OK=$((OK + 1))
+        fi
     done
 fi
-echo "装完了。请手动注销一次（设置页里拨「重启桌面」，或终端 killall -9 SpringBoard）"
-echo "重启后设置页 footer 的「桌面侧」应与本页一致"
-} > "$LOG" 2>/dev/null
+if [ "$OK" -gt 0 ]; then
+    echo "装完了（$OK 个注入目录就绪）。请手动注销一次（终端 killall -9 SpringBoard，或用注销工具；设置页不再提供重启桌面按钮）"
+    echo "重启后设置页 footer 的「桌面侧」应与本页一致"
+else
+    echo "安装失败：没有任何注入目录写入成功"
+fi
+} >> "$LOG" 2>/dev/null
 chmod 644 "$LOG" 2>/dev/null
 # 0.8.17 起按作者要求改回手动注销：装完不再自动重启桌面。
-exit 0
+if [ "$OK" -gt 0 ]; then
+    exit 0
+fi
+exit 1

@@ -1,6 +1,29 @@
 #!/bin/sh
-rm -rf /var/mobile/Library/JiboSplit 2>/dev/null
-rm -f /var/jb/Library/MobileSubstrate/DynamicLibraries/JiboSplitCore.dylib 2>/dev/null
-rm -f /var/jb/Library/MobileSubstrate/DynamicLibraries/JiboSplitCore.plist 2>/dev/null
-rm -f /var/jb/Library/PreferenceLoader/Preferences/jibosplit-settings.plist 2>/dev/null
+# 季伯分屏 postrm（1.0.1）
+# dpkg 在升级时也会以 upgrade 参数调用 postrm——那时什么都不能删，
+# 否则每次升级都清用户数据、还可能把能用的旧 dylib 删掉（1.0.0 之前的 bug）。
+# 只有真正 remove/purge 时才清 postinst 拷出去的副本；dpkg 自己管理的文件
+# （PreferenceLoader 入口、PreferenceBundle 等）不碰，dpkg 会自己删。
+case "$1" in
+    remove|purge)
+        for d in /usr/lib/TweakInject \
+                 /Library/MobileSubstrate/DynamicLibraries \
+                 /Library/TweakInject \
+                 /var/jb/usr/lib/TweakInject \
+                 /var/jb/Library/MobileSubstrate/DynamicLibraries \
+                 /var/jb/Library/TweakInject; do
+            rm -f "$d/JiboSplitCore.dylib" "$d/JiboSplitCore.plist" 2>/dev/null
+            rm -f "$d/JiboSplit.dylib" "$d/JiboSplit.plist" 2>/dev/null
+        done
+        rm -rf /var/mobile/Library/JiboSplit 2>/dev/null
+        rm -f /var/mobile/Media/JiboSplit-install.txt 2>/dev/null
+        if [ "$1" = "purge" ]; then
+            rm -f /var/mobile/Library/Preferences/com.jiboteng.split.plist 2>/dev/null
+            rm -f /var/mobile/Library/Preferences/com.zer0.gracesplit.plist 2>/dev/null
+        fi
+        ;;
+    *)
+        # upgrade / failed-upgrade / abort-* / disappear 等：不删任何东西
+        ;;
+esac
 exit 0

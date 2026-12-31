@@ -247,6 +247,7 @@ void gsLoadPreferences(void) {
     gsPrefThrowClose = throwClose;
     gsPrefLog = log;
     gsPrefReservedLast = preservedLast;
+    gsPreferencesLoaded = YES;
 }
 
 

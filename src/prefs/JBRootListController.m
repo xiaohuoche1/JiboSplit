@@ -288,6 +288,7 @@ static NSString *JBString(NSString *key, NSString *def) {
 @interface JBRootListController : PSListController
 - (void)jbRefreshColorRow;
 - (void)pickHandleColor:(id)sender;
+- (void)resetHandlePosition:(id)sender;
 - (void)showUsage:(id)sender;
 - (void)showSponsor;
 - (void)joinQQGroup;
@@ -299,6 +300,7 @@ static NSString *JBString(NSString *key, NSString *def) {
 @interface JBRootListController (JBInternal)
 - (void)jbRefreshColorRow;
 - (void)pickHandleColor:(id)sender;
+- (void)resetHandlePosition:(id)sender;
 - (void)showUsage:(id)sender;
 - (void)showSponsor;
 - (void)joinQQGroup;
@@ -415,7 +417,7 @@ static NSString *JBString(NSString *key, NSString *def) {
                          (now ?: @"读不到"),
                          (now && ![now isEqualToString:dt]) ? @"  ← 盘上比运行中新，说明没重启" : @""]];
     } else {
-        [bits addObject:@"桌面侧dylib=没记录（桌面侧没跑过 0.7.7+）"];
+        [bits addObject:@"桌面侧dylib=没记录（桌面侧没跑过）"];
     }
     // 扫一遍所有可能的注入目录：本机很可能还留着一份旧的 JiboSplitCore.dylib 被优先进
     NSArray *dirs = @[@"/var/jb/Library/MobileSubstrate/DynamicLibraries",
@@ -538,6 +540,24 @@ static NSString *JBString(NSString *key, NSString *def) {
         JBWrite(@"DefaultMode", keepSplit ? @"split" : (keepFull ? @"full" : @"float"));
         JBChanged();
     }
+    // 默认分组：四选一（1.0.1 补上，以前全灭状态会一直留着）
+    NSString *tab = JBString(@"PanelDefaultTab", @"all");
+    BOOL tAll = [JBRead(@"PanelTabAll") boolValue];
+    BOOL tStar = [JBRead(@"PanelTabStar") boolValue];
+    BOOL tWork = [JBRead(@"PanelTabWork") boolValue];
+    BOOL tLife = [JBRead(@"PanelTabLife") boolValue];
+    NSInteger tabOn = (tAll ? 1 : 0) + (tStar ? 1 : 0) + (tWork ? 1 : 0) + (tLife ? 1 : 0);
+    if (tabOn != 1) {
+        NSString *keep = tab;
+        if (tabOn > 1) keep = tStar ? @"star" : (tWork ? @"work" : (tLife ? @"life" : @"all"));
+        if (![@[@"all", @"star", @"work", @"life"] containsObject:keep]) keep = @"all";
+        JBWrite(@"PanelTabAll", @([keep isEqualToString:@"all"]));
+        JBWrite(@"PanelTabStar", @([keep isEqualToString:@"star"]));
+        JBWrite(@"PanelTabWork", @([keep isEqualToString:@"work"]));
+        JBWrite(@"PanelTabLife", @([keep isEqualToString:@"life"]));
+        JBWrite(@"PanelDefaultTab", keep);
+        JBChanged();
+    }
     // 每行个数：五选一
     NSInteger cols = JBInt(@"Columns", 4);
     if (cols < 1 || cols > 5) cols = 4;
@@ -586,7 +606,7 @@ static NSString *JBString(NSString *key, NSString *def) {
     // 注销桌面：拨一下执行一次，然后自己弹回关
     if ([key isEqualToString:@"JBRespring"]) {
         if ([value boolValue]) {
-            // 关键：先写看门狗开关。桌面侧（0.7.15 起每个版本都有）每 4 秒读一次
+            // 关键：先写看门狗开关。桌面侧每 4 秒读一次
             // JBWantRespring，读到就 kill(getpid()) 自杀重启 —— 这条不依赖设置页权限，
             // 是唯一稳定生效的路径。之前的版本只在这里 kill，设置页沙盒 kill 不出去，
             // 于是「拨了没用」。
@@ -599,7 +619,7 @@ static NSString *JBString(NSString *key, NSString *def) {
                         body:[NSString stringWithFormat:
                               @"已写入重启请求：桌面侧看门狗会在 4 秒内自动重启（这条一定能生效）。\n\n"
                               @"同时直连尝试的结果：\n%@\n\n"
-                              @"桌面回来后回到这一页，footer 应显示「桌面侧 0.7.27」。", res]];
+                              @"桌面回来后回到这一页，footer 应显示「桌面侧 1.0.1」。", res]];
             [self jbReloadNext];
         }
         return;
@@ -607,11 +627,17 @@ static NSString *JBString(NSString *key, NSString *def) {
 
     [super setPreferenceValue:value specifier:spec];
 
-    // 默认模式：三选一
-    if (([key isEqualToString:@"ModeSplit"] || [key isEqualToString:@"ModeFloat"] ||
-         [key isEqualToString:@"ModeFull"]) && [value boolValue]) {
-        NSString *pick = [key isEqualToString:@"ModeSplit"] ? @"split"
-                       : ([key isEqualToString:@"ModeFloat"] ? @"float" : @"full");
+    // 默认模式：三选一。1.0.1：关掉当前亮着的那个不全灭，恢复为默认值「悬浮小窗」
+    // （关掉的正好是默认值时保持原亮，等于拨回去）
+    if ([key isEqualToString:@"ModeSplit"] || [key isEqualToString:@"ModeFloat"] ||
+        [key isEqualToString:@"ModeFull"]) {
+        NSString *pick;
+        if ([value boolValue]) {
+            pick = [key isEqualToString:@"ModeSplit"] ? @"split"
+                 : ([key isEqualToString:@"ModeFloat"] ? @"float" : @"full");
+        } else {
+            pick = @"float";   // 关掉分屏/全屏恢复默认悬浮；关掉悬浮本身也保持悬浮
+        }
         JBWrite(@"DefaultMode", pick);
         JBWrite(@"ModeSplit", @([pick isEqualToString:@"split"]));
         JBWrite(@"ModeFloat", @([pick isEqualToString:@"float"]));
@@ -623,21 +649,26 @@ static NSString *JBString(NSString *key, NSString *def) {
 
     // 每行个数：五选一
     // 打开面板时默认分组：四选一
-    if ([key hasPrefix:@"PanelTab"] && [value boolValue]) {
-        NSString *tab = [key isEqualToString:@"PanelTabStar"] ? @"star"
-                      : ([key isEqualToString:@"PanelTabWork"] ? @"work"
-                      : ([key isEqualToString:@"PanelTabLife"] ? @"life" : @"all"));
+    if ([key hasPrefix:@"PanelTab"]) {
+        // 1.0.1：关掉当前亮着的恢复为默认值「全部」；补上漏发的 JBChanged()
+        NSString *tab = [value boolValue]
+            ? ([key isEqualToString:@"PanelTabStar"] ? @"star"
+              : ([key isEqualToString:@"PanelTabWork"] ? @"work"
+              : ([key isEqualToString:@"PanelTabLife"] ? @"life" : @"all")))
+            : @"all";
         JBWrite(@"PanelDefaultTab", tab);
         JBWrite(@"PanelTabAll",  @([tab isEqualToString:@"all"]));
         JBWrite(@"PanelTabStar", @([tab isEqualToString:@"star"]));
         JBWrite(@"PanelTabWork", @([tab isEqualToString:@"work"]));
         JBWrite(@"PanelTabLife", @([tab isEqualToString:@"life"]));
+        JBChanged();
         [self jbReloadNext];
         return;
     }
 
-    if ([key hasPrefix:@"Column"] && [value boolValue]) {
-        NSInteger i = [[key substringFromIndex:6] integerValue];
+    if ([key hasPrefix:@"Column"]) {
+        // 1.0.1：关掉当前亮着的恢复为默认值每行 4 个
+        NSInteger i = [value boolValue] ? [[key substringFromIndex:6] integerValue] : 4;
         if (i >= 1 && i <= 5) {
             for (NSInteger k = 1; k <= 5; k++) {
                 JBWrite([NSString stringWithFormat:@"Column%ld", (long)k], @(k == i));
@@ -649,6 +680,20 @@ static NSString *JBString(NSString *key, NSString *def) {
         return;
     }
 
+    // 1.0.1：手填透明度必须同时置 HandleAlphaSet，否则本体恒用 0.55 不看手填值
+    if ([key isEqualToString:@"HandleAlpha"]) {
+        JBWrite(@"HandleAlphaSet", @YES);
+    }
+    // 1.0.1：手填颜色清掉渐变档并把颜色行名称改成「自定义」
+    if ([key isEqualToString:@"HandleColor"]) {
+        JBWrite(@"HandleColor2", @"");
+        JBWrite(@"HandleColorName", @"自定义");
+        JBWrite(@"HandleColorIndex", @(-1));
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self jbRefreshColorRow];
+            [self reloadSpecifiers];
+        });
+    }
     // 其它项原样下发即可（SpringBoard 侧监听偏好域变更）
     if ([key isEqualToString:@"Enabled"] || [key isEqualToString:@"ShowHandle"] ||
         [key isEqualToString:@"SweepEdge"] || [key isEqualToString:@"HandleRight"] ||
@@ -686,9 +731,24 @@ static NSString *JBString(NSString *key, NSString *def) {
     JBWrite(@"HandleY", @0.5);
     JBWrite(@"HandleLength", @68);
     JBWrite(@"HandleColor", @"111111");
-    JBWrite(@"HandleAlpha", @"0.9");
-    JBWrite(@"JBHealVer", @"");
+    JBWrite(@"HandleColor2", @"");
+    JBWrite(@"HandleColorName", @"深灰");
+    JBWrite(@"HandleColorIndex", @0);
+    JBWrite(@"HandleAlpha", @"0.55");
+    JBWrite(@"HandleAlphaSet", @YES);
     JBChanged();
+}
+
+// 1.0.1：「重置短柄位置」只清位置（不动颜色/开关），边侧恢复 HandleRight 设定，本体收到通知回默认居中
+- (void)resetHandlePosition:(id)sender {
+    JBWrite(@"HandleCenterY", nil);
+    JBWrite(@"HandleY", nil);
+    JBWrite(@"HandleYSet", nil);
+    JBWrite(@"HandleX", nil);
+    JBWrite(@"HandleSide", nil);
+    JBChanged();
+    [self jbShowText:@"短柄位置已重置"
+                body:@"短柄已回到默认位置（屏幕中部、按上面「短柄放在右边缘」的设定贴边）。呼不出来时先确认「启用」和「显示边缘短柄」开着，再点一下短柄或向内轻扫。"];
 }
 
 
@@ -696,7 +756,7 @@ static NSString *JBString(NSString *key, NSString *def) {
 
 static NSString *const JBUsageText =
 @"1. 边缘短柄\n"
-"屏幕边缘那根竖条就是入口：上下拖动换位置，长按切换左右边；点一下打开/收起面板，从边缘向内轻扫也能呼出。\n\n"
+"屏幕边缘那根竖条就是入口：上下拖动换位置，长按切换左右边；点一下打开/收起面板，从边缘向内轻扫也能呼出。关掉「显示边缘短柄」但开着「边缘向内轻扫」时短柄看不见、轻扫仍可呼出；关掉轻扫时点短柄仍可呼出；两个都关就没有入口了，只能回设置里打开。\n\n"
 "2. 三种模式\n"
 "上下分屏：两个 App 上下对照；悬浮小窗：把 App 缩小浮在桌面上随手用；全屏打开：点一下直接铺满整屏。\n\n"
 "3. 分屏与浮窗操作\n"
@@ -925,7 +985,7 @@ static UIColor *JBHexColor(NSString *hex) {
                             blue:(v & 0xFF) / 255.0 alpha:1.0];
 }
 
-@interface JBPaletteController : UIViewController
+@interface JBPaletteController : UIViewController <UIGestureRecognizerDelegate>
 @property (nonatomic, copy) void (^onPick)(NSInteger idx);
 @property (nonatomic) NSInteger current;
 @end
@@ -935,8 +995,11 @@ static UIColor *JBHexColor(NSString *hex) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.35];
-    [self.view addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
-                                                                          action:@selector(dismissSelf)]];
+    UITapGestureRecognizer *bgTap = [[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                            action:@selector(dismissSelf)];
+    bgTap.delegate = self;   // 1.0.1：点颜色/取消按钮不被背景 tap 吃掉
+    bgTap.cancelsTouchesInView = NO;
+    [self.view addGestureRecognizer:bgTap];
 
     CGFloat cw = MIN(330.0, self.view.bounds.size.width - 40);
     UIView *card = [[UIView alloc] initWithFrame:CGRectZero];
@@ -1010,6 +1073,15 @@ static UIColor *JBHexColor(NSString *hex) {
     cancel.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
     [cancel addTarget:self action:@selector(dismissSelf) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:cancel];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gr shouldReceiveTouch:(UITouch *)touch {
+    UIView *v = touch.view;
+    while (v && v != gr.view) {
+        if ([v isKindOfClass:[UIButton class]]) return NO;
+        v = v.superview;
+    }
+    return YES;
 }
 
 - (void)picked:(UIButton *)b {

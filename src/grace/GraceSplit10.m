@@ -665,43 +665,125 @@ static BOOL gsChannelE(NSString *bid) {
     return YES;
 }
 
-static void gsHandoffTry(NSString *bid, NSInteger step);
+// 1.0.1 全屏直开：只发一次启动请求，之后只轮询前台状态，不重复发。
+// 旧版 0.05 秒延迟后每 0.45 秒轮流发一个通道（A→B→C→E→D）还每步弹 toast，
+// 冷启动本来就要 1 秒上下，期间反复发启动请求让系统反复重启动画，就是卡顿/闪烁来源。
+// 新版：优先上次成功过的通道（记在引擎域 com.zer0.gracesplit 的 lastFsChannel），
+// 没记录时 B（SBSLaunch，不等上屏）→ A → C → E → D，哪个可用发哪个、只发一个；
+// 发出后 0.15 秒轮询前台，超过 1.2 秒仍不在前台且进程也没起来，才换下一个通道补发，
+// 最多补发 2 次；进程已起来就只等它上屏，绝不重发。只保留最终失败 toast。
 
-// 0.8.45：四通道阶梯 + 每一步都校验“是不是真的到前台了”。
-// 之前每版都只发一次请求就结束，成了成了、败了也无声无息，只能靠猜。
-static NSInteger gsHandoffFgStreak = 0;
+static BOOL gsFsChannelSend(NSString *name, NSString *bid) {
+    if ([name isEqualToString:@"A"]) return gsChannelA(bid);
+    if ([name isEqualToString:@"B"]) return gsChannelB(bid);
+    if ([name isEqualToString:@"C"]) return gsChannelC(bid);
+    if ([name isEqualToString:@"E"]) return gsChannelE(bid);
+    if ([name isEqualToString:@"D"]) return gsChannelD(bid);
+    return NO;
+}
 
-static void gsHandoffTry(NSString *bid, NSInteger step) {
-    if (!bid.length) return;
-    // 0.8.47：前台判定会偶发假阳性（日志里出现过 pid=0 却“前台=1”），
-    // 所以要求连续两次都判定在前台才收工，否则继续往上试下一个通道。
+static NSString *gsFsLastChannel(void) {
+    CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("lastFsChannel"),
+                                                    CFSTR("com.zer0.gracesplit"));
+    NSString *name = nil;
+    if (v) {
+        if (CFGetTypeID(v) == CFStringGetTypeID()) {
+            name = [(__bridge NSString *)v copy];
+        }
+        CFRelease(v);
+    }
+    if (name && [@[@"A", @"B", @"C", @"E", @"D"] containsObject:name]) {
+        return name;
+    }
+    return nil;
+}
+
+static void gsFsSaveLastChannel(NSString *name) {
+    if (!name.length) return;
+    CFPreferencesSetAppValue(CFSTR("lastFsChannel"), (__bridge CFStringRef)name,
+                             CFSTR("com.zer0.gracesplit"));
+    CFPreferencesAppSynchronize(CFSTR("com.zer0.gracesplit"));
+}
+
+// 通道顺序：上次成功的排第一，其余按 B→A→C→E→D 跟上（去重）。
+static NSArray *gsFsChannelOrder(void) {
+    NSMutableArray *order = [NSMutableArray array];
+    NSString *last = gsFsLastChannel();
+    if (last) [order addObject:last];
+    for (NSString *name in @[@"B", @"A", @"C", @"E", @"D"]) {
+        if (![order containsObject:name]) [order addObject:name];
+    }
+    return order;
+}
+
+// 从 order 的 idx 起找第一个可用通道发出去（返回 NO 的是没发出去，不算一次发送，
+// 立刻试下一个）；成功返回用的通道名并把 *nextIdx 推到它后面，全不可用返回 nil。
+static NSString *gsFsSendNext(NSArray *order, NSUInteger *nextIdx, NSString *bid) {
+    while (*nextIdx < order.count) {
+        NSString *name = order[*nextIdx];
+        (*nextIdx)++;
+        if (gsFsChannelSend(name, bid)) {
+            return name;
+        }
+    }
+    return nil;
+}
+
+static NSInteger gsHandoffGeneration = 0;
+
+static void gsHandoffPoll(NSString *bid, NSArray *order, NSUInteger nextIdx,
+                          NSInteger sends, NSString *channel,
+                          CFTimeInterval startAt, CFTimeInterval lastSendAt,
+                          NSInteger fgStreak, NSInteger generation) {
+    if (generation != gsHandoffGeneration) {
+        return;   // 已有更新的一次全屏打开，这轮作废，不再补发
+    }
+    CFTimeInterval now = CACurrentMediaTime();
+    // 前台判定偶发假阳性（旧日志出现过 pid=0 却「前台=1」），连续两次才收工；
+    // 这只推迟记日志/存通道，App 本身已经上屏，不影响观感。
     BOOL fg = gsAppIsForeground(bid);
-    gsHandoffFgStreak = fg ? (gsHandoffFgStreak + 1) : 0;
-    if (gsHandoffFgStreak >= 2) {
-        gsLog(@"全屏 %@ 已到前台（第 %ld 步）", bid, (long)step);
-        gsHandoffToast(@"已切到前台");
+    fgStreak = fg ? fgStreak + 1 : 0;
+    if (fgStreak >= 2) {
+        gsFsSaveLastChannel(channel);
+        gsLog(@"全屏 %@ 通道%@ 已到前台 总耗时=%.0fms 发送=%ld次",
+              bid, channel, (now - startAt) * 1000.0, (long)sends);
         return;
     }
-    NSArray *names = @[@"A", @"B", @"C", @"E", @"D"];
-    if (step >= (NSInteger)names.count) {
-        gsLog(@"全屏 %@ 五个通道都没把 App 顶到前台", bid);
+    BOOL running = gsAppIsRunning(bid);
+    if (!fg && !running && now - lastSendAt >= 1.2) {
+        // 超过 1.2 秒进程都没起来，说明这条通道没生效：换下一个补发，最多补发 2 次。
+        if (sends <= 2) {
+            NSString *next = gsFsSendNext(order, &nextIdx, bid);
+            if (next) {
+                sends++;
+                channel = next;
+                lastSendAt = CACurrentMediaTime();
+                gsLog(@"全屏 %@ 1.2秒未起进程，补发通道%@（第%ld次发送）",
+                      bid, channel, (long)sends);
+            } else {
+                gsLog(@"全屏 %@ 通道%@ 失败：没有可用通道可补发 总耗时=%.0fms",
+                      bid, channel, (now - startAt) * 1000.0);
+                gsHandoffToast(@"没顶到前台，请把 trace.log 发我");
+                return;
+            }
+        } else {
+            gsLog(@"全屏 %@ 通道%@ 补发2次仍未起进程，放弃 总耗时=%.0fms",
+                  bid, channel, (now - startAt) * 1000.0);
+            gsHandoffToast(@"没顶到前台，请把 trace.log 发我");
+            return;
+        }
+    }
+    if (now - startAt >= 6.0) {
+        // 进程起来了但一直不上屏（或前台判定一直假阴性）：等到这里为止，别无限轮询。
+        gsLog(@"全屏 %@ 通道%@ 等待前台超时（进程%@）总耗时=%.0fms",
+              bid, channel, running ? @"已起" : @"未起", (now - startAt) * 1000.0);
         gsHandoffToast(@"没顶到前台，请把 trace.log 发我");
         return;
     }
-    NSString *name = names[(NSUInteger)step];
-    BOOL sent = NO;
-    switch (step) {
-        case 0: sent = gsChannelA(bid); break;
-        case 1: sent = gsChannelB(bid); break;
-        case 2: sent = gsChannelC(bid); break;
-        case 3: sent = gsChannelE(bid); break;
-        default: sent = gsChannelD(bid); break;
-    }
-    gsLog(@"全屏 %@ 第 %ld 步 通道%@ %@", bid, (long)step + 1, name, sent ? @"已发出" : @"不可用");
-    gsHandoffToast([NSString stringWithFormat:@"通道%@%@，等系统接手…", name, sent ? @"已发出" : @"不可用"]);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        gsHandoffTry(bid, step + 1);
+        gsHandoffPoll(bid, order, nextIdx, sends, channel,
+                      startAt, lastSendAt, fgStreak, generation);
     });
 }
 
@@ -712,20 +794,28 @@ void gsOpenNativeFullscreen(NSString *bundleId) {
 
     _G573996df *item = gsItemsByBundle[bundleId];
     if (item) {
-        double t1 = CACurrentMediaTime();
+        // 顺序不能变：托管场景先交回系统（退后台+收窗），再发启动请求，
+        // 场景还被我们的窗口占着时任何前台请求都是空转。
         gsDetachHostedForHandoff(item);
-        gsLog(@"全屏 %@ 托管场景已交回后台并收窗 %.1fms", bundleId,
-              (CACurrentMediaTime() - t1) * 1000.0);
     }
     NSString *bid = [bundleId copy];
-    gsHandoffFgStreak = 0;
-    gsHandoffToast(@"全屏打开：正在交给系统…");
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
+    NSInteger generation = ++gsHandoffGeneration;
+    NSArray *order = gsFsChannelOrder();
+    NSUInteger nextIdx = 0;
+    // 立即在当前线程发一次，不延迟、不弹 toast。
+    NSString *channel = gsFsSendNext(order, &nextIdx, bid);
+    if (!channel) {
+        gsLog(@"全屏 %@ 没有可用启动通道", bid);
+        gsHandoffToast(@"没顶到前台，请把 trace.log 发我");
+        return;
+    }
+    CFTimeInterval sentAt = CACurrentMediaTime();
+    gsLog(@"全屏 %@ 通道%@ 已发出（交回托管+发送=%.1fms）只轮询不再重发",
+          bid, channel, (sentAt - t0) * 1000.0);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        gsHandoffTry(bid, 0);
+        gsHandoffPoll(bid, order, nextIdx, 1, channel, t0, sentAt, 0, generation);
     });
-    gsLog(@"全屏 %@ 已交还系统前台（原生全屏）调用返回 %.1fms", bundleId,
-          (CACurrentMediaTime() - t0) * 1000.0);
 }
 
 void gsToggleDirectFullscreen(NSString *bundleId) {
@@ -748,12 +838,10 @@ void gsHideLaunchCover(NSString *bundleId) {
     UIWindow *window = gsCoverWindow;
     gsCoverWindow = nil;
     gsCoverBundle = nil;
-    [UIView animateWithDuration:0.12 animations:^{
-        window.alpha = 0;
-    } completion:^(BOOL finished) {
-        window.hidden = YES;
-        window.rootViewController = nil;
-    }];
+    // 1.0.1：直接隐藏不淡出——盖布是上次截图、真画面已在下面，
+    // 淡出反而多一层重影；切走/超时撤也越干脆越不像卡住
+    window.hidden = YES;
+    window.rootViewController = nil;
     gsLog(@"启动盖布 %@ 撤掉", bundleId ?: @"?");
 }
 
@@ -836,91 +924,184 @@ static UIImage *gsCoverSnapshotForBundle(NSString *bundleId) {
     return [UIImage imageWithContentsOfFile:best];
 }
 
+// 1.0.1 秒开观感：盖布截图预解码缓存。面板呼出/手指按下时就把图读盘+解码好，
+// 点全屏当帧铺满；以前是点了才后台解码再贴，慢半拍还带图标名字像加载页。
+// 上限 8 张（整屏图一张几 MB），超了清最旧；NSLock 保护，预载在后台、取图在主线程。
+static NSMutableDictionary *gsCoverCache = nil;
+static NSMutableArray *gsCoverCacheOrder = nil;
+static NSMutableSet *gsCoverPreloading = nil;
+static NSLock *gsCoverCacheLock = nil;
+
+static void gsCoverCacheInit(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        gsCoverCache = [NSMutableDictionary dictionary];
+        gsCoverCacheOrder = [NSMutableArray array];
+        gsCoverPreloading = [NSMutableSet set];
+        gsCoverCacheLock = [[NSLock alloc] init];
+    });
+}
+
+static UIImage *gsDecodeCoverImage(UIImage *shot) {
+    if (!shot) return nil;
+    UIGraphicsBeginImageContextWithOptions(shot.size, YES, 1.0);   // 在这里把解码做掉
+    [shot drawAtPoint:CGPointZero];
+    UIImage *decoded = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return decoded ?: shot;
+}
+
+static void gsCoverCacheStore(NSString *bundleId, UIImage *image) {
+    if (!bundleId.length || !image) return;
+    gsCoverCacheInit();
+    [gsCoverCacheLock lock];
+    [gsCoverCacheOrder removeObject:bundleId];
+    [gsCoverCacheOrder addObject:bundleId];
+    gsCoverCache[bundleId] = image;
+    while (gsCoverCacheOrder.count > 8) {
+        NSString *oldest = gsCoverCacheOrder.firstObject;
+        [gsCoverCacheOrder removeObjectAtIndex:0];
+        [gsCoverCache removeObjectForKey:oldest];
+    }
+    [gsCoverCacheLock unlock];
+}
+
+static UIImage *gsCoverCacheTake(NSString *bundleId) {
+    if (!bundleId.length) return nil;
+    gsCoverCacheInit();
+    [gsCoverCacheLock lock];
+    UIImage *image = gsCoverCache[bundleId];
+    if (image) {   // 命中刷新新旧顺序，常用的不被挤掉
+        [gsCoverCacheOrder removeObject:bundleId];
+        [gsCoverCacheOrder addObject:bundleId];
+    }
+    [gsCoverCacheLock unlock];
+    return image;
+}
+
+void gsPreloadCover(NSString *bundleId) {
+    if (!bundleId.length) return;
+    gsCoverCacheInit();
+    [gsCoverCacheLock lock];
+    BOOL busy = gsCoverCache[bundleId] != nil || [gsCoverPreloading containsObject:bundleId];
+    if (!busy) [gsCoverPreloading addObject:bundleId];
+    [gsCoverCacheLock unlock];
+    if (busy) return;
+    NSString *bid = [bundleId copy];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        UIImage *decoded = gsDecodeCoverImage(gsCoverSnapshotForBundle(bid));
+        if (decoded) gsCoverCacheStore(bid, decoded);
+        [gsCoverCacheLock lock];
+        [gsCoverPreloading removeObject:bid];
+        [gsCoverCacheLock unlock];
+    });
+}
+
 void gsShowLaunchCover(NSString *bundleId) {
     if (!bundleId.length) return;
     if (gsCoverWindow && [gsCoverBundle isEqualToString:bundleId]) return;
     gsHideLaunchCover(nil);
-    UIWindow *window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    // 1.0.1：挂主场景（跟浮窗同一条路），没挂 scene 的窗口 iOS 16 上可能根本不显示；
+    // 拿不到 scene 才退回旧式。触摸穿透：盖布纯显示，上滑回桌面/切 App 全走系统手势，
+    // 不吃触摸就不会把人困在这个界面。
+    UIWindow *window = nil;
+    @try {
+        id scene = gsSceneManager() ? [gsSceneManager() windowScene] : nil;
+        window = gsWindowWithScene([UIWindow class], scene);
+    } @catch (NSException *e) {
+        window = nil;
+    }
+    if (!window) window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    window.frame = [UIScreen mainScreen].bounds;
     window.windowLevel = UIWindowLevelStatusBar + 2;
+    window.userInteractionEnabled = NO;
     window.backgroundColor = [UIColor systemBackgroundColor];
     UIViewController *host = [UIViewController new];
     window.rootViewController = host;
     UIView *root = host.view;
     root.backgroundColor = [UIColor systemBackgroundColor];
+    root.userInteractionEnabled = NO;
 
-    // 0.8.40：截图改成后台读盘+解码，缓存图到位再贴上。
-    // 以前这里是同步 imageWithContentsOfFile:（懒解码，真正解码发生在首帧绘制时），
-    // 点了全屏先卡二三十毫秒在解码上，正是用户能感觉到的那一下。
+    // 1.0.1 秒开：优先用预解码缓存，当帧铺满上次画面，看着就是 App 已经开了；
+    // 有截图就不显示图标/名字（那是加载页的样子）。缓存没命中才走旧的
+    // 后台解码贴上兜底，解好顺手存缓存，下次就秒开。
+    UIImage *cached = gsCoverCacheTake(bundleId);
     UIImageView *shotView = [[UIImageView alloc] init];
     shotView.contentMode = UIViewContentModeScaleAspectFill;
     shotView.clipsToBounds = YES;
     shotView.frame = root.bounds;
     shotView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    shotView.hidden = YES;
+    shotView.userInteractionEnabled = NO;
+    shotView.image = cached;
+    shotView.hidden = cached == nil;
     [root addSubview:shotView];
-    NSString *coverBid = [bundleId copy];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        UIImage *shot = gsCoverSnapshotForBundle(coverBid);
-        if (!shot) return;
-        UIGraphicsBeginImageContextWithOptions(shot.size, YES, 1.0);   // 在这里把解码做掉
-        [shot drawAtPoint:CGPointZero];
-        UIImage *decoded = UIGraphicsGetImageFromCurrentImageContext();
-        UIGraphicsEndImageContext();
-        if (!decoded) return;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (!gsCoverWindow || !gsCoverBundle || ![gsCoverBundle isEqualToString:coverBid]) return;
-            shotView.image = decoded;
-            shotView.hidden = NO;
+
+    UIImageView *iconView = nil;
+    UILabel *label = nil;
+    if (!cached) {
+        NSString *coverBid = [bundleId copy];
+        __weak UIImageView *weakShot = shotView;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            UIImage *decoded = gsDecodeCoverImage(gsCoverSnapshotForBundle(coverBid));
+            if (!decoded) return;
+            gsCoverCacheStore(coverBid, decoded);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!gsCoverWindow || !gsCoverBundle || ![gsCoverBundle isEqualToString:coverBid]) return;
+                UIImageView *sv = weakShot;
+                if (!sv) return;
+                sv.image = decoded;
+                sv.hidden = NO;
+                for (UIView *v in sv.superview.subviews) {
+                    if (v != sv) v.hidden = YES;   // 截图到了，图标/名字撤掉
+                }
+            });
         });
-    });
 
-    UIImage *icon = gsAppIcon(bundleId);
-    UIImageView *iconView = [[UIImageView alloc] initWithImage:icon];
-    iconView.contentMode = UIViewContentModeScaleAspectFit;
-    iconView.layer.cornerRadius = 22;
-    iconView.layer.cornerCurve = kCACornerCurveContinuous;
-    iconView.clipsToBounds = YES;
-    CGFloat side = 96.0;
-    CGRect bounds = root.bounds;
-    iconView.frame = CGRectMake(round((bounds.size.width - side) * 0.5),
-                                round(bounds.size.height * 0.5 - side * 0.85), side, side);
-    iconView.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
-                                UIViewAutoresizingFlexibleRightMargin |
-                                UIViewAutoresizingFlexibleTopMargin |
-                                UIViewAutoresizingFlexibleBottomMargin;
-    iconView.hidden = NO;
-    [root addSubview:iconView];
+        UIImage *icon = gsAppIcon(bundleId);
+        iconView = [[UIImageView alloc] initWithImage:icon];
+        iconView.contentMode = UIViewContentModeScaleAspectFit;
+        iconView.layer.cornerRadius = 22;
+        iconView.layer.cornerCurve = kCACornerCurveContinuous;
+        iconView.clipsToBounds = YES;
+        CGFloat side = 96.0;
+        CGRect bounds = root.bounds;
+        iconView.frame = CGRectMake(round((bounds.size.width - side) * 0.5),
+                                    round(bounds.size.height * 0.5 - side * 0.85), side, side);
+        iconView.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
+                                    UIViewAutoresizingFlexibleRightMargin |
+                                    UIViewAutoresizingFlexibleTopMargin |
+                                    UIViewAutoresizingFlexibleBottomMargin;
+        iconView.userInteractionEnabled = NO;
+        [root addSubview:iconView];
 
-    NSString *name = nil;
-    @try {
-        Class cls = NSClassFromString(@"SBApplicationController");
-        id ctrl = [cls sharedInstance];
-        id app = [ctrl applicationWithBundleIdentifier:bundleId];
-        if ([app respondsToSelector:@selector(displayName)]) {
-            name = [app displayName];
+        NSString *name = nil;
+        @try {
+            Class cls = NSClassFromString(@"SBApplicationController");
+            id ctrl = [cls sharedInstance];
+            id app = [ctrl applicationWithBundleIdentifier:bundleId];
+            if ([app respondsToSelector:@selector(displayName)]) {
+                name = [app displayName];
+            }
+        } @catch (NSException *e) {
         }
-    } @catch (NSException *e) {
+        label = [UILabel new];
+        label.text = name.length ? name : bundleId;
+        label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+        label.textColor = [UIColor secondaryLabelColor];
+        label.textAlignment = NSTextAlignmentCenter;
+        label.frame = CGRectMake(20, CGRectGetMaxY(iconView.frame) + 14, bounds.size.width - 40, 22);
+        label.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+                                 UIViewAutoresizingFlexibleTopMargin |
+                                 UIViewAutoresizingFlexibleBottomMargin;
+        label.userInteractionEnabled = NO;
+        [root addSubview:label];
     }
-    UILabel *label = [UILabel new];
-    label.text = name.length ? name : bundleId;
-    label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-    label.textColor = [UIColor secondaryLabelColor];
-    label.textAlignment = NSTextAlignmentCenter;
-    label.frame = CGRectMake(20, CGRectGetMaxY(iconView.frame) + 14, bounds.size.width - 40, 22);
-    label.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-                             UIViewAutoresizingFlexibleTopMargin |
-                             UIViewAutoresizingFlexibleBottomMargin;
-    label.hidden = NO;
-    [root addSubview:label];
 
-    window.alpha = 0;
+    window.alpha = 1;        // 1.0.1：无淡入，当帧就满屏
     window.hidden = NO;      // 只要显示，不抢 key（抢 key 会打断正在起前台的 App）
-    [UIView animateWithDuration:0.1 animations:^{
-        window.alpha = 1;
-    }];
     gsCoverWindow = window;
     gsCoverBundle = [bundleId copy];
-    gsLog(@"启动盖布 %@ 已盖上", bundleId);
+    gsLog(@"启动盖布 %@ 已盖上（%@）", bundleId, cached ? @"缓存截图秒开" : @"图标占位");
 }
 
 // 老入口继续保留，内部改走直接全屏

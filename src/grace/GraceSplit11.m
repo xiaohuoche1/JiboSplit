@@ -570,6 +570,24 @@ NSDictionary *gsHandleSplitPairRequest(NSDictionary *request, NSString **errorOu
     if (!top.length || !bottom.length || [top isEqualToString:bottom]) {
         return nil;
     }
+    // 1.0.1：主线程调用时下面 dispatch_async(main)+信号量 wait 会死等满 8 秒——
+    // 开窗 block 排在主队列后面永远跑不了，超时后它又把窗打开，状态不一致。
+    // gsOpenFloatWindow 的完成回调本身是异步的（等场景轮询），主线程上没法同步等它，
+    // 所以整单转到后台队列重跑（那边 wait 时主线程是空闲的），失败时 toast 提示。
+    // 返回值表示「已受理」，不再是同步完成；errorOut 不写。
+    if ([NSThread isMainThread]) {
+        NSDictionary *asyncRequest = [request copy];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSString *asyncError = nil;
+            gsHandleSplitPairRequest(asyncRequest, &asyncError);
+            if (asyncError) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    gsShowToast(asyncError, 0, 2);
+                });
+            }
+        });
+        return @{@"split": @YES};
+    }
     __block BOOL isNew = NO;
     id newValue = request[@"new"];
     if ([newValue respondsToSelector:@selector(boolValue)] && [newValue boolValue]) {

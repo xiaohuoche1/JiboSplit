@@ -86,23 +86,62 @@ jobs:
             cp "$SRC" "dist/$SCHEME/JiboSplit-${VERSION}-test-${SCHEME}.deb"
           done
           ls -l dist/rootless dist/roothide
-          dpkg-deb -c "dist/roothide/JiboSplit-${VERSION}-test-roothide.deb" | grep -E "PreferenceBundles|PreferenceLoader" || true
 
-      - name: 架构信息（仅记录，不判定成败）
+      - name: 验包（硬门，任一项不对构建变红）
         shell: bash
         run: |
-          d=$(mktemp -d)
-          dpkg-deb -x "dist/roothide/JiboSplit-${VERSION}-test-roothide.deb" "$d" || exit 0
-          lipo -info "$d/Library/PreferenceBundles/JiboSplit.bundle/JiboSplit" || true
-          lipo -info "$d/Library/MobileSubstrate/DynamicLibraries/JiboSplit.dylib" || true
-          exit 0
+          set -euo pipefail
+          # macOS runner 没有 dpkg-deb，用 ar + tar 解包（bsdtar 能解 gz/xz/zst 的 data.tar.*）
+          check_pkg() {
+            scheme="$1"; deb="$2"; want_arch="$3"
+            echo "===== verify $scheme: $deb (expect Architecture: $want_arch) ====="
+            test -f "$deb"
+            tmp="$(mktemp -d)"
+            (cd "$tmp" && ar x "$GITHUB_WORKSPACE/$deb")
+            ls "$tmp"
+            mkdir -p "$tmp/root" "$tmp/ctl"
+            tar -xf "$tmp"/data.tar.* -C "$tmp/root"
+            tar -xf "$tmp"/control.tar.* -C "$tmp/ctl"
+            arch="$(awk '/^Architecture:/{print $2; exit}' "$tmp/ctl/control")"
+            echo "Architecture: $arch"
+            if [ "$arch" != "$want_arch" ]; then
+              echo "::error::$scheme 包 Architecture=$arch，期望 $want_arch"; exit 1
+            fi
+            # rootless 包内路径带 var/jb 前缀、roothide 不带，按后缀找
+            core="$(find "$tmp/root" -path '*MobileSubstrate/DynamicLibraries/JiboSplitCore.dylib' -type f | head -n 1)"
+            filter="$(find "$tmp/root" -path '*MobileSubstrate/DynamicLibraries/JiboSplitCore.plist' -type f | head -n 1)"
+            prefs="$(find "$tmp/root" -path '*PreferenceBundles/JiboSplit.bundle/JiboSplit' -type f | head -n 1)"
+            rootplist="$(find "$tmp/root" -path '*PreferenceBundles/JiboSplit.bundle/Root.plist' -type f | head -n 1)"
+            for pair in "core dylib:$core" "filter plist:$filter" "prefs binary:$prefs" "Root.plist:$rootplist"; do
+              if [ -z "${pair#*:}" ]; then
+                echo "::error::$scheme 包里缺 ${pair%%:*}"; find "$tmp/root" -type f; exit 1
+              fi
+              echo "found ${pair%%:*}: ${pair#*:}"
+            done
+            for bin in "$core" "$prefs"; do
+              info="$(lipo -info "$bin")"
+              echo "$info"
+              # -w 按整词匹配，避免 arm64e 里的 arm64 子串误判为有 arm64 切片
+              if ! echo "$info" | grep -qw arm64 || ! echo "$info" | grep -qw arm64e; then
+                echo "::error::$bin 缺 arm64 或 arm64e 切片: $info"; exit 1
+              fi
+            done
+            rm -rf "$tmp"
+          }
+          check_pkg rootless "dist/rootless/JiboSplit-${VERSION}-test-rootless.deb" iphoneos-arm64
+          check_pkg roothide "dist/roothide/JiboSplit-${VERSION}-test-roothide.deb" iphoneos-arm64e
+          echo "双包验包通过"
+
+      - name: Checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          shasum -a 256 dist/*/*.deb | tee dist/SHA256SUMS.txt
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: JiboSplit-debs
-          path: dist/*/*.deb
-
-      - name: Checksums
-        shell: bash
-        run: shasum -a 256 dist/*/*.deb
+          path: |
+            dist/*/*.deb
+            dist/SHA256SUMS.txt

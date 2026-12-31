@@ -20,6 +20,8 @@
 #include <dlfcn.h>
 #import "grace/GraceSplit.h"
 
+void gsInstallEngineHooks(void);   // 1.0.1：引擎手势（实验）入口，声明也在 GraceSplit.h
+
 #define JBColorBlue  [UIColor colorWithRed:0.13 green:0.42 blue:1.00 alpha:1]
 #define JBColorBg    [UIColor colorWithRed:0.96 green:0.96 blue:0.98 alpha:1]
 #define JBColorCard  [UIColor whiteColor]
@@ -27,6 +29,12 @@
 #define JBColorSub   [UIColor colorWithRed:0.45 green:0.45 blue:0.50 alpha:1]
 
 static NSString *const JBDomain = @"com.jiboteng.split";
+
+// 1.0.1：跨进程偏好先同步再读。只在回调/boot/看门狗入口同步一次，
+// 不在每个 getter 里同步（layoutHandle 高频调用会拖慢）。
+static void JBSyncPrefs(void) {
+    CFPreferencesAppSynchronize((__bridge CFStringRef)JBDomain);
+}
 
 static BOOL JBBool(NSString *key, BOOL def) {
     CFPropertyListRef v = CFPreferencesCopyAppValue((__bridge CFStringRef)key, (__bridge CFStringRef)JBDomain);
@@ -79,14 +87,32 @@ static void JBLog(NSString *fmt, ...) {
     [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
     NSString *path = [dir stringByAppendingPathComponent:@"trace.log"];
     NSString *line = [NSString stringWithFormat:@"UI %@\n", body];
-    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+    NSFileHandle *fh = [NSFileHandle fileHandleForUpdatingAtPath:path];
     if (!fh) {
         [line writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:NULL];
         return;
     }
     @try {
-        [fh seekToEndOfFile];
+        unsigned long long end = [fh seekToEndOfFile];
+        // 1.0.1：日志轮转，超过约 512KB 只保留尾部约 256KB（从换行处截，免得半行）
+        if (end > 512 * 1024) {
+            unsigned long long keep = 256 * 1024;
+            [fh seekToFileOffset:end - keep];
+            NSData *tail = [fh readDataToEndOfFile];
+            const char *bytes = tail.bytes;
+            NSUInteger cut = 0;
+            for (NSUInteger i = 0; i < tail.length; i++) {
+                if (bytes[i] == '\n') { cut = i + 1; break; }
+            }
+            if (cut > 0 && cut < tail.length)
+                tail = [tail subdataWithRange:NSMakeRange(cut, tail.length - cut)];
+            [fh truncateFileAtOffset:0];
+            [fh seekToFileOffset:0];
+            [fh writeData:tail];
+            [fh seekToEndOfFile];
+        }
         [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+    } @catch (NSException *e) {
     } @finally {
         [fh closeFile];
     }
@@ -103,7 +129,13 @@ static void JBLog(NSString *fmt, ...) {
 @implementation JBApp
 @end
 
+// 1.0.1：应用清单 + 图标缓存。呼出面板先用缓存秒开，后台刷新有变化才重建。
+static NSArray *JBCachedApps = nil;
+static NSTimeInterval JBCachedAppsAt = 0;
+static NSMutableDictionary *JBIconCache = nil;
+
 static NSArray *JBLoadApps(void) {
+    if (!JBIconCache) JBIconCache = [NSMutableDictionary dictionary];
     NSMutableArray *out = [NSMutableArray array];
     Class wsClass = NSClassFromString(@"LSApplicationWorkspace");
     id ws = [wsClass respondsToSelector:@selector(defaultWorkspace)]
@@ -126,7 +158,13 @@ static NSArray *JBLoadApps(void) {
         NSString *name = [proxy respondsToSelector:@selector(localizedName)]
             ? [proxy performSelector:@selector(localizedName)] : nil;
         a.name = name.length ? name : bid;
-        a.icon = gsAppIcon(bid);
+        UIImage *icon = nil;
+        @synchronized ([JBApp class]) { icon = JBIconCache[bid]; }
+        if (!icon) {
+            icon = gsAppIcon(bid);
+            if (icon) @synchronized ([JBApp class]) { JBIconCache[bid] = icon; }
+        }
+        a.icon = icon;
         [out addObject:a];
     }
     [out sortUsingComparator:^NSComparisonResult(JBApp *a, JBApp *b) {
@@ -145,7 +183,7 @@ static NSArray *JBLoadApps(void) {
 
 #pragma mark - 面板
 
-@interface JBPanel : UIView <UITextFieldDelegate>
+@interface JBPanel : UIView <UITextFieldDelegate, UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIView *dim;
 @property (nonatomic, strong) UIView *card;
 @property (nonatomic, strong) UIScrollView *list;
@@ -179,6 +217,8 @@ static NSArray *JBLoadApps(void) {
 @property (nonatomic) CGRect cardFrame0;                 // 0.8.10：卡片原始框，键盘收起时还原
 @property (nonatomic) BOOL cardLifted;                   // 0.8.10：卡片是否已被键盘顶起来
 @property (nonatomic) BOOL keyboardSeen;                     // 0.8.15：键盘是否真的出现过
+@property (nonatomic) BOOL dismissing;                       // 1.0.1：防双重 dismiss
+@property (nonatomic) NSInteger warmGen;                      // 1.0.1：预热批次代号，过期批次作废
 // 面板收完立刻让短柄回来，别等看门狗
 @end
 
@@ -199,6 +239,31 @@ static NSArray *JBLoadApps(void) {
     if ([raw isKindOfClass:[NSDictionary class]]) cat = raw;
     self.categories = cat ? [cat mutableCopy] : [NSMutableDictionary dictionary];
     return self;
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+}
+
+// 1.0.1：格子/行的 tap 与按下预热手势，触摸落在星星等 UIButton 上时不触发打开
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gr shouldReceiveTouch:(UITouch *)touch {
+    UIView *v = touch.view;
+    while (v && v != gr.view) {
+        if ([v isKindOfClass:[UIButton class]]) return NO;
+        v = v.superview;
+    }
+    return YES;
+}
+
+// 1.0.1：按下即预热（0 秒长按）必须能和 tap 同时识别，否则 tap 会被它判失败（0.8.47 的坑）
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gr
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    BOOL a = [gr isKindOfClass:[UILongPressGestureRecognizer class]] &&
+             ((UILongPressGestureRecognizer *)gr).minimumPressDuration < 0.01;
+    BOOL b = [other isKindOfClass:[UILongPressGestureRecognizer class]] &&
+             ((UILongPressGestureRecognizer *)other).minimumPressDuration < 0.01;
+    return a || b;
 }
 
 - (void)build {
@@ -477,12 +542,28 @@ static NSArray *JBLoadApps(void) {
 #pragma mark 数据
 
 - (void)reload {
+    // 1.0.1：有缓存先秒开，后台刷新；清单没变化就不重建，避免呼出时卡一下
+    if (JBCachedApps.count) {
+        self.apps = JBCachedApps;
+        [self buildRows];
+        if ([NSDate date].timeIntervalSince1970 - JBCachedAppsAt < 60.0) return;
+    }
+    __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
         NSArray *apps = JBLoadApps();
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.apps = apps;
+            NSMutableString *sigNew = [NSMutableString string];
+            for (JBApp *a in apps) [sigNew appendFormat:@"%@|%@;", a.bundleId, a.name];
+            NSMutableString *sigOld = [NSMutableString string];
+            for (JBApp *a in JBCachedApps) [sigOld appendFormat:@"%@|%@;", a.bundleId, a.name];
+            JBCachedApps = apps;
+            JBCachedAppsAt = [NSDate date].timeIntervalSince1970;
+            JBPanel *me = weakSelf;
+            if (!me) return;
+            if ([sigNew isEqualToString:sigOld] && me.apps.count) return;  // 没变化，别重建
+            me.apps = apps;
             JBLog(@"应用 %lu 个", (unsigned long)apps.count);
-            [self buildRows];
+            [me buildRows];
         });
     });
 }
@@ -550,7 +631,15 @@ static NSArray *JBLoadApps(void) {
             row.layer.borderWidth = 2;
             row.layer.borderColor = JBColorBlue.CGColor;
         }
-        [row addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rowTapped:)]];
+        UITapGestureRecognizer *rowTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rowTapped:)];
+        rowTap.delegate = self;   // 1.0.1：点星星不触发打开
+        rowTap.cancelsTouchesInView = NO;
+        [row addGestureRecognizer:rowTap];
+        UILongPressGestureRecognizer *rowPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(cellPressed:)];
+        rowPress.minimumPressDuration = 0;   // 1.0.1：按下即预热（全屏模式）
+        rowPress.cancelsTouchesInView = NO;
+        rowPress.delegate = self;
+        [row addGestureRecognizer:rowPress];
         objc_setAssociatedObject(row, "bid", a.bundleId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
         UIImageView *icon = [[UIImageView alloc] initWithImage:a.icon];
@@ -600,8 +689,17 @@ static NSArray *JBLoadApps(void) {
         CGRect f = CGRectMake(side + col * (cw + gap), 2 + row * (cellH + rowGap), cw, cellH);
         UIView *cell = [[UIView alloc] initWithFrame:f];
         cell.backgroundColor = UIColor.clearColor;
-        [cell addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
-                                                                       action:@selector(rowTapped:)]];
+        UITapGestureRecognizer *cellTap = [[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                                  action:@selector(rowTapped:)];
+        cellTap.delegate = self;   // 1.0.1：点星星不触发打开
+        cellTap.cancelsTouchesInView = NO;
+        [cell addGestureRecognizer:cellTap];
+        UILongPressGestureRecognizer *cellPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self
+                                                                                                action:@selector(cellPressed:)];
+        cellPress.minimumPressDuration = 0;   // 1.0.1：按下即预热（全屏模式），与 tap 同时识别
+        cellPress.cancelsTouchesInView = NO;
+        cellPress.delegate = self;
+        [cell addGestureRecognizer:cellPress];
         // 0.8.47：这里原来挂了一个 0 秒长按做「按下即预启动」，但它会让同一格子上的
         // 点击手势永远输掉竞争（长按一按下就 Began，tap 被判失败），结果就是
         // 全屏模式下点卡片**完全没有反应**，连 rowTapped 都不进。删掉，预启动改由
@@ -634,7 +732,7 @@ static NSArray *JBLoadApps(void) {
         BOOL on = [self.starred containsObject:a.bundleId];
         CGFloat ss = MAX(20.0, round(tile * 0.30));
         UIButton *star = [UIButton buttonWithType:UIButtonTypeCustom];
-        star.frame = CGRectMake(tile - ss + 4, -4, ss, ss);
+        star.frame = CGRectMake(tile - ss, 0, ss, ss);   // 1.0.1：不超出 cell bounds，整颗星都点得到
         [star setImage:[UIImage systemImageNamed:on ? @"star.fill" : @"star"]
               forState:UIControlStateNormal];
         star.tintColor = on ? [UIColor colorWithRed:1.0 green:0.72 blue:0.10 alpha:1]
@@ -715,34 +813,61 @@ static CFTimeInterval JBLastWarmAt = 0;
 
 - (void)warmVisibleApps {
     if (![self.mode isEqualToString:@"full"]) return;
-    CFTimeInterval now = CACurrentMediaTime();
-    if (now - JBLastWarmAt < 8.0) return;       // 8 秒内不重复预热（0.8.39：从 20 秒收紧，换 tab 也能预热）
-    JBLastWarmAt = now;
-    NSInteger warmed = 0;
-    // 0.8.39：只预热当前这个分页里真的看得见的 App（以前是按 bundleId 全表随机抓三个，白预热）
-    NSArray *list = [self visibleApps];
-    for (JBApp *a in list) {
-        if (warmed >= 6) break;                  // 0.8.39：3 → 6，多备几块，「点了立刻开」几率更高
-        NSString *bid = a.bundleId;
-        if (!bid.length) continue;
-        if (gsItemsByBundle[bid] != nil) continue;      // 我们手上已有窗口，不用预热
-        if (JBPidForBundleFast(bid) > 1) continue;      // 已经在跑
-        gsPrewarmApp(bid);
-        warmed++;
+    // 1.0.1 秒开观感：可见前几个 App 的盖布截图一起错峰预解码，
+    // 点全屏当帧铺满上次画面。预解码不受预热 8 秒限流（缓存命中直接返回），
+    // 节奏跟预热一致：动画后逐个来，不抢呼出动画。
+    NSMutableArray *preload = [NSMutableArray array];
+    for (JBApp *a in [self visibleApps]) {
+        if (preload.count >= 4) break;
+        if (a.bundleId.length) [preload addObject:a.bundleId];
     }
-    if (warmed > 0) JBLog(@"全屏模式：后台预启动 %ld 个 App", (long)warmed);
+    CFTimeInterval now = CACurrentMediaTime();
+    BOOL canWarm = now - JBLastWarmAt >= 8.0;   // 8 秒内不重复预热（0.8.39：从 20 秒收紧，换 tab 也能预热）
+    if (canWarm) JBLastWarmAt = now;
+    // 1.0.1：最多 4 个、逐个间隔 0.25 秒预热，不再一口气拉 6 个和面板动画抢 CPU
+    NSMutableArray *todo = [NSMutableArray array];
+    if (canWarm) {
+        for (JBApp *a in [self visibleApps]) {
+            if (todo.count >= 4) break;
+            NSString *bid = a.bundleId;
+            if (!bid.length) continue;
+            if (gsItemsByBundle[bid] != nil) continue;      // 我们手上已有窗口，不用预热
+            if (JBPidForBundleFast(bid) > 1) continue;      // 已经在跑
+            [todo addObject:bid];
+        }
+    }
+    if (!todo.count && !preload.count) return;
+    NSInteger gen = ++self.warmGen;
+    __weak typeof(self) weakSelf = self;
+    NSUInteger steps = MAX(todo.count, preload.count);
+    for (NSUInteger i = 0; i < steps; i++) {
+        NSString *warmBid = i < todo.count ? todo[i] : nil;
+        NSString *coverBid = i < preload.count ? preload[i] : nil;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((0.05 + 0.25 * i) * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            JBPanel *me = weakSelf;
+            if (!me || me.warmGen != gen || me.dismissing) return;   // 面板已收/换批次，作废
+            if (![me.mode isEqualToString:@"full"] || !me.superview) return;
+            if (coverBid) gsPreloadCover(coverBid);
+            if (!warmBid) return;
+            if (gsItemsByBundle[warmBid] != nil || JBPidForBundleFast(warmBid) > 1) return;
+            gsPrewarmApp(warmBid);
+            JBLog(@"全屏模式：错峰预启动 %@", warmBid);
+        });
+    }
 }
 
 - (void)modeTapped:(UITapGestureRecognizer *)g {
     NSString *m = objc_getAssociatedObject(g.view, "mode");
     if (!m.length) return;
     self.mode = m;
+    self.warmGen++;   // 1.0.1：切模式作废上一批未发出的预热
     if (![m isEqualToString:@"split"]) self.splitFirst = nil;
     [self refreshModeCards];
     [self buildRows];
     if ([m isEqualToString:@"full"]) {
         __weak typeof(self) weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ [weakSelf warmVisibleApps]; });
     }
 }
@@ -894,20 +1019,37 @@ static void JBWatchLaunch(NSString *bid, int left) {
     });
 }
 
-// 0.8.20：盖布一直盖到 App 真的到前台（或 4 秒超时）再淡出
+// 0.8.20：盖布一直盖到 App 真的到前台（或 2.5 秒超时）再撤
+// 1.0.1 秒开观感：盖布触摸穿透、不抢 key，用户中途切走不会被困住；
+// 这里再补「一切走就撤」：记下盖布时的前台基线，前台变成第三个 App 就立即撤。
+// 注意启动瞬间前台还是上一个 App（基线），不能一看到「前台不是目标」就撤，
+// 那样盖布刚盖上就没了；回桌面时前台变 nil 和启动过渡长得一样，分不清，
+// 那种靠 2.5 秒超时撤（期间触摸穿透，不影响操作）。
 static void JBWatchCover(NSString *bid, int left) {
     if (!bid.length) return;
     static NSMutableDictionary *starts = nil;
-    if (!starts) starts = [NSMutableDictionary dictionary];
-    if (left >= 50) starts[bid] = @(CACurrentMediaTime());
+    static NSMutableDictionary *baselines = nil;
+    if (!starts) { starts = [NSMutableDictionary dictionary]; baselines = [NSMutableDictionary dictionary]; }
+    if (left >= 50) {
+        starts[bid] = @(CACurrentMediaTime());
+        baselines[bid] = gsForegroundBundleId() ?: @"";
+    }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        if (gsAppIsForeground(bid) || left <= 1) {
-            NSNumber *st = starts[bid];
+        NSNumber *st = starts[bid];
+        double elapsed = st ? CACurrentMediaTime() - st.doubleValue : 0;
+        NSString *fg = gsForegroundBundleId() ?: @"";
+        NSString *base = baselines[bid] ?: @"";
+        BOOL arrived = gsAppIsForeground(bid);
+        BOOL switchedAway = elapsed > 0.35 && fg.length &&
+                            ![fg isEqualToString:bid] && ![fg isEqualToString:base];
+        if (arrived || switchedAway || left <= 1) {
             if (st) {
-                JBLog(@"全屏 %@ 到前台用时=%.0fms（撤盖布）", bid,
-                      (CACurrentMediaTime() - st.doubleValue) * 1000.0);
+                JBLog(@"全屏 %@ %@ 用时=%.0fms（撤盖布）", bid,
+                      arrived ? @"到前台" : (switchedAway ? @"已切到别的 App" : @"超时"),
+                      elapsed * 1000.0);
                 [starts removeObjectForKey:bid];
+                [baselines removeObjectForKey:bid];
             }
             gsHideLaunchCover(bid);
             return;
@@ -928,7 +1070,7 @@ static void JBExitFullscreenIfOther(NSString *bid) {
 
 static void JBOpenFullscreen(NSString *bid) {
     if (!bid.length) return;
-    JBRemember(bid);
+    // 1.0.1：JBRemember 挪到启动发出之后异步做，不挡启动请求
     // 0.8.38：全屏改成「真的让系统把 App 开到前台」。
     // 之前那套自己开窗铺满虽然当帧就满屏，但被托管的场景在系统眼里不在前台，
     // 上滑回桌面/进多任务/压状态栏全是死的，用户被整屏困住（0.8.36、0.8.37 都没解决）。
@@ -949,6 +1091,7 @@ static void JBOpenFullscreen(NSString *bid) {
     if (!warm) JBWatchCover(bid, 50);        // 冷启动：到前台（或 2.5 秒）再撤盖布
     JBLog(@"全屏打开 %@ 走系统前台通道（%@，%.0fms 发出）", bid,
           warm ? @"热启动" : @"冷启动", (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
+    dispatch_async(dispatch_get_main_queue(), ^{ JBRemember(bid); });
 }
 
 static NSString *JBPendingSplit = nil;   // 上下分屏：等着配对的第一个应用
@@ -1176,8 +1319,8 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
 - (void)rowTapped:(UITapGestureRecognizer *)g {
     NSString *bid = objc_getAssociatedObject(g.view, "bid");
     if (!bid.length) return;
-    JBLog(@"开始 %@ 模式=%@", bid, self.mode);
     if ([self.mode isEqualToString:@"split"]) {
+        JBLog(@"开始 %@ 模式=%@", bid, self.mode);
         [self splitPicked:bid];
         return;
     }
@@ -1185,11 +1328,15 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
     if (full) {
         // 全屏打开：先把启动发出去，再让面板淡出 —— 两件事并行，
         // 不用等 0.18 秒的收起动画放完才开始拉 App（这一步又快 0.2 秒）。
-        JBRemember(bid);
+        // 1.0.1：日志（同步写盘）和 JBRemember 都挪到启动发出之后，别挡启动请求
         JBOpenFullscreen(bid);
         [self dismiss];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            JBLog(@"开始 %@ 模式=full", bid);
+        });
         return;
     }
+    JBLog(@"开始 %@ 模式=%@", bid, self.mode);
     [self dismiss];
     [self openFloatOrReuse:bid done:nil];
 }
@@ -1200,6 +1347,7 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
     if (![self.mode isEqualToString:@"full"]) return;
     NSString *bid = objc_getAssociatedObject(g.view, "bid");
     if (!bid.length) return;
+    gsPreloadCover(bid);   // 1.0.1：按下就预解码盖布截图，抬起打开当帧铺满
     if (gsItemsByBundle[bid] != nil) return;
     if (JBPidForBundleFast(bid) > 1) return;
     gsPrewarmApp(bid);
@@ -1429,12 +1577,14 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
         self.search.text = @"";
         self.keyboardSeen = NO;
         [self.search resignFirstResponder];
+        // 1.0.1：搜索关掉还原窗口层级（jbFocusSearch 把它压到了 Normal+1）
+        if (self.window) self.window.windowLevel = UIWindowLevelStatusBar - 1;
         [self layoutForSearch];
     }
 }
 
 - (void)jbFocusSearch:(NSInteger)tryCount {
-    if (!self.searchShown || !self.search) return;
+    if (!self.searchShown || !self.search || !self.superview || self.dismissing) return;
     UIWindow *w = self.search.window ?: self.window;
     // 0.8.15：搜索期间把窗口再压到最底层（正常窗口之上、但低于任何键盘/系统窗），
     // 并走 makeKeyAndVisible —— SpringBoard 里只 makeKeyWindow 有时不会真正拿到输入会话。
@@ -1461,7 +1611,9 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
 
 - (void)searchChanged:(UITextField *)tf {
     self.filter = tf.text;
-    [self buildRows];
+    // 1.0.1：轻微防抖，连续打字不每敲一字全量重建（图标走缓存，不再同步取图）
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(buildRows) object:nil];
+    [self performSelector:@selector(buildRows) withObject:nil afterDelay:0.10];
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)tf {
@@ -1556,7 +1708,11 @@ static void JBAssassinate(NSString *bid, NSInteger attempt, void (^done)(BOOL ki
 }
 
 - (void)dismiss {
+    if (self.dismissing) return;   // 1.0.1：动画期间重复触发直接忽略，防双重回调
+    self.dismissing = YES;
+    self.warmGen++;                // 作废未发出的预热
     self.splitFirst = nil;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [self.search resignFirstResponder];
     if (self.keyRestore && !self.keyRestore.hidden) [self.keyRestore makeKeyWindow];
     [UIView animateWithDuration:0.18 animations:^{
@@ -1564,6 +1720,7 @@ static void JBAssassinate(NSString *bid, NSInteger attempt, void (^done)(BOOL ki
     } completion:^(BOOL finished) {
         [self removeFromSuperview];
         void (^cb)(void) = self.onDismiss;
+        self.onDismiss = nil;      // 1.0.1：回调只跑一次，清掉强引用链
         if (cb) cb();
     }];
 }
@@ -1693,7 +1850,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 
 @end
 
-@interface JBSplitUI : NSObject
+@interface JBSplitUI : NSObject <UIGestureRecognizerDelegate>
 @property (nonatomic) BOOL booted;
 @property (nonatomic) BOOL engineLoaded;
 @property (nonatomic) NSInteger bootTries;
@@ -1708,7 +1865,6 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 @property (nonatomic, strong) UIView *backupBar;
       // 上下分屏的中间拖动条（自己画，不依赖引擎）
 
-@property (nonatomic, strong) NSTimer *splitTimer;
 @property (nonatomic, weak) UIWindow *mirrorHost;   // 真正可见的系统窗口（状态栏那层）     // 备用短柄（画在主窗口上，防止专用窗口被系统吃掉）
 @property (nonatomic) CGSize lastScreenSize;
 @property (nonatomic) CGFloat handleCenterY;
@@ -1730,6 +1886,14 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 @property (nonatomic, copy) NSString *handleHex;
 @property (nonatomic, copy) NSString *handleHex2;   // 渐变档的第二个颜色，纯色档为空
 @property (nonatomic) CGFloat handleAlpha;
+@property (nonatomic) BOOL prefsObserverAdded;    // 1.0.1：窗口重建时不重复注册
+@property (nonatomic) BOOL watchdogStarted;
+@property (nonatomic) BOOL engineHooksInstalled;  // 1.0.1：引擎手势只装一次
+@property (nonatomic) BOOL toastShown;
+@property (nonatomic) NSTimeInterval lastLongPressAt;  // 1.0.1：长按换边后短时间内忽略 tap
+@property (nonatomic) NSTimeInterval lastHandleDragAt; // 1.0.1：拖动后忽略 tap
+@property (nonatomic, copy) NSString *lastWatchdogState; // 1.0.1：状态没变不重复记日志
+@property (nonatomic, copy) NSString *lastHandleInfoWritten; // 1.0.1：值没变不写偏好落盘
 @end
 
 @interface JBQuickController : UIView
@@ -1756,14 +1920,40 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 }
 
 - (UIWindowScene *)scene {
-    for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
-        if ([s isKindOfClass:[UIWindowScene class]] && s.activationState == UISceneActivationStateForegroundActive)
-            return (UIWindowScene *)s;
+    // 1.0.1：给场景打分选主场景，过滤灵动岛/键盘/Snapper 等系统场景。
+    // 只硬拒绝「明显不是主场景」的（窗口全是系统浮层类、或坐标空间远小于屏幕），
+    // 其余按分数选最好的，拿不准也不至于选不到。
+    CGSize scr = [UIScreen mainScreen].bounds.size;
+    UIWindowScene *best = nil;
+    NSInteger bestScore = NSIntegerMin;
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+        UIWindowScene *ws = (UIWindowScene *)sc;
+        if (ws.session.role == UIWindowSceneSessionRoleExternalDisplay) continue;
+        if (ws.activationState == UISceneActivationStateUnattached) continue;
+        CGSize cs = ws.coordinateSpace.bounds.size;
+        if (cs.width < scr.width * 0.5 || cs.height < scr.height * 0.5) continue;  // 灵动岛等小场景
+        NSInteger score = 0;
+        if (ws.activationState == UISceneActivationStateForegroundActive) score += 40;
+        else if (ws.activationState == UISceneActivationStateForegroundInactive) score += 20;
+        BOOL hasFullWindow = NO, allSystemFloat = ws.windows.count > 0;
+        for (UIWindow *w in ws.windows) {
+            NSString *cls = NSStringFromClass([w class]);
+            BOOL sysFloat = [cls containsString:@"Aperture"] || [cls containsString:@"Keyboard"] ||
+                            [cls containsString:@"Snapper"] || [cls containsString:@"RecordingIndicator"] ||
+                            [cls containsString:@"SystemAperture"];
+            if (!sysFloat) allSystemFloat = NO;
+            if (!w.hidden && w.bounds.size.width >= scr.width * 0.9 &&
+                w.bounds.size.height >= scr.height * 0.9) hasFullWindow = YES;
+            if ([cls containsString:@"HomeScreen"] || [cls containsString:@"SpringBoard"]) score += 30;
+            NSString *rvc = w.rootViewController ? NSStringFromClass([w.rootViewController class]) : @"";
+            if ([rvc containsString:@"HomeScreen"] || [rvc containsString:@"SpringBoard"]) score += 20;
+        }
+        if (allSystemFloat) continue;
+        if (hasFullWindow) score += 25;
+        if (score > bestScore) { bestScore = score; best = ws; }
     }
-    for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
-        if ([s isKindOfClass:[UIWindowScene class]]) return (UIWindowScene *)s;
-    }
-    return nil;
+    return best;
 }
 
 - (void)loadHandlePrefs {
@@ -1780,29 +1970,34 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 - (void)boot {
     if (self.window) return;                     // 已经建好，不用再管
     self.bootTries += 1;
+    JBSyncPrefs();
     if (!self.engineLoaded) {
         self.engineLoaded = YES;
         @try {
             gsLoadPreferences();   // 引擎靠它读自己的缩放等偏好，构造器停用后由我们主动调一次
+            // 1.0.1：引擎手势（实验）默认关；开了才装，只装一次
+            if (JBBool(@"EngineGestures", NO) && !self.engineHooksInstalled) {
+                self.engineHooksInstalled = YES;
+                gsInstallEngineHooks();
+                JBLog(@"启动：引擎手势已安装（实验）");
+            }
         } @catch (NSException *e) {
             JBLog(@"引擎初始化异常：%@", e);
         }
     }
     UIWindowScene *ws = [self scene];
-    if (!ws && self.bootTries >= 12) {
-        JBLog(@"启动：12 次仍无 windowScene，改用旧式 UIWindow 兜底");
-    } else if (!ws) {
-        JBLog(@"启动：第 %ld 次没拿到 windowScene，1 秒后再试", (long)self.bootTries);
-        if (self.bootTries < 90) {
-            [self performSelector:@selector(boot) withObject:nil afterDelay:1.0];
-        }
+    if (!ws) {
+        // 1.0.1：拿不到主场景就继续重试，不建无 scene 的旧式 UIWindow 假装成功
+        if (self.bootTries == 1 || self.bootTries % 10 == 0)
+            JBLog(@"启动：第 %ld 次没拿到主 windowScene，继续重试", (long)self.bootTries);
+        [self performSelector:@selector(boot) withObject:nil
+                   afterDelay:(self.bootTries < 90 ? 1.0 : 5.0)];
         return;
     }
     @try {
     CGSize scr = [UIScreen mainScreen].bounds.size;
 
-    JBWindow *win = ws ? [[JBWindow alloc] initWithWindowScene:ws]
-                       : [[JBWindow alloc] initWithFrame:CGRectMake(0, 0, scr.width, scr.height)];
+    JBWindow *win = [[JBWindow alloc] initWithWindowScene:ws];
     win.frame = CGRectMake(0, 0, scr.width, scr.height);
     win.windowLevel = UIWindowLevelStatusBar + 3;
     win.backgroundColor = UIColor.clearColor;
@@ -1853,7 +2048,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
     BOOL vis = (self.hotView && !self.hotView.hidden && self.hotView.superview != nil);
-    toast.text = [NSString stringWithFormat:@"季伯分屏 0.7.17 已加载\n短柄%@ %@",
+    toast.text = [NSString stringWithFormat:@"季伯分屏 1.0.1 已加载\n短柄%@ %@",
                   vis ? @"已显示" : @"未显示",
                   self.hotView ? NSStringFromCGRect(self.hotView.frame) : @"无短柄"];
     toast.numberOfLines = 3;
@@ -1865,37 +2060,52 @@ toast.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     toast.layer.borderWidth = 1.5;
     toast.layer.borderColor = JBColorBlue.CGColor;
     toast.clipsToBounds = YES;
-    [root addSubview:toast];
-    [toast performSelector:@selector(removeFromSuperview) withObject:nil afterDelay:4.0];
+    if (!self.toastShown) {   // 1.0.1：窗口重建时不重复弹
+        self.toastShown = YES;
+        [root addSubview:toast];
+        [toast performSelector:@selector(removeFromSuperview) withObject:nil afterDelay:4.0];
+    }
 
-    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), (__bridge const void *)self,
-                                    JBHandlePrefsChanged, CFSTR("com.jiboteng.split/changed"),
-                                    NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    if (!self.prefsObserverAdded) {
+        self.prefsObserverAdded = YES;
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), (__bridge const void *)self,
+                                        JBHandlePrefsChanged, CFSTR("com.jiboteng.split/changed"),
+                                        NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(jbRelayout)
+                                                     name:UIDeviceOrientationDidChangeNotification object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(jbRelayout)
+                                                     name:UIApplicationDidChangeStatusBarFrameNotification object:nil];
+    }
 
-    [NSTimer scheduledTimerWithTimeInterval:4.0 target:self selector:@selector(jbWatchdog)
-                                   userInfo:nil repeats:YES];
-    [self jbStartSplitBarTimer];
+    if (!self.watchdogStarted) {
+        self.watchdogStarted = YES;
+        [NSTimer scheduledTimerWithTimeInterval:4.0 target:self selector:@selector(jbWatchdog)
+                                       userInfo:nil repeats:YES];
+    }
+    // 1.0.1：0.25 秒空转 splitTimer 已删（分隔条早已删除，它只做置 nil）
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         JBCleanSplitRecords();
     });
 
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(jbRelayout)
-                                                 name:UIDeviceOrientationDidChangeNotification object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(jbRelayout)
-                                                 name:UIApplicationDidChangeStatusBarFrameNotification object:nil];
     } @catch (NSException *e) {
         JBLog(@"启动异常：%@ %@", e.name, e.reason);
+        self.window = nil;   // 1.0.1：建窗半途失败别留半成品窗口，看门狗会重试
     }
 }
 
 static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer, CFStringRef name,
                                  const void *object, CFDictionaryRef userInfo) {
     JBSplitUI *ui = (__bridge JBSplitUI *)observer;
-    [ui normalizeModes];
-    [ui loadHandlePrefs];
-    [ui applyHandle];
-    [ui applySweep];
+    // 1.0.1：先同步偏好再读（防读到旧值），UIKit 操作切主线程
+    dispatch_async(dispatch_get_main_queue(), ^{
+        JBSyncPrefs();
+        [ui normalizeModes];
+        [ui loadHandlePrefs];
+        [ui jbResetHandlePositionIfCleared];
+        [ui applyHandle];
+        [ui applySweep];
+    });
 }
 
 - (void)applySweep {
@@ -1940,12 +2150,14 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         JBLog(@"复查：短柄视图没了，重建");
         [self refreshHandle];
     }
-    BOOL show = JBBool(@"Enabled", YES) && JBBool(@"ShowHandle", YES);
+    BOOL show = JBBool(@"Enabled", YES) &&
+                (JBBool(@"ShowHandle", YES) || JBBool(@"SweepEdge", YES));   // 1.0.1：隐形热区也算入口
     if (show && self.hotView.hidden && !self.panel.superview) {
         self.hotView.hidden = NO;
         [self layoutHandle];
     }
-    BOOL visible = show && self.hotView && !self.hotView.hidden && self.hotView.superview != nil &&
+    BOOL visible = JBBool(@"Enabled", YES) && JBBool(@"ShowHandle", YES) &&
+                   self.hotView && !self.hotView.hidden && self.hotView.superview != nil &&
                    CGRectGetWidth(self.hotView.frame) > 1;
     JBLog(@"复查：短柄=%@ 层=%.0f 可见=%@ 在视图里=%@ 面板=%@",
           self.hotView ? NSStringFromCGRect(self.hotView.frame) : @"无",
@@ -1956,17 +2168,19 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 }
 
 - (void)healHandleIfNeeded {
-    NSString *ver = JBString(@"JBHealVer", @"");
-    if ([ver isEqualToString:@"0.7.17"]) return;
-    if (!JBBool(@"Enabled", YES)) { JBLog(@"自愈：启用被关掉，强制打开"); JBSetObject(@"Enabled", @YES); }
-    if (!JBBool(@"ShowHandle", YES)) { JBLog(@"自愈：显示短柄被关掉，强制打开"); JBSetObject(@"ShowHandle", @YES); }
-    JBSetObject(@"JBHealVer", @"0.7.17");
+    // 1.0.1：删掉旧版「强制打开 Enabled/ShowHandle」的自愈逻辑，不覆盖用户选择
     [self refreshHandle];
 }
 
 - (void)refreshHandle {
     if (!self.window) return;
-    if (!JBBool(@"Enabled", YES) || !JBBool(@"ShowHandle", YES)) { [self teardownHandle]; return; }
+    // 1.0.1：ShowHandle 关但 SweepEdge 开 → 保留透明边缘热区（只藏可见胶囊）；
+    // 两者都关（或 Enabled 关）才完全没有入口
+    if (!JBBool(@"Enabled", YES) ||
+        (!JBBool(@"ShowHandle", YES) && !JBBool(@"SweepEdge", YES))) {
+        [self teardownHandle];
+        return;
+    }
 
     UIView *host = self.window.rootViewController.view ?: self.window;
     if (!self.hotView || self.hotView.superview != host) {
@@ -2019,11 +2233,28 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePanned:)];
         pan.cancelsTouchesInView = NO;
         pan.maximumNumberOfTouches = 1;
+        pan.name = @"jbHandlePan";
+        pan.delegate = self;
         [hot addGestureRecognizer:pan];
         UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPressed:)];
-        lp.minimumPressDuration = 0.42;
+        lp.minimumPressDuration = 0.6;   // 1.0.1：0.42 太容易误触换边，延到 0.6
+        lp.delegate = self;
         [hot addGestureRecognizer:lp];
-        // 只留内扫呼出，不注册点击
+        // 1.0.1：点短柄呼出/收起面板。tap 与 pan 同时识别、自己判位移：
+        // 以前 tap 等 pan 失败，手指稍滑动点按就被取消，还被拖动屏蔽挡住，表现为呼不出来
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTapped:)];
+        tap.cancelsTouchesInView = NO;
+        tap.name = @"jbHandleTap";
+        tap.delegate = self;
+        [hot addGestureRecognizer:tap];
+        // 1.0.1：手指一落到热区就轻震一下，让用户知道摸对了（只在触摸开始震一次）
+        UILongPressGestureRecognizer *down = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleTouchDown:)];
+        down.minimumPressDuration = 0;
+        down.allowableMovement = 1000;
+        down.cancelsTouchesInView = NO;
+        down.name = @"jbHandleTouchDown";
+        down.delegate = self;
+        [hot addGestureRecognizer:down];
 
         JBLog(@"短柄：挂到主窗口 root 层=%.0f 宿主=%@", (double)self.window.windowLevel,
               NSStringFromClass([host class]));
@@ -2106,7 +2337,10 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
 
     CGFloat barW = clampd(JBStringFloat(@"HandleBarW") > 0.5 ? JBStringFloat(@"HandleBarW") : 7.0, 6.0, 8.0);
     CGFloat barH = clampd(JBStringFloat(@"HandleBarH") > 0.5 ? JBStringFloat(@"HandleBarH") : 48.0, 44.0, 52.0);
-    CGFloat hotW = MAX(24.0, 26.0 * scale);   // 0.7.17：热区从 46.8 收到 26，别再压住右侧屏幕
+    // 1.0.1：热区 26→38 向内扩（视觉胶囊仍贴边不变），戴壳/贴膜也摸得到；
+    // 面板开着时收窄回 26，免得压住面板最边上的应用格子（点短柄收起仍可用）
+    CGFloat hotW = self.panel.superview ? MAX(24.0, 26.0 * scale)
+                                         : MIN(44.0, MAX(34.0, 38.0 * scale));
     CGFloat hotH = MAX(MAX(96.0, barH + 44.0), self.handleLength * scale);
 
     CGFloat cy = [self jbClampCenterY:self.handleCenterY height:screen.size.height safe:safe hotH:hotH];
@@ -2119,6 +2353,7 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
     self.handleCenterX = right ? 1.0 : 0.0;
 
     self.hotView.frame = CGRectMake(centerX - hotW * 0.5, cy - hotH * 0.5, hotW, hotH);
+    self.handleBar.hidden = !JBBool(@"ShowHandle", YES);   // 1.0.1：隐形热区模式只藏胶囊
     self.handleBar.frame = CGRectMake(right ? hotW - barW - 3.0 : 3.0, (hotH - barH) * 0.5, barW, barH);
     self.handleBar.layer.cornerRadius = barW * 0.5;
     JBApplyHandleColor(self.handleBar, self.handleHex, self.handleHex2, self.handleAlpha);
@@ -2126,14 +2361,22 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
     if (inner) inner.frame = CGRectMake((barW - 3.0) * 0.5, 9.0 * scale, 3.0, MAX(8.0, barH - 18.0 * scale));
 
     [self.window.rootViewController.view bringSubviewToFront:self.hotView];
-    if (self.panel.superview) [self.window.rootViewController.view bringSubviewToFront:self.panel];
+    if (self.panel.superview) {
+        [self.window.rootViewController.view bringSubviewToFront:self.panel];
+        // 1.0.1：短柄压在面板之上，面板开着时点短柄能收起
+        [self.window.rootViewController.view bringSubviewToFront:self.hotView];
+    }
     [self jbSyncBackupBar];
 
-    JBSetObject(@"JBHandleShown", @YES);
+    // 1.0.1：值没变不写偏好落盘（看门狗每 4 秒调 layoutHandle，以前每次都写两个键）
     NSString *info = [NSString stringWithFormat:@"宿主=主窗口 短柄=%@ 层=%.0f 屏=%.0fx%.0f 安全区=%.0f/%.0f",
                       NSStringFromCGRect(self.hotView.frame), (double)self.window.windowLevel,
                       screen.size.width, screen.size.height, (double)safe.top, (double)safe.bottom];
-    JBSetObject(@"JBHandleInfo", info);
+    if (![info isEqualToString:self.lastHandleInfoWritten]) {
+        self.lastHandleInfoWritten = info;
+        JBSetObject(@"JBHandleShown", @(JBBool(@"ShowHandle", YES)));
+        JBSetObject(@"JBHandleInfo", info);
+    }
 }
 
 // 备用短柄：同一位置再画一条在主窗口上。专用窗口被系统/引擎吃掉时，这条还在，
@@ -2180,7 +2423,8 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
 }
 
 - (void)jbRestoreHandleNow {
-    if (!JBBool(@"Enabled", YES) || !JBBool(@"ShowHandle", YES)) return;
+    if (!JBBool(@"Enabled", YES) ||
+        (!JBBool(@"ShowHandle", YES) && !JBBool(@"SweepEdge", YES))) return;
     if (!self.hotView) { [self refreshHandle]; return; }
     self.hotView.hidden = NO;
     if (!self.remounted) { [self jbRemountHandle]; return; }
@@ -2202,10 +2446,15 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
 
 - (void)applyHandle {
     if (!self.window) return;
+    // 1.0.1：Enabled 关掉时面板开着一并收起
+    if (!JBBool(@"Enabled", YES) && self.panel.superview) {
+        [self.panel dismiss];
+    }
     [self refreshHandle];
 }
 
 - (void)jbWatchdog {
+    JBSyncPrefs();
     // 设置页「重启桌面」拨开关后写这个键，桌面侧看到就自己退出让 launchd 拉起（等于注销桌面）
     if (JBBool(@"JBWantRespring", NO)) {
         JBSetObject(@"JBWantRespring", @NO);
@@ -2214,13 +2463,42 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
         return;
     }
     if (!self.window) { [self boot]; return; }
+    // 1.0.1：窗口场景已断开/不在连接列表 → 拆掉重建，别建错一次永久没短柄
+    UIWindowScene *ws = self.window.windowScene;
+    BOOL sceneAlive = ws && ws.activationState != UISceneActivationStateUnattached &&
+                      [[UIApplication sharedApplication].connectedScenes containsObject:ws];
+    if (!sceneAlive) {
+        JBLog(@"看门狗：窗口场景已断开，重建窗口");
+        [self.panel removeFromSuperview];
+        self.panel = nil;
+        [self teardownHandle];
+        self.window.hidden = YES;
+        self.window = nil;
+        self.booted = NO;
+        self.bootTries = 0;
+        self.remounted = NO;
+        [self boot];
+        return;
+    }
+    BOOL entryOn = JBBool(@"Enabled", YES) &&
+                   (JBBool(@"ShowHandle", YES) || JBBool(@"SweepEdge", YES));
+    if (!entryOn) {
+        // 1.0.1：入口关着时不每 4 秒刷「短柄丢了」；状态没变不重复记
+        if (self.hotView) [self teardownHandle];
+        if (![self.lastWatchdogState isEqualToString:@"off"]) {
+            self.lastWatchdogState = @"off";
+            JBLog(@"看门狗：入口已关（Enabled/短柄/轻扫），待命");
+        }
+        return;
+    }
+    self.lastWatchdogState = @"on";
     if (!self.hotView) {
         [self refreshHandle];
         JBLog(@"看门狗：短柄视图丢了，已重建");
         return;
     }
     if (!self.remounted) { [self jbRemountHandle]; return; }
-    if (self.hotView.hidden && JBBool(@"ShowHandle", YES) && !self.panel.superview) {
+    if (self.hotView.hidden && !self.panel.superview) {
         self.hotView.hidden = NO;
         [self layoutHandle];
         JBLog(@"看门狗：短柄被藏，已放出来");
@@ -2235,24 +2513,7 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
     return gsSplitTopBundleId.length > 0;
 }
 
-// 每 0.25 秒对一次位置：分屏开了就显示、关了立刻收起
-- (void)jbStartSplitBarTimer {
-    if (self.splitTimer) return;
-    __weak typeof(self) ws = self;
-    self.splitTimer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *t) {
-        [ws jbSyncSplitBar];
-    }];
-}
-
-// 0.7.30：自绘分隔条整套删除（拖动、弹菜单都不要）。
-// 分屏时只保留系统侧自己的分屏条；这里只负责把老版本残留的条清掉。
-// 0.7.30：自绘分隔条整套删除（拖动条、点按弹菜单都不要），分屏只保留系统自己的分隔。
-- (void)jbSyncSplitBar {
-    if (!self.window) return;
-    if ([self.window isKindOfClass:[JBWindow class]]) {
-        ((JBWindow *)self.window).passthroughExtra = nil;
-    }
-}
+// 1.0.1：0.25 秒 splitTimer 已删（自绘分隔条早已删除，它只做置 nil，纯空转）
 
 - (void)jbSyncModal {
     if ([self.window isKindOfClass:[JBWindow class]])
@@ -2271,6 +2532,31 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
     [fb prepare];
     [fb impactOccurred];
     [fb prepare];
+}
+
+// 1.0.1：短柄四个手势互相同时识别（tap 不等 pan 失败、触摸反馈不挡任何手势）
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gr
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    NSSet *names = [NSSet setWithObjects:@"jbHandlePan", @"jbHandleTap", @"jbHandleTouchDown", nil];
+    return [names containsObject:gr.name ?: @""] || [names containsObject:other.name ?: @""];
+}
+
+- (void)handleTouchDown:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    [self jbHaptic:UIImpactFeedbackStyleLight];
+}
+
+// 1.0.1：设置页「重置短柄位置」清掉位置键后，本体把短柄放回默认居中（边侧由 loadHandlePrefs 按 HandleRight 定）
+- (void)jbResetHandlePositionIfCleared {
+    if (JBStringFloat(@"HandleCenterY") >= 60 || JBBool(@"HandleYSet", NO)) return;
+    if (!self.window) return;
+    UIEdgeInsets si = [self jbSafeInsets];
+    CGFloat topY = si.top + 8.0, botY = self.window.bounds.size.height - si.bottom - 8.0;
+    self.handleRatio = 0.5;
+    self.handleCenterY = topY + 0.5 * (botY - topY);
+    self.centerLoaded = YES;
+    self.centerXLoaded = NO;
+    JBLog(@"短柄：位置已重置为默认居中（%@侧）", self.side);
 }
 
 - (void)handlePanned:(UIPanGestureRecognizer *)g {
@@ -2292,9 +2578,9 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
     BOOL right = [self.side isEqualToString:@"right"];   // 0.8.35：按贴的那一侧判断内扫方向
 
     // 只认从短柄向屏幕内部的横向扫：右半屏是左扫，左半屏是右扫
-    CGFloat sweepDistance = 46.0;
+    CGFloat sweepDistance = 28.0;   // 1.0.1：46 太难扫满，降到 28
     BOOL inward = right ? (t.x <= -sweepDistance) : (t.x >= sweepDistance);
-    BOOL mostlyHorizontal = fabs(t.x) > fabs(t.y) * 1.20;
+    BOOL mostlyHorizontal = fabs(t.x) > fabs(t.y) * 0.8;   // 1.0.1：斜扫也算
 
     if (g.state == UIGestureRecognizerStateBegan) {
         self.handleDragging = YES;
@@ -2305,15 +2591,18 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
     }
 
     if (g.state == UIGestureRecognizerStateChanged) {
-        // 内扫够 48pt：直接弹卡片面板（不再有环形菜单）
+        // 只有真正拖动超过 12pt 才屏蔽随后的 tap，小滑动不挡点按
+        if (fabs(t.x) > 12.0 || fabs(t.y) > 12.0)
+            self.lastHandleDragAt = [NSDate date].timeIntervalSince1970;
+        // 内扫够 28pt（横向先到就触发，纵向拖动不抢）：直接弹卡片面板（不再有环形菜单）；面板开着时内扫收起
         if (!self.sweepOpened && inward && mostlyHorizontal && JBBool(@"SweepEdge", YES)) {
             self.sweepOpened = YES;
             self.handleDragging = NO;
             self.dragStartLoaded = NO;
             [self layoutHandle];
             [self jbHaptic:UIImpactFeedbackStyleMedium];
-            JBLog(@"短柄：内滑 %.0fpt → 面板", fabs(t.x));
-            if (!self.panel.superview) [self togglePanel];
+            JBLog(@"短柄：内滑 %.0fpt → %@面板", fabs(t.x), self.panel.superview ? @"收起" : @"呼出");
+            [self togglePanel];
             return;
         }
         if (self.sweepOpened) return;
@@ -2334,6 +2623,15 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
 
     if (g.state == UIGestureRecognizerStateEnded) {
         BOOL opened = self.sweepOpened;
+        // 1.0.1：内扫没达门槛松手记一条，方便排查「呼不出来」（只记位移>10pt 的）
+        if (!opened && JBBool(@"SweepEdge", YES)) {
+            CGFloat inwardDist = right ? -t.x : t.x;
+            if (inwardDist > 10.0 && inwardDist < sweepDistance)
+                JBLog(@"短柄：内扫未达门槛 松手位移=%.0fpt 差=%.0fpt 纵向=%.0fpt",
+                      inwardDist, sweepDistance - inwardDist, fabs(t.y));
+            else if (inwardDist >= sweepDistance && !mostlyHorizontal)
+                JBLog(@"短柄：内扫够距但太斜 松手横向=%.0fpt 纵向=%.0fpt", inwardDist, fabs(t.y));
+        }
         self.handleDragging = NO;
         self.dragStartLoaded = NO;
         [self layoutHandle];
@@ -2355,8 +2653,21 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
     }
 }
 
+- (void)handleTapped:(UITapGestureRecognizer *)g {
+    // 1.0.1：点短柄呼出/收起。隐形热区（ShowHandle 关）不认点击，只认内扫；
+    // 长按换边/拖动刚结束的 tap 是误触，忽略
+    if (!JBBool(@"Enabled", YES) || !JBBool(@"ShowHandle", YES)) return;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (now - self.lastLongPressAt < 0.4) return;
+    if (now - self.lastHandleDragAt < 0.25) return;
+    JBLog(@"短柄：点按 → %@面板", self.panel.superview ? @"收起" : @"呼出");
+    [self togglePanel];
+}
+
 - (void)handleLongPressed:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
+    self.lastLongPressAt = [NSDate date].timeIntervalSince1970;
+    if (self.panel.superview) return;   // 面板开着时长按不换边
     BOOL wasRight = [self.side isEqualToString:@"right"];
     self.side = wasRight ? @"left" : @"right";
     self.handleCenterX = wasRight ? 0.0 : 1.0;   // 长按仍然一键贴到另一侧
@@ -2422,7 +2733,10 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
     JBPanel *p = [[JBPanel alloc] initWithFrame:CGRectMake(0, 0, b.size.width, b.size.height)];
     p.keyRestore = prev;
     __weak typeof(self) weakSelf = self;
+    __weak JBPanel *weakPanel = p;
     p.onDismiss = ^{
+        // 1.0.1：收起后清 panel 强引用（只清自己这张，别误清新开的）
+        if (weakSelf.panel == weakPanel) weakSelf.panel = nil;
         weakSelf.window.windowLevel = UIWindowLevelStatusBar + 3;   // 还原窗口层级（短柄要压在状态栏上）
         [weakSelf jbRestoreHandleNow];                   // 面板自己收完也让短柄马上回来
         [weakSelf jbSyncModal];                          // 关键：把窗口的 modal 状态清掉，否则整屏吞触摸
@@ -2439,16 +2753,22 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
     JBLog(@"面板：构建完成");
     [self.window.rootViewController.view addSubview:p];
     self.panel = p;
-    self.hotView.hidden = YES;           // 面板开着时收起短柄，免得压住卡片边
+    // 1.0.1：短柄不藏（layoutHandle 把它压到面板之上），点短柄可收起面板
+    self.hotView.hidden = NO;
+    [self layoutHandle];
     [self jbSyncBackupBar];
     self.backupBar.hidden = YES;
     self.backupBar.frame = CGRectZero;
     CGRect finalCard = p.card.frame;
     p.card.frame = CGRectOffset(finalCard, 0, 48);
+    __weak JBPanel *weakP = p;
     [UIView animateWithDuration:0.26 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
         p.alpha = 1;
         p.card.frame = finalCard;
-    } completion:nil];
+    } completion:^(BOOL finished) {
+        // 1.0.1：动画结束后再错峰预热，不和呼出动画抢 CPU
+        if (finished) [weakP warmVisibleApps];
+    }];
     [self jbSyncModal];
     JBLog(@"面板：打开");
 }
@@ -2705,14 +3025,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 1.0.0 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 1.0.1 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"1.0.0");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"1.0.1");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

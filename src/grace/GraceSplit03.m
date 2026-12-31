@@ -615,13 +615,18 @@ void gsCloseItemEx(_G573996df *item, BOOL background, BOOL saveShot) {
     if (item.splitRole != 0) {
         gsTeardownSplit(!gsSplitGestureArmed);
     }
-    [gsItemsByBundle removeObjectForKey:item.bundleId];
+    // 1.0.1：bundleId 为 nil 时 removeObjectForKey: 会抛异常，先守卫。
+    if (item.bundleId) {
+        [gsItemsByBundle removeObjectForKey:item.bundleId];
+    }
     NSString *identifier = [item.scene identifier];
     if (identifier) {
         [gsSceneOrientations removeObjectForKey:identifier];
         [gsSceneSettingsValues removeObjectForKey:identifier];
     }
-    gsRecordFloatPid(item.bundleId, 0);
+    if (item.bundleId) {
+        gsRecordFloatPid(item.bundleId, 0);
+    }
     if ([item.underLock respondsToSelector:@selector(invalidate)]) {
         [item.underLock invalidate];
     }

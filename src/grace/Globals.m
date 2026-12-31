@@ -102,6 +102,7 @@ UIView * gsKeyboardRoot;
 double gsSplitKeyboardDismissedAt;
 double gsKeyboardLayoutAt;
 BOOL gsBannerHookInstalled;
+BOOL gsPreferencesLoaded;
 IMP gsOrigBannerExecute;
 UIWindow * gsToastWindow;
 UIWindow * gsAlertWindow;

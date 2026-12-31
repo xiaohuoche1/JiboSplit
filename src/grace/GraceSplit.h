@@ -333,6 +333,9 @@ void gsPrewarmApp(NSString *bundleId);
 void gsSaveAppShot(NSString *bundleId, UIImage *shot);
 void gsShowLaunchCover(NSString *bundleId);
 void gsHideLaunchCover(NSString *bundleId);
+// 1.0.1 秒开观感：提前把盖布截图读盘+解码好缓存（上限约 8 张），
+// 点全屏时 gsShowLaunchCover 直接取缓存当帧铺满，不等解码
+void gsPreloadCover(NSString *bundleId);
 void gsCloseItem(_G573996df *item, BOOL background);
 void gsCloseItemEx(_G573996df *item, BOOL background, BOOL saveShot);
 void gsCloseItemForBundle(NSString *bundleId);
@@ -436,6 +439,9 @@ BOOL gsInMultitasking(id self, SEL _cmd, NSInteger location, CGPoint translation
 void gsInstallKeyboardObservers(void);
 void gsInstallScrollViewHook(id scrollView);
 void gsInstallSwitcherHooks(void);
+// 1.0.1：引擎 hook 对外入口，面板 boot 时调一次即可（内部 dispatch_once + 切主线程）。
+// 只装书签 hook + gsInstallHooks 那批；键盘宿主 hooks 与本地服务器继续停用。
+void gsInstallEngineHooks(void);
 void gsInvalidateSceneView(UIView *view);
 CGPoint gsInverseTransformPoint(NSString *bundleId, CGPoint point);
 NSString *gsIsIconVisibleSelectorName(void);
@@ -483,6 +489,9 @@ void gsLayoutSplitTick(void);
 void gsLayoutSplitWindows(void);
 NSString *gsLayoutStateDescription(id layoutState);
 UIColor *gsLightenedColor(UIColor *color);
+// 引擎内部偏好：读的是 com.zer0.gracesplit 域（参考实现遗留的内部域）。
+// 季伯分屏设置页写的是 com.jiboteng.split，从不写这个域，所以这里的参数实际都走代码里的默认值；
+// 不要指望在设置页改了能影响引擎，要调引擎参数得改 gsLoadPreferences 里的默认值。
 void gsLoadPreferences(void);
 NSString *gsLockScreenManagerClassName(void);
 void gsLogNaNLayer(NSString *message, CALayer *layer);
@@ -884,6 +893,7 @@ extern UIView * gsKeyboardRoot;
 extern double gsSplitKeyboardDismissedAt;
 extern double gsKeyboardLayoutAt;
 extern BOOL gsBannerHookInstalled;
+extern BOOL gsPreferencesLoaded;
 extern IMP gsOrigBannerExecute;
 extern UIWindow * gsToastWindow;
 extern UIWindow * gsAlertWindow;

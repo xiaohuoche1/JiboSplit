@@ -31,8 +31,16 @@ static NSString *gsObfuscatedString(const unsigned char *cipher, NSUInteger leng
 }
 
 static BOOL gsInstallHook(Class cls, SEL selector, IMP replacement, IMP *original) {
+    if (!cls || !selector || !replacement) {
+        return NO;
+    }
+    // 1.0.1 防重入：orig 已保存说明这个 hook 装过了，绝不再换一次 IMP，
+    // 否则 previous 会是自己的 hook，orig 指向自己 → 触发即无限递归崩 SpringBoard。
+    if (original && *original) {
+        return NO;
+    }
     Method method = class_getInstanceMethod(cls, selector);
-    if (!method) {
+    if (!method || method_getImplementation(method) == replacement) {
         return NO;
     }
     IMP previous = method_setImplementation(method, replacement);
@@ -56,8 +64,14 @@ static BOOL gsBookmarkLaunch(id self, SEL _cmd, id icon, id location, id context
 static void gsInstallHooks(IMP original);
 static void gsRecordMainThread(void);
 
-// [整合] 停用参考实现的自安装入口，只保留引擎函数，避免加载期与他自己的手势/侧栏抢入口
-__attribute__((unused)) static void gsHookConstructor(void) {
+// 1.0.1：不再是停用的自安装入口，改由 gsInstallEngineHooks() 在面板就绪后主动调用一次。
+static void gsHookConstructor(void) {
+    // 入口先置「已尝试」标记：任何路径重复调用都直接返回，书签 hook 不会被装第二遍。
+    static BOOL gsHookConstructorAttempted = NO;
+    if (gsHookConstructorAttempted) {
+        return;
+    }
+    gsHookConstructorAttempted = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
         gsRecordMainThread();
     });
@@ -72,11 +86,38 @@ __attribute__((unused)) static void gsHookConstructor(void) {
     SEL selector = NSSelectorFromString(selectorName);
     Method method = class_getInstanceMethod(cls, selector);
     IMP original = NULL;
-    if (method) {
+    // orig 已设置 / IMP 已是自己的 hook 时不再换，防止 orig 指向自己递归。
+    if (method && !gsOrigBookmarkLaunch &&
+        method_getImplementation(method) != (IMP)gsBookmarkLaunch) {
         original = method_setImplementation(method, (IMP)gsBookmarkLaunch);
         gsOrigBookmarkLaunch = original;
     }
     gsInstallHooks(original);
+}
+
+// 1.0.1 对外入口：面板 boot 时调用。只执行一次、切到主线程，
+// 依次：加载引擎偏好（若还没加载）→ 记录主线程 → 装书签 hook → gsInstallHooks。
+// 注意：键盘宿主 hooks（gsInstallKeyboardHostHooks 等）和本地服务器继续停用，不在这里装，
+// 避免与面板自己的手势/入口抢，也避免无谓的常驻监听。
+void gsInstallEngineHooks(void) {
+    static dispatch_once_t gsEngineHooksOnce;
+    dispatch_once(&gsEngineHooksOnce, ^{
+        void (^work)(void) = ^{
+            if (![[[NSBundle mainBundle] bundleIdentifier] isEqualToString:@"com.apple.springboard"]) {
+                return;
+            }
+            if (!gsPreferencesLoaded) {
+                gsLoadPreferences();
+            }
+            gsRecordMainThread();
+            gsHookConstructor();
+        };
+        if ([NSThread isMainThread]) {
+            work();
+        } else {
+            dispatch_async(dispatch_get_main_queue(), work);
+        }
+    });
 }
 
 static void gsRecordMainThread(void) {
@@ -109,9 +150,14 @@ static BOOL gsBookmarkLaunch(id self, SEL _cmd, id icon, id location, id context
 }
 
 static void gsInstallHooks(IMP bookmarkOriginal) {
-    if (gsBannerHookInstalled) {
+    // 1.0.1 防重入：入口先置「已尝试」标记再做任何事。
+    // 旧版拿 gsBannerHookInstalled 当守卫，但它只在横幅方法存在时才置位；
+    // 横幅方法对不上时每次调用都会重装前面所有 hook，orig 被覆盖成自己的 hook → 递归崩溃。
+    static BOOL gsInstallHooksAttempted = NO;
+    if (gsInstallHooksAttempted) {
         return;
     }
+    gsInstallHooksAttempted = YES;
     Class cls = NSClassFromString(gsSwitcherClassName());
     static const unsigned char cipherA[] = {0x86, 0x5d, 0xeb, 0xb7, 0x58, 0xee, 0xb3, 0x6e, 0xe4, 0xb1, 0x42, 0xee, 0x97, 0x45, 0x0b, 0xa0, 0x46, 0x13, 0x96, 0x4c, 0x1a, 0xb7, 0x77, 0x1d, 0xbf, 0x61, 0x1e, 0xa3, 0x51, 0x0f, 0xbd, 0x41, 0x43};
     gsInstallHook(cls, NSSelectorFromString(gsObfuscatedString(cipherA, 0x21, 'U', -0x27)), (IMP)gsShouldBeginBottomEdgePan, &gsOrigShouldBeginBottomEdgePan);
@@ -126,10 +172,18 @@ static void gsInstallHooks(IMP bookmarkOriginal) {
     static const unsigned char cipherE[] = {0x3a, 0xc9, 0xb5, 0x5b, 0x24, 0xe0, 0xb3, 0x6b, 0x49, 0x19, 0xc0, 0x85, 0x40, 0x0a, 0xf8, 0x9c, 0x7a, 0x22, 0xc7, 0xa9, 0x62, 0x5d, 0x03, 0xdb, 0x82, 0x46, 0x59, 0xea, 0xab, 0x75, 0x21, 0xf9, 0xa9, 0x61, 0x4f, 0x1f, 0xde, 0x82, 0x1d};
     Method multitasking = class_getInstanceMethod(multitaskingClass, NSSelectorFromString(gsObfuscatedString(cipherE, 0x27, ';', 0x65)));
     if (began && changed && ended && multitasking) {
-        gsOrigSwitcherPanBegan = method_setImplementation(began, (IMP)gsSwitcherPanBegan);
-        gsOrigSwitcherPanChanged = method_setImplementation(changed, (IMP)gsSwitcherPanChanged);
-        gsOrigSwitcherPanEnded = method_setImplementation(ended, (IMP)gsSwitcherPanEnded);
-        gsOrigInMultitasking = method_setImplementation(multitasking, (IMP)gsInMultitasking);
+        if (!gsOrigSwitcherPanBegan && method_getImplementation(began) != (IMP)gsSwitcherPanBegan) {
+            gsOrigSwitcherPanBegan = method_setImplementation(began, (IMP)gsSwitcherPanBegan);
+        }
+        if (!gsOrigSwitcherPanChanged && method_getImplementation(changed) != (IMP)gsSwitcherPanChanged) {
+            gsOrigSwitcherPanChanged = method_setImplementation(changed, (IMP)gsSwitcherPanChanged);
+        }
+        if (!gsOrigSwitcherPanEnded && method_getImplementation(ended) != (IMP)gsSwitcherPanEnded) {
+            gsOrigSwitcherPanEnded = method_setImplementation(ended, (IMP)gsSwitcherPanEnded);
+        }
+        if (!gsOrigInMultitasking && method_getImplementation(multitasking) != (IMP)gsInMultitasking) {
+            gsOrigInMultitasking = method_setImplementation(multitasking, (IMP)gsInMultitasking);
+        }
         cls = NSClassFromString(gsHomeGestureClassName());
         static const unsigned char cipherF[] = {0xf9, 0x6f, 0xf1, 0x78, 0xf2, 0x96, 0x1e, 0x94, 0x3b, 0x93, 0x23, 0xb1, 0x69, 0xf3, 0x6d, 0xe9, 0x73, 0xe3, 0x70, 0x3c, 0x97, 0x1a, 0x94, 0x22, 0xbc, 0x20, 0xf9, 0x5d, 0xce, 0x76, 0xf1, 0x7b, 0xee, 0xb8, 0x02, 0x8e, 0x0c, 0xad, 0x6a, 0xa1, 0x57, 0xdb, 0x4d, 0xcf, 0x5e, 0xf4, 0x7b, 0x0b, 0x9f, 0x03, 0x85, 0x2f, 0xbb, 0x26, 0xae, 0x0d};
         gsInstallHook(cls, NSSelectorFromString(gsObfuscatedString(cipherF, 0x38, 'w', 0xa6)), (IMP)gsEventGestureResponse, &gsOrigEventGestureEndResponse);
@@ -188,10 +242,12 @@ static void gsInstallHooks(IMP bookmarkOriginal) {
     Method setTitleItems = class_getInstanceMethod(cls, @selector(setTitleItems:));
     static const unsigned char cipherI[] = {0xa1, 0x74, 0x24, 0xdb, 0xa7, 0x79, 0x20, 0xee, 0x83, 0x7d, 0x2d, 0xea, 0xb5, 0x3f, 0x25, 0xed, 0xab, 0x6c, 0x21, 0x0b, 0xdb, 0x99, 0x06};
     Method setTitleItemsAnimated = class_getInstanceMethod(cls, NSSelectorFromString(gsObfuscatedString(cipherI, 0x17, '?', -0x2e)));
-    if (setTitleItems) {
+    if (setTitleItems && !gsOrigSetTitleItems &&
+        method_getImplementation(setTitleItems) != (IMP)gsSetTitleItemsHook) {
         gsOrigSetTitleItems = method_setImplementation(setTitleItems, (IMP)gsSetTitleItemsHook);
     }
-    if (setTitleItemsAnimated) {
+    if (setTitleItemsAnimated && !gsOrigSetTitleItemsAnimated &&
+        method_getImplementation(setTitleItemsAnimated) != (IMP)gsSetTitleItemsAnimatedHook) {
         gsOrigSetTitleItemsAnimated = method_setImplementation(setTitleItemsAnimated, (IMP)gsSetTitleItemsAnimatedHook);
     }
     if (!gsSwitcherHooksInstalled) {
@@ -209,7 +265,9 @@ static void gsInstallHooks(IMP bookmarkOriginal) {
         cls = NSClassFromString(gsObfuscatedString(cipherM, 0x33, -0x19, 0xb9));
         static const unsigned char cipherN[] = {0x7f, 0xb8, 0x1e, 0x4e, 0xb9, 0x1b, 0x46, 0x8c, 0x1c, 0x47, 0x8c, 0x0b, 0x41, 0xae, 0x1e, 0x46, 0xa2, 0x0e, 0x4b, 0xb3, 0x28, 0x48, 0x93, 0x1e, 0x5c, 0xba, 0x08, 0x48, 0xa0, 0x16, 0x44, 0xb2, 0xd3, 0x48, 0xb3, 0xef, 0x49, 0x92, 0xec, 0x59, 0xb1, 0xf7, 0x57, 0xe3, 0xf7, 0x4c, 0xbf, 0xeb, 0x55, 0x93, 0xe7, 0x5f, 0xb8, 0xeb, 0x57, 0xe7, 0xff, 0x5a, 0xaa, 0xe1, 0x60, 0xad, 0xeb, 0x5b, 0x93, 0xe2, 0x42, 0x88, 0xe3, 0x59, 0xa1, 0xe2, 0x56, 0x97, 0xeb, 0x41, 0x90, 0xb5};
         Method breadcrumb = class_getClassMethod(cls, NSSelectorFromString(gsObfuscatedString(cipherN, 0x4e, -0x55, 0x20)));
-        if (breadcrumb && method_getTypeEncoding(breadcrumb)[0] == 'B') {
+        if (breadcrumb && !gsOrigShouldAddBreadcrumb &&
+            method_getImplementation(breadcrumb) != (IMP)gsShouldAddBreadcrumbHook &&
+            method_getTypeEncoding(breadcrumb)[0] == 'B') {
             gsOrigShouldAddBreadcrumb = method_setImplementation(breadcrumb, (IMP)gsShouldAddBreadcrumbHook);
         }
         static const unsigned char cipherO[] = {0xf0, 0xac, 0x70, 0xe7, 0xa0, 0x74, 0x28, 0xdf, 0x9f, 0x23, 0xfd};
@@ -229,9 +287,10 @@ static void gsInstallHooks(IMP bookmarkOriginal) {
     cls = NSClassFromString(gsObfuscatedString(cipherP, 0x1f, -0x2f, 0x80));
     static const unsigned char cipherQ[] = {0x4f, 0x3d, 0xf7, 0xdd, 0x83, 0x7f, 0x24, 0x19, 0xdd, 0xb3, 0x64, 0x52, 0x3f, 0xfb, 0xbe, 0x75, 0x54, 0x11, 0xe7, 0x94, 0x87, 0x43, 0x24, 0xed, 0xd7, 0x9e, 0x7e, 0x3e, 0x47, 0xcb, 0xa7, 0x75, 0x22, 0x07, 0xd7, 0xb1, 0x44, 0x55, 0x13, 0xf1, 0xa6, 0x94, 0x11, 0x2b, 0xe4, 0xca, 0x87, 0x70, 0x30, 0xf0, 0xd2, 0x89, 0x70, 0x32, 0x12, 0xda, 0xaa, 0x30, 0x58, 0x03, 0xf0, 0xbe, 0x93, 0x55, 0x15, 0xfb, 0xac, 0x9a, 0x1f};
     Method banner = class_getInstanceMethod(cls, NSSelectorFromString(gsObfuscatedString(cipherQ, 0x45, '1', 0x21)));
-    if (banner) {
-        gsBannerHookInstalled = YES;
+    if (banner && !gsOrigBannerExecute &&
+        method_getImplementation(banner) != (IMP)gsBannerPairHook) {
         gsOrigBannerExecute = method_setImplementation(banner, (IMP)gsBannerPairHook);
+        gsBannerHookInstalled = YES;
     }
     (void)bookmarkOriginal;
 }

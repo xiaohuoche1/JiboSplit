@@ -828,9 +828,9 @@ static void gsSwitcherDidScroll(id self, SEL _cmd, id arg, GSScrollContext *cont
 }
 
 void gsInstallSwitcherHooks(void) {
-    if (gsSwitcherHooksReady) {
-        return;
-    }
+    // 1.0.1 防重入：gsSwitcherHooksReady 只作「已尝试」标记，不再当早退守卫。
+    // 旧版先置 ready 再可能在 scrollViewWillEndDragging 缺失时 return，半安装状态被锁死永不重试。
+    // 现在允许重复调用补装没装上的，每个 hook 单独判 orig/IMP，绝不把 orig 指向自己的 hook。
     gsSwitcherHooksReady = YES;
     Class layerClass = NSClassFromString(gsSwitcherLayerClassName());
     if (layerClass) {
@@ -843,35 +843,43 @@ void gsInstallSwitcherHooks(void) {
     if (!method) {
         return;
     }
-    gsOrigScrollWillEndDragging = method_setImplementation(method, (IMP)gsScrollWillEndDragging);
+    if (!gsOrigScrollWillEndDragging &&
+        method_getImplementation(method) != (IMP)gsScrollWillEndDragging) {
+        gsOrigScrollWillEndDragging = method_setImplementation(method, (IMP)gsScrollWillEndDragging);
+    }
     container = NSClassFromString(gsSwitcherContainerClassName());
     Method layout = class_getInstanceMethod(container, @selector(layoutSubviews));
     Method superLayout = class_getInstanceMethod(class_getSuperclass(container), @selector(layoutSubviews));
-    if (layout == superLayout) {
+    if (layout && method_getImplementation(layout) == (IMP)gsSwitcherLayoutSubviews) {
+        // 已装过（class_addMethod 那条路 orig 为空，靠 IMP 本身判重）
+    } else if (layout == superLayout) {
         class_addMethod(container, @selector(layoutSubviews), (IMP)gsSwitcherLayoutSubviews,
                         method_getTypeEncoding(layout));
-    } else {
+    } else if (layout && !gsOrigSwitcherLayoutSubviews) {
         gsOrigSwitcherLayoutSubviews = method_setImplementation(layout, (IMP)gsSwitcherLayoutSubviews);
     }
     Method shouldBegin = class_getInstanceMethod(container, @selector(gestureRecognizerShouldBegin:));
     if (shouldBegin) {
         Method superShouldBegin = class_getInstanceMethod(class_getSuperclass(container),
                                                           @selector(gestureRecognizerShouldBegin:));
-        if (shouldBegin != superShouldBegin) {
+        if (shouldBegin != superShouldBegin && !gsOrigSwitcherShouldBegin &&
+            method_getImplementation(shouldBegin) != (IMP)gsSwitcherShouldBegin) {
             gsOrigSwitcherShouldBegin = method_setImplementation(shouldBegin, (IMP)gsSwitcherShouldBegin);
         }
     }
     static const uint8_t tapBytes[] = {0x02, 0xda, 0x66, 0x32, 0xd5, 0x6a, 0x3e, 0xe0, 0x64, 0x3d, 0xca, 0x52, 0x30, 0xcb, 0x74, 0x0c, 0xcc, 0x72, 0x6d};
     SEL tapSel = NSSelectorFromString(gsDecodeString(tapBytes, 19, 'U', 0x5d));
     Method tap = class_getInstanceMethod(container, tapSel);
-    if (tap) {
+    if (tap && !gsOrigSwitcherHandleTap &&
+        method_getImplementation(tap) != (IMP)gsSwitcherHandleTap) {
         gsOrigSwitcherHandleTap = method_setImplementation(tap, (IMP)gsSwitcherHandleTap);
     }
     Class controller = NSClassFromString(gsSwitcherControllerClassName());
     static const uint8_t layoutBytes[] = {0x13, 0x03, 0xf3, 0xcc, 0xb7, 0x8e, 0x6a, 0x17, 0x0d, 0xf4, 0xc3, 0xaf, 0x9c, 0x76, 0x7f, 0x2d, 0x19, 0xf2, 0xb1, 0xb2, 0x61, 0x5f, 0x26, 0x32, 0xfb, 0xda, 0xaa, 0x91, 0x45, 0x37, 0x0f, 0xe6, 0xc2, 0xf5};
     SEL layoutSel = NSSelectorFromString(gsDecodeString(layoutBytes, 34, '#', 0x4c));
     Method layoutVisible = class_getInstanceMethod(controller, layoutSel);
-    if (layoutVisible) {
+    if (layoutVisible && !gsOrigSwitcherLayoutVisible &&
+        method_getImplementation(layoutVisible) != (IMP)gsSwitcherLayoutVisible) {
         gsOrigSwitcherLayoutVisible = method_setImplementation(layoutVisible, (IMP)gsSwitcherLayoutVisible);
     }
     controller = NSClassFromString(gsSwitcherControllerClassName());
@@ -879,8 +887,10 @@ void gsInstallSwitcherHooks(void) {
     SEL scrollSel = NSSelectorFromString([NSString stringWithUTF8String:scrollName]);
     memset(scrollName, 0, sizeof(scrollName));
     Method didScroll = class_getInstanceMethod(controller, scrollSel);
-    if (didScroll && strcmp(method_getTypeEncoding(didScroll),
-                            "v64@0:8@16{?=q{CGPoint=dd}{CGPoint=dd}}24") == 0) {
+    if (didScroll && !gsOrigSwitcherDidScroll &&
+        method_getImplementation(didScroll) != (IMP)gsSwitcherDidScroll &&
+        strcmp(method_getTypeEncoding(didScroll),
+               "v64@0:8@16{?=q{CGPoint=dd}{CGPoint=dd}}24") == 0) {
         gsOrigSwitcherDidScroll = method_setImplementation(didScroll, (IMP)gsSwitcherDidScroll);
     }
 }
@@ -973,32 +983,44 @@ void gsOpenFloatWindow(CGPoint spot, NSString *bundleId, void (^done)(NSString *
         finish(nil);
         return;
     }
-    if (!gsSceneHooksInstalled) {
-        static const uint8_t selBytes[] = {0x6a, 0xb1, 0x2c, 0xb9, 0x07, 0x93, 0xb9, 0x79, 0xf3, 0x5e, 0xd2, 0x36, 0xb2, 0x3b, 0x9b, 0x0c, 0x50, 0xe2, 0x7b, 0xcd, 0x4d, 0xa3, 0x04, 0x89, 0x19, 0x92, 0xc9, 0x71, 0xd6, 0x7d, 0xde, 0x3c, 0xa1, 0x0b, 0x81, 0x1b, 0x7a, 0xac};
-        SEL sel = NSSelectorFromString(gsDecodeString(selBytes, 38, -0x73, 0x35));
-        static const uint8_t clsBytes[] = {0x80, 0x9c, 0xa4, 0x95, 0x96, 0x64, 0x51, 0x49, 0x58, 0x46, 0x2d, 0x2d, 0x2e, 0x31, 0x0e, 0x1d, 0xed, 0xeb, 0xd4, 0xc5, 0xc1, 0xdb, 0xa2, 0xb5, 0xa9};
-        Class cls = NSClassFromString(gsDecodeString(clsBytes, 25, 0x0b, -0x2d));
-        Method method = class_getInstanceMethod(cls, sel);
-        if (!method) {
-            finish(@"当前系统版本暂不支持");
-            return;
+    // 1.0.1 防重入：scene / service 两个 hook 分开判、分开重试。
+    // 旧版 service hook 嵌在 scene 块里且先置 gsServiceHooksInstalled=YES，
+    // 方法缺失时半安装被锁死；重复进入时还可能把 orig 覆盖成自己的 hook。
+    if (!gsSceneHooksInstalled || !gsServiceHooksInstalled) {
+        if (!gsSceneHooksInstalled) {
+            static const uint8_t selBytes[] = {0x6a, 0xb1, 0x2c, 0xb9, 0x07, 0x93, 0xb9, 0x79, 0xf3, 0x5e, 0xd2, 0x36, 0xb2, 0x3b, 0x9b, 0x0c, 0x50, 0xe2, 0x7b, 0xcd, 0x4d, 0xa3, 0x04, 0x89, 0x19, 0x92, 0xc9, 0x71, 0xd6, 0x7d, 0xde, 0x3c, 0xa1, 0x0b, 0x81, 0x1b, 0x7a, 0xac};
+            SEL sel = NSSelectorFromString(gsDecodeString(selBytes, 38, -0x73, 0x35));
+            static const uint8_t clsBytes[] = {0x80, 0x9c, 0xa4, 0x95, 0x96, 0x64, 0x51, 0x49, 0x58, 0x46, 0x2d, 0x2d, 0x2e, 0x31, 0x0e, 0x1d, 0xed, 0xeb, 0xd4, 0xc5, 0xc1, 0xdb, 0xa2, 0xb5, 0xa9};
+            Class cls = NSClassFromString(gsDecodeString(clsBytes, 25, 0x0b, -0x2d));
+            Method method = class_getInstanceMethod(cls, sel);
+            if (!method && !gsOrigSceneSettingsUpdate) {
+                finish(@"当前系统版本暂不支持");
+                return;
+            }
+            if (method && !gsOrigSceneSettingsUpdate &&
+                method_getImplementation(method) != (IMP)gsSceneInterceptUpdate) {
+                gsOrigSceneSettingsUpdate = method_setImplementation(method, (IMP)gsSceneInterceptUpdate);
+            }
+            if (!gsSceneOrientations) gsSceneOrientations = [NSMutableDictionary dictionary];
+            if (!gsTouchBundles) gsTouchBundles = [NSMutableSet set];
+            if (!gsTouchPids) gsTouchPids = [NSMutableDictionary dictionary];
+            if (!gsTouchOrientations) gsTouchOrientations = [NSMutableDictionary dictionary];
+            gsSceneHooksInstalled = YES;
         }
-        gsOrigSceneSettingsUpdate = method_setImplementation(method, (IMP)gsSceneInterceptUpdate);
         if (!gsServiceHooksInstalled) {
-            gsServiceHooksInstalled = YES;
             static const uint8_t sel2Bytes[] = {0x8b, 0x74, 0x51, 0x43, 0x29, 0x0c, 0x25, 0xee, 0xd2, 0xc3, 0xa3, 0xbc, 0x91, 0x33, 0x76, 0x52, 0x26, 0x39, 0x1e, 0xe2, 0xd3, 0xc1, 0xa3, 0xb5, 0xb1, 0x75, 0x6a, 0x43, 0x2d, 0x3a, 0x0f, 0xf7, 0xf1, 0xc2, 0xac, 0x85, 0x89, 0x70, 0x63, 0x4e, 0x33, 0x21, 0x50, 0x08, 0xfd, 0xdd, 0xd6, 0x90, 0x87, 0x90, 0x62, 0x4b, 0x59, 0x25, 0x0f, 0x14, 0xfe, 0x9f};
             SEL sel2 = NSSelectorFromString(gsDecodeString(sel2Bytes, 58, 0x15, -8));
             Class cls2 = NSClassFromString(gsSBMainWorkspaceName());
             Method method2 = class_getInstanceMethod(cls2, sel2);
-            if (method2) {
+            if (method2 && !gsOrigSystemServiceHandleOpen &&
+                method_getImplementation(method2) != (IMP)gsSystemServiceHandleOpen) {
                 gsOrigSystemServiceHandleOpen = method_setImplementation(method2, (IMP)gsSystemServiceHandleOpen);
             }
+            // 装上了才置位；方法缺失时留 NO，下次开浮窗重试（orig 守卫保证不重复装）。
+            if (gsOrigSystemServiceHandleOpen) {
+                gsServiceHooksInstalled = YES;
+            }
         }
-        gsSceneOrientations = [NSMutableDictionary dictionary];
-        gsTouchBundles = [NSMutableSet set];
-        gsTouchPids = [NSMutableDictionary dictionary];
-        gsTouchOrientations = [NSMutableDictionary dictionary];
-        gsSceneHooksInstalled = YES;
     }
     if (gsAppIsForeground(bundleId) && !gsSplitLaunchActive) {
         finish(@"这个 App 正开在主屏上，先切到别的 App 再拖出来");

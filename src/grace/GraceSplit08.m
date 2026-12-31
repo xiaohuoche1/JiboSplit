@@ -1007,8 +1007,16 @@ NSString *gsSwitcherLayerClassName(void) {
 }
 
 void gsHookMethod(Class cls, SEL sel, IMP imp, IMP *original) {
+    if (!cls || !sel || !imp) {
+        return;
+    }
+    // 1.0.1 防重入：orig 已保存、或 IMP 已是自己的 hook（class_addMethod 那条路 orig 为空，靠这个判）
+    // 时绝不再装，否则 orig 会被覆盖成自己的 hook 导致递归。
+    if (original && *original) {
+        return;
+    }
     Method method = class_getInstanceMethod(cls, sel);
-    if (!method) {
+    if (!method || method_getImplementation(method) == imp) {
         return;
     }
     if (method == class_getInstanceMethod(class_getSuperclass(cls), sel)) {
