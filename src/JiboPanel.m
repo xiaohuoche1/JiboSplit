@@ -24,7 +24,7 @@ void gsInstallEngineHooks(void);   // 1.0.1：引擎手势（实验）入口，�
 
 // 版本号由 Makefile 从 control 注入，升版只改 control 一处，外面提示/日志/桌面侧报告自动跟上
 #ifndef JB_PACKAGE_VERSION
-#define JB_PACKAGE_VERSION "1.0.6"
+#define JB_PACKAGE_VERSION "1.0.7"
 #endif
 #define JBVersionString @JB_PACKAGE_VERSION
 
@@ -367,7 +367,12 @@ static NSArray *JBLoadApps(void) {
     // 0.8.35：iPhone 全宽；iPad / 大屏（含横屏）限制最大宽度居中，比例才不会拉变形
     CGFloat maxCardW = screenW > 700 ? 560.0 : screenW - 20.0;
     CGFloat w = maxCardW;
-    CGFloat h = screenH * (screenW > 700 ? 0.66 : 0.76);
+    CGFloat cardRatio = (screenW > 700 ? 0.66 : 0.76);
+    // 1.0.7：面板整体下移 1 厘米（13 Pro Max 上 3x/458ppi，1cm≈60pt）。
+    // 底边仍贴屏幕下沿，所以做法是把高度减掉这一厘米，顶边随之下移，
+    // 卡片里的内容整体跟着往下走，底部那句提示不会被推出屏幕。
+    CGFloat shiftDown = 60.0;
+    CGFloat h = screenH * cardRatio - shiftDown;
     CGFloat cardX = round((screenW - w) * 0.5);
     UIView *card = [[UIView alloc] initWithFrame:CGRectMake(cardX, screenH - h, w, h)];
     card.backgroundColor = JBColorBg;
