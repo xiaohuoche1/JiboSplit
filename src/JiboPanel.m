@@ -24,7 +24,7 @@ void gsInstallEngineHooks(void);   // 1.0.1：引擎手势（实验）入口，�
 
 // 版本号由 Makefile 从 control 注入，升版只改 control 一处，外面提示/日志/桌面侧报告自动跟上
 #ifndef JB_PACKAGE_VERSION
-#define JB_PACKAGE_VERSION "1.0.4"
+#define JB_PACKAGE_VERSION "1.0.5"
 #endif
 #define JBVersionString @JB_PACKAGE_VERSION
 
@@ -293,6 +293,7 @@ static NSArray *JBLoadApps(void) {
                            font:(UIFont *)font
                          height:(CGFloat)height;
 - (void)buildSplitWith:(NSString *)first and:(NSString *)second;
+- (void)jbLaunchSplitPartner:(NSString *)bid label:(NSString *)label completion:(void (^)(NSString *error))completion;
 - (void)finishSplitWith:(NSString *)first and:(NSString *)second startedAt:(CFTimeInterval)t0;
 @property (nonatomic, copy) void (^onDismiss)(void);
 - (void)dismissImmediately;   // 1.0.1：全屏打开时无动画立即消失
@@ -1148,11 +1149,15 @@ static void JBWatchCover(NSString *bid, int left) {
 // 0.8.37：换 App 前先把上一个「托管全屏」收掉。否则它那扇窗（层 999）会一直压在
 // 新打开的 App 上面，看着就像整屏冻住了、切不出去。
 static void JBExitFullscreenIfOther(NSString *bid) {
-    NSString *fb = gsFullscreenBundle;
-    if (!fb.length) return;
-    if (bid.length && [fb isEqualToString:bid]) return;
-    JBLog(@"切到 %@：先收掉全屏 %@", bid.length ? bid : @"(无)", fb);
-    gsCloseItemForBundle(fb);
+    @try {
+        NSString *fb = gsFullscreenBundle;
+        if (!fb.length) return;
+        if (bid.length && [fb isEqualToString:bid]) return;
+        JBLog(@"切到 %@：先收掉全屏 %@", bid.length ? bid : @"(无)", fb);
+        gsCloseItemForBundle(fb);
+    } @catch (NSException *e) {
+        JBLog(@"JBExitFullscreenIfOther 异常 %@：%@", e.name, e.reason);
+    }
 }
 
 static void JBOpenFullscreen(NSString *bid) {
@@ -1293,32 +1298,55 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
     }
 }
 
-// 0.8.22：分屏起窗改成两半并行。以前是先等 A 的场景就绪、再开始拉 B，
-// 冷启动时就是 A 的 1~2 秒 + B 的 1~2 秒；并行之后总耗时≈慢的那一个。
-// 另外失败会重试一轮（常见失败是「该 App 正在主屏前台」或场景 7.5 秒没起来）。
+// 15.4.1：单独浮窗正常、只有上下分屏崩。分屏与浮窗的区别就是以前用
+// dispatch_group 同时并行给两个 App 建 scene handle，15.4.1 上并发创建撞车
+// 抛未捕获异常带走桌面（16.5 没事）。改串行：上半回调回来再起下半，
+// 两个都回来再 finishSplitWith；重试轮同样串行。慢一点但稳。
+// 单个起窗 8 秒没回调按失败继续，超时后迟到回调忽略，防串行永久卡住。
+- (void)jbLaunchSplitPartner:(NSString *)bid label:(NSString *)label
+                  completion:(void (^)(NSString *error))completion {
+    __block BOOL done = NO;
+    void (^finish)(NSString *) = ^(NSString *error) {
+        if (done) {
+            JBLog(@"上下分屏[%@] %@ 迟到回调忽略（已超时/已完成）", label, bid);
+            return;
+        }
+        done = YES;
+        if (completion) completion(error);
+    };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!done) {
+            JBLog(@"上下分屏[%@] %@ 起窗超时（8 秒无回调），按失败继续", label, bid);
+            finish(@"起窗超时，请再试一次");
+        }
+    });
+    @try {
+        gsLaunchSplitPartner(bid, ^(NSString *error) {
+            JBLog(@"上下分屏[%@] %@ 起窗%@", label, bid,
+                  error.length ? error : @"完成");
+            finish(error);
+        });
+    } @catch (NSException *e) {
+        JBLog(@"上下分屏[%@] %@ 起窗异常 %@：%@", label, bid, e.name, e.reason);
+        finish(@"浮窗打开异常，详情看日志");
+    }
+}
+
 - (void)buildSplitWith:(NSString *)first and:(NSString *)second {
     if (!first.length || !second.length) return;
-    JBLog(@"上下分屏[生成] 开始起窗 %@ + %@（iOS %@）", first, second,
+    JBLog(@"上下分屏[生成] 开始起窗（串行） %@ + %@（iOS %@）", first, second,
           [[UIDevice currentDevice] systemVersion]);
     JBExitFullscreenIfOther(first);
     CFTimeInterval t0 = CACurrentMediaTime();
-    __block NSString *errA = nil;
-    __block NSString *errB = nil;
-    dispatch_group_t group = dispatch_group_create();
-    dispatch_group_enter(group);
-    gsLaunchSplitPartner(first, ^(NSString *error) {
-        errA = error;
-        JBLog(@"上下分屏[生成] 上半 %@ 起窗%@", first, error.length ? error : @"完成");
-        dispatch_group_leave(group);
-    });
-    dispatch_group_enter(group);
-    gsLaunchSplitPartner(second, ^(NSString *error) {
-        errB = error;
-        JBLog(@"上下分屏[生成] 下半 %@ 起窗%@", second, error.length ? error : @"完成");
-        dispatch_group_leave(group);
-    });
-    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
-        if (errA.length || errB.length) {
+    JBLog(@"上下分屏[生成] 串行起上半 %@", first);
+    [self jbLaunchSplitPartner:first label:@"生成·上半" completion:^(NSString *errA) {
+        JBLog(@"上下分屏[生成] 串行起下半 %@", second);
+        [self jbLaunchSplitPartner:second label:@"生成·下半" completion:^(NSString *errB) {
+            if (!errA.length && !errB.length) {
+                [self finishSplitWith:first and:second startedAt:t0];
+                return;
+            }
             JBLog(@"分屏起窗失败：%@ / %@（用时 %.0fms）", errA ?: @"ok", errB ?: @"ok",
                   (CACurrentMediaTime() - t0) * 1000.0);
             NSString *msg = errA.length ? errA : errB;
@@ -1326,30 +1354,25 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
                 gsShowToast(@"切一下 App 再试，正在重试…", 0, 1);
                 gsScheduleHomePress();
             }
-            // 重试一轮（只重试失败那一半，成功的直接复用窗口）
+            // 重试一轮，同样串行（成功的直接复用窗口）
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
-                __block NSString *e2A = nil;
-                __block NSString *e2B = nil;
-                dispatch_group_t g2 = dispatch_group_create();
-                dispatch_group_enter(g2);
-                gsLaunchSplitPartner(first, ^(NSString *e) { e2A = e; dispatch_group_leave(g2); });
-                dispatch_group_enter(g2);
-                gsLaunchSplitPartner(second, ^(NSString *e) { e2B = e; dispatch_group_leave(g2); });
-                dispatch_group_notify(g2, dispatch_get_main_queue(), ^{
-                    NSString *m2 = e2A.length ? e2A : e2B;
-                    if (m2.length) {
-                        JBLog(@"分屏重试仍失败：%@", m2);
-                        gsShowToast(m2, 0, 2);
-                        return;
-                    }
-                    [self finishSplitWith:first and:second startedAt:t0];
-                });
+                JBLog(@"上下分屏[重试] 串行起上半 %@", first);
+                [self jbLaunchSplitPartner:first label:@"重试·上半" completion:^(NSString *e2A) {
+                    JBLog(@"上下分屏[重试] 串行起下半 %@", second);
+                    [self jbLaunchSplitPartner:second label:@"重试·下半" completion:^(NSString *e2B) {
+                        NSString *m2 = e2A.length ? e2A : e2B;
+                        if (m2.length) {
+                            JBLog(@"分屏重试仍失败：%@", m2);
+                            gsShowToast(m2, 0, 2);
+                            return;
+                        }
+                        [self finishSplitWith:first and:second startedAt:t0];
+                    }];
+                }];
             });
-            return;
-        }
-        [self finishSplitWith:first and:second startedAt:t0];
-    });
+        }];
+    }];
 }
 
 - (void)finishSplitWith:(NSString *)first and:(NSString *)second startedAt:(CFTimeInterval)t0 {

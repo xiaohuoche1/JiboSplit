@@ -934,14 +934,29 @@ void gsRestoreFloatWindow(NSString *bundleId, BOOL arg) {
 }
 
 BOOL gsAppIsForeground(NSString *bundleId) {
-    id manager = gsSceneManager();
-    id state = [manager currentLayoutState];
-    return gsStringContainsWord(state, bundleId);
+    @try {
+        id manager = gsSceneManager();
+        if (![manager respondsToSelector:@selector(currentLayoutState)]) {
+            gsLog(@"起浮窗[守卫] sceneManager %@ 无 currentLayoutState（iOS %@）",
+                  NSStringFromClass([manager class]), [[UIDevice currentDevice] systemVersion]);
+            return NO;
+        }
+        id state = [manager currentLayoutState];
+        return gsStringContainsWord(state, bundleId);
+    } @catch (NSException *e) {
+        gsLog(@"起浮窗[异常] gsAppIsForeground %@：%@", e.name, e.reason);
+        return NO;
+    }
 }
 
 id gsSceneManager(void) {
     static const uint8_t bytes[] = {0x5a, 0xb4, 0xb0, 0xb3, 0xd8, 0xc4, 0xf2, 0xc9, 0x10, 0x30, 0x2a, 0x5f, 0x40, 0x60, 0xbc, 0x83, 0xb6, 0xb4, 0xd7, 0xc9, 0xe3, 0x1b, 0x13, 0x3b, 0x33};
     Class cls = NSClassFromString(gsDecodeString(bytes, 25, -0x13, 9));
+    if (![cls respondsToSelector:@selector(mainDisplaySceneManager)]) {
+        gsLog(@"起浮窗[守卫] sceneManager 类 %@ 缺失或无 mainDisplaySceneManager（iOS %@）",
+              cls ? NSStringFromClass(cls) : @"(nil)", [[UIDevice currentDevice] systemVersion]);
+        return nil;
+    }
     return [cls mainDisplaySceneManager];
 }
 
@@ -956,9 +971,16 @@ NSString *gsSceneHandleRequestClassName(void) {
 }
 
 void gsOpenFloatWindow(CGPoint spot, NSString *bundleId, void (^done)(NSString *error)) {
+    gsLog(@"起浮窗[1/6] 进入 %@（iOS %@）", bundleId, [[UIDevice currentDevice] systemVersion]);
+    __block BOOL finished = NO;
     void (^finish)(NSString *) = ^(NSString *error) {
+        if (finished) return;
+        finished = YES;
+        gsLog(@"起浮窗[6/6] %@ %@", bundleId, error.length ? error : @"完成");
         if (done) {
-            done(error);
+            @try { done(error); } @catch (NSException *e) {
+                gsLog(@"起浮窗[异常] done 回调 %@：%@", e.name, e.reason);
+            }
         }
     };
     if (!bundleId.length) {
@@ -970,6 +992,7 @@ void gsOpenFloatWindow(CGPoint spot, NSString *bundleId, void (^done)(NSString *
     }
     _G573996df *item = gsItemsByBundle[bundleId];
     if (item) {
+      @try {
         if (item.window) {
             GSWindowLayout geom = gsWindowGeom(item.window);
             item.spot = CGPointMake(spot.x / geom.fields[0], spot.y / geom.fields[1]);
@@ -980,12 +1003,18 @@ void gsOpenFloatWindow(CGPoint spot, NSString *bundleId, void (^done)(NSString *
             }
             gsRaiseItem(item);
         }
+      } @catch (NSException *e) {
+        gsLog(@"起浮窗[异常] 复用已有浮窗 %@ %@：%@", bundleId, e.name, e.reason);
+        finish(@"浮窗打开异常，详情看日志");
+        return;
+      }
         finish(nil);
         return;
     }
     // 1.0.1 防重入：scene / service 两个 hook 分开判、分开重试。
     // 旧版 service hook 嵌在 scene 块里且先置 gsServiceHooksInstalled=YES，
     // 方法缺失时半安装被锁死；重复进入时还可能把 orig 覆盖成自己的 hook。
+  @try {
     if (!gsSceneHooksInstalled || !gsServiceHooksInstalled) {
         if (!gsSceneHooksInstalled) {
             static const uint8_t selBytes[] = {0x6a, 0xb1, 0x2c, 0xb9, 0x07, 0x93, 0xb9, 0x79, 0xf3, 0x5e, 0xd2, 0x36, 0xb2, 0x3b, 0x9b, 0x0c, 0x50, 0xe2, 0x7b, 0xcd, 0x4d, 0xa3, 0x04, 0x89, 0x19, 0x92, 0xc9, 0x71, 0xd6, 0x7d, 0xde, 0x3c, 0xa1, 0x0b, 0x81, 0x1b, 0x7a, 0xac};
@@ -1022,30 +1051,74 @@ void gsOpenFloatWindow(CGPoint spot, NSString *bundleId, void (^done)(NSString *
             }
         }
     }
+  } @catch (NSException *e) {
+    gsLog(@"起浮窗[异常] 安装 scene/service hook %@：%@", e.name, e.reason);
+    finish(@"当前系统版本暂不支持浮窗");
+    return;
+  }
+    gsLog(@"起浮窗[2/6] hook 就绪，取 app/scene %@", bundleId);
     if (gsAppIsForeground(bundleId) && !gsSplitLaunchActive) {
         finish(@"这个 App 正开在主屏上，先切到别的 App 再拖出来");
         return;
     }
-    id manager = gsSceneManager();
+    id manager = nil;
+    id app = nil;
+    id handle = nil;
+  @try {
+    manager = gsSceneManager();
     Class controllerClass = NSClassFromString(gsApplicationControllerClassName());
-    id app = [[controllerClass sharedInstance] applicationWithBundleIdentifier:bundleId];
+    id controller = [controllerClass respondsToSelector:@selector(sharedInstance)]
+        ? [controllerClass sharedInstance] : nil;
+    if (![controller respondsToSelector:@selector(applicationWithBundleIdentifier:)]) {
+        gsLog(@"起浮窗[守卫] appController %@ 无 applicationWithBundleIdentifier:（iOS %@）",
+              controller ? NSStringFromClass([controller class]) : @"(nil)",
+              [[UIDevice currentDevice] systemVersion]);
+        finish(@"当前系统版本暂不支持浮窗");
+        return;
+    }
+    app = [controller applicationWithBundleIdentifier:bundleId];
     if (!app) {
         finish(@"找不到这个 App");
         return;
     }
+    gsLog(@"起浮窗[3/6] 拿到 app %@（%@），sceneManager=%@", bundleId,
+          NSStringFromClass([app class]),
+          manager ? NSStringFromClass([manager class]) : @"(nil)");
+    if (![manager respondsToSelector:@selector(sceneIdentityForApplication:)] ||
+        ![manager respondsToSelector:@selector(existingSceneHandleForSceneIdentity:)]) {
+        gsLog(@"起浮窗[守卫] sceneManager 无 sceneIdentity/existingSceneHandle 接口（iOS %@）",
+              [[UIDevice currentDevice] systemVersion]);
+        finish(@"当前系统版本暂不支持浮窗");
+        return;
+    }
     id identity = [manager sceneIdentityForApplication:app];
-    id handle = [manager existingSceneHandleForSceneIdentity:identity];
+    handle = identity ? [manager existingSceneHandleForSceneIdentity:identity] : nil;
     if (!handle) {
         Class requestClass = NSClassFromString(gsSceneHandleRequestClassName());
+        if (![requestClass respondsToSelector:@selector(defaultRequestForApplication:sceneIdentity:displayIdentity:)] ||
+            ![manager respondsToSelector:@selector(displayIdentity)] ||
+            ![manager respondsToSelector:@selector(fetchOrCreateApplicationSceneHandleForRequest:)]) {
+            gsLog(@"起浮窗[守卫] sceneHandleRequest %@ 或 manager 创建 handle 接口缺失（iOS %@）",
+                  requestClass ? NSStringFromClass(requestClass) : @"(nil)",
+                  [[UIDevice currentDevice] systemVersion]);
+            finish(@"当前系统版本暂不支持浮窗");
+            return;
+        }
         id request = [requestClass defaultRequestForApplication:app
                                                   sceneIdentity:identity
                                                 displayIdentity:[manager displayIdentity]];
-        handle = [manager fetchOrCreateApplicationSceneHandleForRequest:request];
+        handle = request ? [manager fetchOrCreateApplicationSceneHandleForRequest:request] : nil;
         if (!handle) {
             finish(@"这个 App 暂时打不开，请稍后再试");
             return;
         }
     }
+  } @catch (NSException *e) {
+    gsLog(@"起浮窗[异常] 取 app/scene/handle %@ %@：%@", bundleId, e.name, e.reason);
+    finish(@"浮窗打开异常，详情看日志");
+    return;
+  }
+    gsLog(@"起浮窗[4/6] 拿到 handle %@（%@）", bundleId, NSStringFromClass([handle class]));
     if (![handle respondsToSelector:@selector(newSceneViewWithReferenceSize:contentOrientation:containerOrientation:hostRequester:)] &&
         ![handle respondsToSelector:@selector(newSceneViewWithReferenceSize:orientation:hostRequester:)]) {
         finish(@"这个系统版本暂不支持浮窗");
@@ -1056,30 +1129,66 @@ void gsOpenFloatWindow(CGPoint spot, NSString *bundleId, void (^done)(NSString *
     item.app = app;
     item.handle = handle;
     gsItemsByBundle[bundleId] = item;
-    gsLaunchFloatItem(item, ^(NSString *error) {
-        gsFinishOpenFloatWindow(bundleId, item, finish, spot, error);
-    });
+    gsLog(@"起浮窗[5/6] 发 launch 请求 %@", bundleId);
+    @try {
+        gsLaunchFloatItem(item, ^(NSString *error) {
+            @try {
+                gsFinishOpenFloatWindow(bundleId, item, finish, spot, error);
+            } @catch (NSException *e) {
+                gsLog(@"起浮窗[异常] gsFinishOpenFloatWindow %@ %@：%@", bundleId, e.name, e.reason);
+                if (gsItemsByBundle[bundleId] == item) [gsItemsByBundle removeObjectForKey:bundleId];
+                finish(@"浮窗打开异常，详情看日志");
+            }
+        });
+    } @catch (NSException *e) {
+        gsLog(@"起浮窗[异常] gsLaunchFloatItem %@ %@：%@", bundleId, e.name, e.reason);
+        if (gsItemsByBundle[bundleId] == item) [gsItemsByBundle removeObjectForKey:bundleId];
+        finish(@"浮窗打开异常，详情看日志");
+    }
 }
 
 void gsLaunchFloatItem(_G573996df *item, void (^done)(NSString *error)) {
-    if ([item.handle sceneIfExists]) {
-        gsWaitForScene(item, 0, done);
+    __block BOOL doneCalled = NO;
+    void (^safeDone)(NSString *) = ^(NSString *error) {
+        if (doneCalled) return;
+        doneCalled = YES;
+        if (done) done(error);
+    };
+  @try {
+    id existingScene = [item.handle respondsToSelector:@selector(sceneIfExists)]
+        ? [item.handle sceneIfExists] : nil;
+    if (existingScene) {
+        gsLog(@"起浮窗 launch：%@ scene 已存在，直接等就绪", item.bundleId);
+        gsWaitForScene(item, 0, safeDone);
         return;
     }
     Class serviceClass = NSClassFromString(gsShellServiceClassName());
     id service = [serviceClass respondsToSelector:@selector(serviceWithDefaultShellEndpoint)]
         ? [serviceClass serviceWithDefaultShellEndpoint] : [serviceClass new];
     Class optionsClass = NSClassFromString(gsShellOptionsClassName());
-    id options = [optionsClass optionsWithDictionary:@{@"__ActivateSuspended": @YES}];
+    id options = [optionsClass respondsToSelector:@selector(optionsWithDictionary:)]
+        ? [optionsClass optionsWithDictionary:@{@"__ActivateSuspended": @YES}] : nil;
     if (![service respondsToSelector:@selector(openApplication:withOptions:completion:)] || !options) {
-        done(@"当前系统版本暂不支持");
+        gsLog(@"起浮窗[守卫] shell service %@ / options %@ 接口缺失（iOS %@）",
+              service ? NSStringFromClass([service class]) : @"(nil)",
+              optionsClass ? NSStringFromClass(optionsClass) : @"(nil)",
+              [[UIDevice currentDevice] systemVersion]);
+        safeDone(@"当前系统版本暂不支持");
         return;
     }
     __weak _G573996df *weakItem = item;
     [service openApplication:item.bundleId withOptions:options completion:^(id result, NSError *error) {
-        gsRecordLaunchError(weakItem, result, error);
+        @try {
+            gsRecordLaunchError(weakItem, result, error);
+        } @catch (NSException *e) {
+            gsLog(@"起浮窗[异常] launch completion %@：%@", e.name, e.reason);
+        }
     }];
-    gsWaitForScene(item, 0x30, done);
+    gsWaitForScene(item, 0x30, safeDone);
+  } @catch (NSException *e) {
+    gsLog(@"起浮窗[异常] gsLaunchFloatItem %@ %@：%@", item.bundleId, e.name, e.reason);
+    safeDone(@"浮窗打开异常，详情看日志");
+  }
 }
 
 
@@ -1092,9 +1201,15 @@ void gsFinishOpenFloatWindow(NSString *bundleId, _G573996df *item,
         done(error ?: @"打开过程中被关掉了");
         return;
     }
-    int pid = [[item.app processState] pid];
+    int pid = 0;
+    @try {
+        id ps = [item.app respondsToSelector:@selector(processState)] ? [item.app processState] : nil;
+        if ([ps respondsToSelector:@selector(pid)]) pid = [ps pid];
+    } @catch (NSException *e) {
+        gsLog(@"起浮窗[异常] 取 pid %@ %@：%@", bundleId, e.name, e.reason);
+    }
     gsRecordFloatPid(bundleId, pid);
-    id settings = [item.scene settings];
+    id settings = [item.scene respondsToSelector:@selector(settings)] ? [item.scene settings] : nil;
     UIEdgeInsets safeInsets = UIEdgeInsetsZero;
     CGFloat statusBarHeight = 0;
     UIEdgeInsets periphery = UIEdgeInsetsZero;
@@ -1128,10 +1243,11 @@ void gsFinishOpenFloatWindow(NSString *bundleId, _G573996df *item,
     dispatch_async(dispatch_get_global_queue(0x11, 0), ^{
         gsPingTouchBridge(bundleId, nil);
     });
-    id sceneSettings = [item.scene settings];
+    id sceneSettings = [item.scene respondsToSelector:@selector(settings)] ? [item.scene settings] : nil;
     item.orientation = [sceneSettings respondsToSelector:@selector(interfaceOrientation)]
         ? [sceneSettings interfaceOrientation] : 1;
-    id clientSettings = [item.scene clientSettings];
+    id clientSettings = [item.scene respondsToSelector:@selector(clientSettings)]
+        ? [item.scene clientSettings] : nil;
     item.askedSeen = [clientSettings respondsToSelector:@selector(interfaceOrientation)]
         ? [clientSettings interfaceOrientation] : 0;
     item.hostSeen = 0;
@@ -1141,7 +1257,16 @@ void gsFinishOpenFloatWindow(NSString *bundleId, _G573996df *item,
     info[14] = geometry.orientation;
     item.orientation = gsPickOrientation(item, (NSInteger)info[14]);
     gsApplyOrientation(item);
+    gsLog(@"起浮窗 建窗 %@ scene=%@", bundleId,
+          item.scene ? NSStringFromClass([item.scene class]) : @"(nil)");
     gsBuildFloatWindow(spot, item);
+    if (!item.window) {
+        gsLog(@"起浮窗[守卫] %@ 建窗失败（sceneView/window 为空，iOS %@）",
+              bundleId, [[UIDevice currentDevice] systemVersion]);
+        if (gsItemsByBundle[bundleId] == item) [gsItemsByBundle removeObjectForKey:bundleId];
+        done(@"当前系统版本暂不支持浮窗");
+        return;
+    }
     if ([gsSplitLaunching containsObject:bundleId]) {
         [gsSplitLaunching removeObject:bundleId];
         [item.window.layer removeAllAnimations];
@@ -1212,7 +1337,8 @@ void gsSyncUnderLock(_G573996df *item) {
     static const uint8_t bytes[] = {0x9d, 0xe4, 0x63, 0xe8, 0x41, 0xc1, 0x5b, 0x80, 0x33, 0xb1, 0x05, 0x87, 0xe5, 0x58, 0xe3, 0x52, 0xdc, 0x52, 0xac, 0x29, 0xbd, 0x07, 0xbb, 0x17, 0x60, 0xea, 0x68, 0xe9, 0x5f, 0xd8, 0x2d, 0x90, 0x2f, 0x94, 0x17, 0x8f, 0xfc, 0x7a, 0xf1, 0x47, 0xf2, 0x50, 0xb8, 0x06, 0x83, 0x0e, 0x98, 0xe4, 0x45, 0xf3, 0x47, 0xc3, 0x4c, 0xaa, 0x28, 0xb0, 0x01, 0x9d, 0x40, 0x77, 0xf5, 0x7a, 0xd5, 0x5e, 0xd2, 0x7d};
     SEL sel = NSSelectorFromString(gsDecodeString(bytes, 66, -0x75, -4));
     id manager = gsSceneManager();
-    NSString *identifier = [item.scene identifier];
+    NSString *identifier = [item.scene respondsToSelector:@selector(identifier)]
+        ? [item.scene identifier] : nil;
     if (identifier && [manager respondsToSelector:sel]) {
         item.underLock = ((id (*)(id, SEL, id, id))objc_msgSend)(manager, sel, identifier, @"gracesplit-task");
     }
@@ -1223,7 +1349,8 @@ NSInteger gsPickOrientation(_G573996df *item, NSInteger hostOrientation) {
         item.hostSeen = hostOrientation;
         return gsSplitOrientationForItem(item);
     }
-    id clientSettings = [item.scene clientSettings];
+    id clientSettings = [item.scene respondsToSelector:@selector(clientSettings)]
+        ? [item.scene clientSettings] : nil;
     NSUInteger mask = 2;
     if ([clientSettings respondsToSelector:@selector(supportedInterfaceOrientations)]) {
         NSUInteger supported = [clientSettings supportedInterfaceOrientations];
@@ -1270,7 +1397,9 @@ NSInteger gsPickOrientation(_G573996df *item, NSInteger hostOrientation) {
 }
 
 void gsApplyOrientation(_G573996df *item) {
-    NSString *identifier = [item.scene identifier];
+  @try {
+    NSString *identifier = [item.scene respondsToSelector:@selector(identifier)]
+        ? [item.scene identifier] : nil;
     NSInteger extra = gsDeviceOrientationForItem(item);
     if (identifier) {
         gsSceneOrientations[identifier] = @(item.orientation);
@@ -1287,14 +1416,33 @@ void gsApplyOrientation(_G573996df *item) {
         gsTouchOrientations[item.bundleId] = @(item.orientation);
     }
     NSInteger orientation = item.orientation;
+    if (![item.scene respondsToSelector:@selector(updateSettingsWithBlock:)]) {
+        gsLog(@"起浮窗[守卫] scene %@ 无 updateSettingsWithBlock:（iOS %@）",
+              item.scene ? NSStringFromClass([item.scene class]) : @"(nil)",
+              [[UIDevice currentDevice] systemVersion]);
+        return;
+    }
     [item.scene updateSettingsWithBlock:^(id settings) {
-        gsUpdateSceneOrientation(orientation, extra, settings);
+        @try {
+            gsUpdateSceneOrientation(orientation, extra, settings);
+        } @catch (NSException *e) {
+            gsLog(@"起浮窗[异常] updateSettings block %@：%@", e.name, e.reason);
+        }
         (void)settings;
     }];
+  } @catch (NSException *e) {
+    gsLog(@"起浮窗[异常] gsApplyOrientation %@ %@：%@", item.bundleId, e.name, e.reason);
+  }
 }
 
 void gsBuildFloatWindow(CGPoint spot, _G573996df *item) {
     item.sceneView = gsMakeSceneView(item);
+    if (!item.sceneView) {
+        gsLog(@"起浮窗[守卫] %@ sceneView 创建失败（handle=%@，iOS %@）", item.bundleId,
+              item.handle ? NSStringFromClass([item.handle class]) : @"(nil)",
+              [[UIDevice currentDevice] systemVersion]);
+        return;
+    }
     id scene = [gsSceneManager() windowScene];
     _G0d5e4b2e *window = (_G0d5e4b2e *)gsWindowWithScene(_G0d5e4b2e.class, scene);
     window.windowLevel = UIWindowLevelStatusBar + 20.0;

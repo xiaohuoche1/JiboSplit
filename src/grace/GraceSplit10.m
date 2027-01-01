@@ -199,25 +199,37 @@ BOOL gsStringContainsWord(id object, NSString *word) {
 }
 
 void gsWaitForScene(_G573996df *item, NSInteger retries, void (^done)(NSString *error)) {
-    id scene = [item.handle sceneIfExists];
+  @try {
+    id scene = [item.handle respondsToSelector:@selector(sceneIfExists)]
+        ? [item.handle sceneIfExists] : nil;
     if (scene) {
         item.scene = scene;
-        done(nil);
+        gsLog(@"起浮窗 scene 就绪 %@（%@）", item.bundleId, NSStringFromClass([scene class]));
+        if (done) done(nil);
         return;
     }
+    NSString *name = ([item.app respondsToSelector:@selector(displayName)]
+                      ? [item.app displayName] : nil) ?: item.bundleId;
     if (item.launchError) {
-        NSString *name = [item.app displayName] ?: item.bundleId;
-        done([NSString stringWithFormat:@"%@ 打不开，系统拒绝启动（可能已不再可用或证书失效），先在主屏幕点开看看", name]);
+        if (done) done([NSString stringWithFormat:@"%@ 打不开，系统拒绝启动（可能已不再可用或证书失效），先在主屏幕点开看看", name]);
         return;
     }
     if (retries > 0) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250000000), dispatch_get_main_queue(), ^{
-            gsWaitForScene(item, retries - 1, done);
+            @try {
+                gsWaitForScene(item, retries - 1, done);
+            } @catch (NSException *e) {
+                gsLog(@"起浮窗[异常] gsWaitForScene 轮询 %@ %@：%@", item.bundleId, e.name, e.reason);
+                if (done) done(@"浮窗打开异常，详情看日志");
+            }
         });
         return;
     }
-    NSString *name = [item.app displayName] ?: item.bundleId;
-    done([NSString stringWithFormat:@"%@ 暂时打不开，请先正常打开一次再试", name]);
+    if (done) done([NSString stringWithFormat:@"%@ 暂时打不开，请先正常打开一次再试", name]);
+  } @catch (NSException *e) {
+    gsLog(@"起浮窗[异常] gsWaitForScene %@ %@：%@", item.bundleId, e.name, e.reason);
+    if (done) done(@"浮窗打开异常，详情看日志");
+  }
 }
 
 void gsRecordLaunchError(_G573996df *item, id result, NSError *error) {
@@ -260,6 +272,7 @@ void gsUpdateSceneOrientation(NSInteger orientation, NSInteger deviceOrientation
 
 
 UIView *gsMakeSceneView(_G573996df *item) {
+  @try {
     if (!gsSceneHostRequester) {
         gsSceneHostRequester = [_Gb1c15099 new];
     }
@@ -274,12 +287,24 @@ UIView *gsMakeSceneView(_G573996df *item) {
         sceneView = [item.handle newSceneViewWithReferenceSize:gsFixedSize()
                                                    orientation:1
                                                  hostRequester:gsSceneHostRequester];
+    } else {
+        gsLog(@"起浮窗[守卫] handle %@ 无 newSceneView 接口（iOS %@）",
+              handle ? NSStringFromClass([handle class]) : @"(nil)",
+              [[UIDevice currentDevice] systemVersion]);
+        return nil;
     }
     if (![sceneView respondsToSelector:@selector(setDisplayMode:animationFactory:completion:)]) {
+        gsLog(@"起浮窗[守卫] sceneView %@ 无 setDisplayMode 接口（iOS %@）",
+              sceneView ? NSStringFromClass([sceneView class]) : @"(nil)",
+              [[UIDevice currentDevice] systemVersion]);
         return nil;
     }
     [sceneView setDisplayMode:4 animationFactory:nil completion:nil];
     return sceneView;
+  } @catch (NSException *e) {
+    gsLog(@"起浮窗[异常] gsMakeSceneView %@ %@：%@", item.bundleId, e.name, e.reason);
+    return nil;
+  }
 }
 
 

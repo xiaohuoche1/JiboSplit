@@ -652,20 +652,34 @@ void gsSplitMenuSearchTick(__weak _G573996df *item, NSTimer *timer) {
 }
 
 void gsLaunchSplitPartner(NSString *bundleId, void (^completion)(NSString *)) {
-    if (gsSplitLaunching == nil) {
-        gsSplitLaunching = [NSMutableSet set];
-    }
-    if (((_G573996df *)gsItemsByBundle[bundleId]).window == nil) {
-        [gsSplitLaunching addObject:bundleId];
-    }
-    CGRect bounds = [UIScreen mainScreen].fixedCoordinateSpace.bounds;
-    gsOpenFloatWindow(CGPointMake(bounds.size.width * 0.5, bounds.size.height * 0.5),
-              bundleId, ^(NSString *error) {
-        [gsSplitLaunching removeObject:bundleId];
-        if (completion != nil) {
-            completion(error);
+    __block BOOL completed = NO;
+    void (^safeCompletion)(NSString *) = ^(NSString *error) {
+        if (completed) return;
+        completed = YES;
+        if (completion != nil) completion(error);
+    };
+    @try {
+        if (!bundleId.length) { safeCompletion(@"找不到这个 App"); return; }
+        if (gsSplitLaunching == nil) {
+            gsSplitLaunching = [NSMutableSet set];
         }
-    });
+        if (((_G573996df *)gsItemsByBundle[bundleId]).window == nil) {
+            [gsSplitLaunching addObject:bundleId];
+        }
+        CGRect bounds = [UIScreen mainScreen].fixedCoordinateSpace.bounds;
+        gsOpenFloatWindow(CGPointMake(bounds.size.width * 0.5, bounds.size.height * 0.5),
+                  bundleId, ^(NSString *error) {
+            @try {
+                [gsSplitLaunching removeObject:bundleId];
+            } @catch (NSException *e) {
+                gsLog(@"起浮窗[异常] gsLaunchSplitPartner 回调 %@：%@", e.name, e.reason);
+            }
+            safeCompletion(error);
+        });
+    } @catch (NSException *e) {
+        gsLog(@"起浮窗[异常] gsLaunchSplitPartner %@ %@：%@", bundleId, e.name, e.reason);
+        safeCompletion(@"浮窗打开异常，详情看日志");
+    }
 }
 
 BOOL gsIsWebAppSplit(NSString *bundleId) {
