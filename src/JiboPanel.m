@@ -22,6 +22,12 @@
 
 void gsInstallEngineHooks(void);   // 1.0.1：引擎手势（实验）入口，声明也在 GraceSplit.h
 
+// 版本号由 Makefile 从 control 注入，升版只改 control 一处，外面提示/日志/桌面侧报告自动跟上
+#ifndef JB_PACKAGE_VERSION
+#define JB_PACKAGE_VERSION "1.0.4"
+#endif
+#define JBVersionString @JB_PACKAGE_VERSION
+
 #define JBColorBlue  [UIColor colorWithRed:0.13 green:0.42 blue:1.00 alpha:1]
 #define JBColorBg    [UIColor colorWithRed:0.96 green:0.96 blue:0.98 alpha:1]
 #define JBColorCard  [UIColor whiteColor]
@@ -1292,6 +1298,8 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
 // 另外失败会重试一轮（常见失败是「该 App 正在主屏前台」或场景 7.5 秒没起来）。
 - (void)buildSplitWith:(NSString *)first and:(NSString *)second {
     if (!first.length || !second.length) return;
+    JBLog(@"上下分屏[生成] 开始起窗 %@ + %@（iOS %@）", first, second,
+          [[UIDevice currentDevice] systemVersion]);
     JBExitFullscreenIfOther(first);
     CFTimeInterval t0 = CACurrentMediaTime();
     __block NSString *errA = nil;
@@ -1300,11 +1308,13 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
     dispatch_group_enter(group);
     gsLaunchSplitPartner(first, ^(NSString *error) {
         errA = error;
+        JBLog(@"上下分屏[生成] 上半 %@ 起窗%@", first, error.length ? error : @"完成");
         dispatch_group_leave(group);
     });
     dispatch_group_enter(group);
     gsLaunchSplitPartner(second, ^(NSString *error) {
         errB = error;
+        JBLog(@"上下分屏[生成] 下半 %@ 起窗%@", second, error.length ? error : @"完成");
         dispatch_group_leave(group);
     });
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
@@ -1343,7 +1353,16 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
 }
 
 - (void)finishSplitWith:(NSString *)first and:(NSString *)second startedAt:(CFTimeInterval)t0 {
-    NSString *err = gsStartSplit(first, second);
+    JBLog(@"上下分屏[生成] 两半起窗完成，调用 gsStartSplit %@ + %@", first, second);
+    NSString *err = nil;
+    @try {
+        err = gsStartSplit(first, second);
+    } @catch (NSException *e) {
+        JBLog(@"上下分屏[生成] gsStartSplit 异常 %@：%@", e.name, e.reason);
+        gsShowToast(@"上下分屏生成异常，详情看日志", 0, 2);
+        return;
+    }
+    JBLog(@"上下分屏[生成] gsStartSplit 返回 %@", err.length ? err : @"成功");
     if (err.length) {
         JBLog(@"上下分屏失败：%@", err);
         gsShowToast(err, 0, 2);
@@ -1361,6 +1380,7 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
     if (!bid.length) return;
     if (!self.splitFirst.length) {
         self.splitFirst = bid;
+        JBLog(@"上下分屏[选第一个] %@", bid);
         [self buildRows];
         [self updateHint];
         return;
@@ -1374,7 +1394,7 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
     NSString *a = self.splitFirst;
     self.splitFirst = nil;
     JBPendingSplit = nil;
-    JBLog(@"上下分屏：%@ + %@", a, bid);
+    JBLog(@"上下分屏[选第二个] %@ + %@，开始生成", a, bid);
     JBRemember(a);
     JBRemember(bid);
     JBSplitRemember(a, bid);
@@ -2142,7 +2162,7 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
     // 一眼确认注入成功
     UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(16, scr.height * 0.40, scr.width - 32, 64)];
     BOOL vis = (self.hotView && !self.hotView.hidden && self.hotView.superview != nil);
-    toast.text = [NSString stringWithFormat:@"季伯分屏 1.0.1 已加载\n短柄%@ %@",
+    toast.text = [NSString stringWithFormat:@"季伯分屏 %@ 已加载\n短柄%@ %@", JBVersionString,
                   vis ? @"已显示" : @"未显示",
                   self.hotView ? NSStringFromCGRect(self.hotView.frame) : @"无短柄"];
     toast.numberOfLines = 3;
@@ -3059,7 +3079,15 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
                 if (e1.length) { gsShowToast(e1, 0, 2); return; }
                 gsLaunchSplitPartner(bid, ^(NSString *e2) {
                     if (e2.length) { gsShowToast(e2, 0, 2); return; }
-                    NSString *err = gsStartSplit(pending, bid);
+                    JBLog(@"上下分屏[生成] 环形菜单调用 gsStartSplit %@ + %@", pending, bid);
+                    NSString *err = nil;
+                    @try {
+                        err = gsStartSplit(pending, bid);
+                    } @catch (NSException *e) {
+                        JBLog(@"上下分屏[生成] gsStartSplit 异常 %@：%@", e.name, e.reason);
+                        gsShowToast(@"上下分屏生成异常，详情看日志", 0, 2);
+                        return;
+                    }
                     if (err.length) { JBLog(@"上下分屏失败：%@", err); gsShowToast(err, 0, 2); return; }
                     JBPendingSplit = nil;
                     JBRemember(bid);
@@ -3118,14 +3146,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 1.0.3 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 %@ 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu", JBVersionString,
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"1.0.3");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", JBVersionString);        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];

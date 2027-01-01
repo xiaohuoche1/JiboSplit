@@ -809,21 +809,42 @@ void gsUpdateStatusBarVisibility(BOOL force) {
 }
 
 NSString *gsStartSplit(NSString *top, NSString *bottom) {
+    // 诊断：15.4 上下分屏闪退定位用，每阶段前后记日志，崩在哪步看最后一行
+    gsLog(@"分屏[1/8] 进入 gsStartSplit iOS=%@ top=%@ bottom=%@",
+          [[UIDevice currentDevice] systemVersion], top, bottom);
     _G573996df *topItem = gsItemsByBundle[top];
     _G573996df *bottomItem = gsItemsByBundle[bottom];
+    gsLog(@"分屏[1/8] item top=%@ bottom=%@",
+          topItem.window ? @"有窗" : @"无窗", bottomItem.window ? @"有窗" : @"无窗");
     if (topItem.window == nil || bottomItem.window == nil || topItem == bottomItem) {
+        gsLog(@"分屏[1/8] 中止：两个 App 都要先开成浮窗");
         return @"两个 App 都要先开成浮窗";
     }
+    gsLog(@"分屏[2/8] 方向支持检查开始");
     for (_G573996df *item in @[topItem, bottomItem]) {
-        id settings = ((id (*)(id, SEL))objc_msgSend)(item.scene, @selector(clientSettings));
-        if ([settings respondsToSelector:@selector(supportedInterfaceOrientations)]) {
-            NSUInteger mask = [settings supportedInterfaceOrientations];
-            if (mask != 0 && (mask & 0x1a) == 0) {
-                NSString *name = [item.app displayName] ?: item.bundleId;
-                return [NSString stringWithFormat:@"%@ 不支持分屏", name];
+        @try {
+            id scene = item.scene;
+            if (scene == nil || ![scene respondsToSelector:@selector(clientSettings)]) {
+                gsLog(@"分屏[2/8] %@ scene/clientSettings 缺失（scene=%@），跳过方向检查",
+                      item.bundleId, scene ? NSStringFromClass([scene class]) : @"nil");
+                continue;
             }
+            id settings = ((id (*)(id, SEL))objc_msgSend)(scene, @selector(clientSettings));
+            if ([settings respondsToSelector:@selector(supportedInterfaceOrientations)]) {
+                NSUInteger mask = [settings supportedInterfaceOrientations];
+                gsLog(@"分屏[2/8] %@ 方向掩码=0x%lx", item.bundleId, (unsigned long)mask);
+                if (mask != 0 && (mask & 0x1a) == 0) {
+                    NSString *name = [item.app displayName] ?: item.bundleId;
+                    return [NSString stringWithFormat:@"%@ 不支持分屏", name];
+                }
+            } else {
+                gsLog(@"分屏[2/8] %@ 无 supportedInterfaceOrientations，跳过", item.bundleId);
+            }
+        } @catch (NSException *e) {
+            gsLog(@"分屏[2/8] %@ 方向检查异常 %@：%@（继续）", item.bundleId, e.name, e.reason);
         }
     }
+    gsLog(@"分屏[2/8] 方向支持检查完成");
     NSInteger orientation = 1;
     if (gsIsWebAppSplit(gsForegroundBundleId())) {
         orientation = gsCurrentGeometry().orientation;
@@ -832,9 +853,17 @@ NSString *gsStartSplit(NSString *top, NSString *bottom) {
         }
     }
     if (gsSplitTopBundleId != nil) {
-        gsSplitFlashing = YES;
-        gsTeardownSplit(YES);
+        gsLog(@"分屏[3/8] teardown 旧分屏 %@/%@ 开始", gsSplitTopBundleId, gsSplitBottomBundleId);
+        @try {
+            gsSplitFlashing = YES;
+            gsTeardownSplit(YES);
+        } @catch (NSException *e) {
+            gsLog(@"分屏[3/8] teardown 异常 %@：%@（继续生成新分屏）", e.name, e.reason);
+        }
         gsSplitFlashing = NO;
+        gsLog(@"分屏[3/8] teardown 旧分屏完成");
+    } else {
+        gsLog(@"分屏[3/8] 无旧分屏，跳过 teardown");
     }
     gsSplitTopBundleId = top;
     gsSplitBottomBundleId = bottom;
@@ -855,7 +884,9 @@ NSString *gsStartSplit(NSString *top, NSString *bottom) {
         gsRemoveSplitClip(reverse, YES);
     }
     gsOrientation = orientation;
+    gsLog(@"分屏[4/8] 逐 item 套用开始 orientation=%ld", (long)orientation);
     NSInteger role = 1;
+    NSString *stageError = nil;
     for (_G573996df *item in @[topItem, bottomItem]) {
         if (item.minimized) {
             item.minimized = NO;
@@ -869,14 +900,40 @@ NSString *gsStartSplit(NSString *top, NSString *bottom) {
         item.splitSavedScale = item.wantScale;
         item.splitRole = role;
         item.orientation = gsSplitOrientationForItem(item);
-        gsApplyOrientation(item);
-        gsUpdateSceneSettings(item);
-        gsRaiseItem(item);
+        @try {
+            gsLog(@"分屏[4/8] role=%ld %@ applyOrientation 开始", (long)role, item.bundleId);
+            gsApplyOrientation(item);
+            gsLog(@"分屏[4/8] role=%ld %@ updateSceneSettings 开始", (long)role, item.bundleId);
+            gsUpdateSceneSettings(item);
+            gsLog(@"分屏[4/8] role=%ld %@ raise 开始", (long)role, item.bundleId);
+            gsRaiseItem(item);
+            gsLog(@"分屏[4/8] role=%ld %@ 完成", (long)role, item.bundleId);
+        } @catch (NSException *e) {
+            gsLog(@"分屏[4/8] role=%ld %@ 异常 %@：%@，回滚", (long)role, item.bundleId, e.name, e.reason);
+            stageError = [NSString stringWithFormat:@"分屏生成异常：%@", e.reason ?: e.name];
+            break;
+        }
         role++;
     }
+    if (stageError != nil) {
+        // 干净回滚：恢复 splitRole、清上下记录，窗口保持可见，别把 SpringBoard 带走
+        for (_G573996df *item in @[topItem, bottomItem]) {
+            item.splitRole = 0;
+            item.window.alpha = 1;
+            item.window.hidden = NO;
+        }
+        gsSplitTopBundleId = nil;
+        gsSplitBottomBundleId = nil;
+        gsLog(@"分屏[4/8] 已回滚：%@", stageError);
+        return stageError;
+    }
+    gsLog(@"分屏[4/8] 逐 item 套用完成");
     gsRefreshPanelCells();
+    gsLog(@"分屏[5/8] statusBarHost 开始（已有=%@）", gsSplitHostView ? @"是" : @"否");
     if (gsSplitHostView == nil) {
+      @try {
         id host = gsStatusBarHost();
+        gsLog(@"分屏[5/8] statusBarHost host=%@", host ? NSStringFromClass([host class]) : @"nil");
         static const uint8_t cipher[] = {199, 94, 162, 35, 105, 210, 49, 188, 26, 127, 203, 26, 144, 30, 110, 192, 35, 169, 231, 83, 235, 62, 134, 229, 122, 166, 63, 138, 251, 65, 240, 18, 105, 239, 94, 151, 30, 102, 207, 88, 226};
         SEL selector = NSSelectorFromString(gsDecodeString(cipher, 0x29, -0x65, 0xa0));
         CGSize size = gsFixedSize();
@@ -900,9 +957,20 @@ NSString *gsStartSplit(NSString *top, NSString *bottom) {
             gsSplitHostRequest = nil;
             gsSplitHostView = view;
             gsUpdateStatusBarVisibility(YES);
+            gsLog(@"分屏[5/8] statusBarHost 创建完成");
+        } else {
+            gsLog(@"分屏[5/8] statusBarHost 未创建（view=%@，selector 响应=%d），无状态栏宿主继续",
+                  view ? NSStringFromClass([view class]) : @"nil",
+                  [host respondsToSelector:selector]);
         }
+      } @catch (NSException *e) {
+        gsLog(@"分屏[5/8] statusBarHost 异常 %@：%@（无状态栏宿主继续）", e.name, e.reason);
+        gsSplitHostView = nil;
+      }
     }
+    gsLog(@"分屏[6/8] 分隔条/overlay 开始（已有=%@）", gsBar ? @"是" : @"否");
     if (gsBar == nil) {
+      @try {
         _G91a3b30d *bar = [_G91a3b30d new];
         UIWindowScene *scene = [gsSceneManager() windowScene];
         _G0d5e4b2e *window = (_G0d5e4b2e *)gsWindowWithScene([_G0d5e4b2e class], scene);
@@ -1098,14 +1166,32 @@ NSString *gsStartSplit(NSString *top, NSString *bottom) {
         gsBar = bar;
         gsLayoutSplitDivider();
         window.hidden = NO;
+        gsLog(@"分屏[6/8] 分隔条/overlay 创建完成");
+      } @catch (NSException *e) {
+        gsLog(@"分屏[6/8] 分隔条/overlay 异常 %@：%@（无分隔条继续）", e.name, e.reason);
+        gsBar = nil;
+      }
     }
-    gsUpdateWindowLevels();
-    if (gsSplitStarting) {
-        gsLayoutSplitWindows();
-    } else {
-        [UIView animateWithDuration:0.3 delay:0 options:0 animations:^{
+    gsLog(@"分屏[7/8] 窗口层级与布局开始");
+    @try {
+        gsUpdateWindowLevels();
+    } @catch (NSException *e) {
+        gsLog(@"分屏[7/8] gsUpdateWindowLevels 异常 %@：%@", e.name, e.reason);
+    }
+    @try {
+        if (gsSplitStarting) {
             gsLayoutSplitWindows();
-        } completion:nil];
+        } else {
+            [UIView animateWithDuration:0.3 delay:0 options:0 animations:^{
+                @try { gsLayoutSplitWindows(); }
+                @catch (NSException *e) {
+                    gsLog(@"分屏[7/8] 布局动画异常 %@：%@", e.name, e.reason);
+                }
+            } completion:nil];
+        }
+        gsLog(@"分屏[7/8] 窗口层级与布局完成");
+    } @catch (NSException *e) {
+        gsLog(@"分屏[7/8] 布局异常 %@：%@（继续）", e.name, e.reason);
     }
     for (_G573996df *item in @[topItem, bottomItem]) {
         item.window.alpha = 1;
@@ -1114,6 +1200,8 @@ NSString *gsStartSplit(NSString *top, NSString *bottom) {
     gsSplitGestureArmed = NO;
     gsResetSplitHostLaunchRetries();
     gsSyncSplitWebClip();
+    gsLog(@"分屏[8/8] 完成 %@/%@ iOS=%@", top, bottom,
+          [[UIDevice currentDevice] systemVersion]);
     return nil;
 }
 

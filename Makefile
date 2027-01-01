@@ -1,11 +1,12 @@
 TARGET := iphone:clang:16.5:15.0
 ARCHS := arm64 arm64e
+JB_VERSION := $(shell awk '/^Version:/{print $$2; exit}' control)
 
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME := JiboSplitCore
 JiboSplitCore_FILES := $(wildcard src/grace/*.m) src/JiboPanel.m
-JiboSplitCore_CFLAGS := -fobjc-arc -Isrc -Isrc/grace -Wno-unused-variable -Wno-unused-but-set-variable \
+JiboSplitCore_CFLAGS := -DJB_PACKAGE_VERSION=\"$(JB_VERSION)\" -fobjc-arc -Isrc -Isrc/grace -Wno-unused-variable -Wno-unused-but-set-variable \
   -Wno-unused-but-set-global -Wno-unused-function -Wno-unused-parameter -Wno-arc-retain-cycles \
   -Wno-error=arc-performSelector-leaks -Wno-error=deprecated-declarations -Wno-error=incompatible-pointer-types \
   -Wno-error=implicit-function-declaration -Wno-error=nontrivial-memaccess -Wno-error=unused-result \

@@ -619,7 +619,7 @@ static NSString *JBString(NSString *key, NSString *def) {
                         body:[NSString stringWithFormat:
                               @"已写入重启请求：桌面侧看门狗会在 4 秒内自动重启（这条一定能生效）。\n\n"
                               @"同时直连尝试的结果：\n%@\n\n"
-                              @"桌面回来后回到这一页，footer 应显示「桌面侧 1.0.1」。", res]];
+                              @"桌面回来后回到这一页，footer 应显示「桌面侧 %@」。", res, [self jbVersion]]];
             [self jbReloadNext];
         }
         return;

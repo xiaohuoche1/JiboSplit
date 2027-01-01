@@ -520,14 +520,45 @@ void gsSetSplitCover(_G573996df *item, BOOL covered) {
 
 
 void gsUpdateSceneSettings(_G573996df *item) {
-    id scene = [item performSelector:@selector(scene)];
-    NSString *identifier = [scene performSelector:@selector(identifier)];
-    if (identifier == nil) return;
+    // 诊断防护：15.4 私有 scene 接口可能不同，缺失记日志返回，别裸 performSelector 崩
+    if (item == nil || ![item respondsToSelector:@selector(scene)]) {
+        gsLog(@"updateSceneSettings：item/scene 接口缺失（item=%@），跳过",
+              item ? item.bundleId : @"nil");
+        return;
+    }
+    id scene = nil;
+    NSString *identifier = nil;
+    @try {
+        scene = [item performSelector:@selector(scene)];
+        if (scene == nil || ![scene respondsToSelector:@selector(identifier)]) {
+            gsLog(@"updateSceneSettings：%@ scene/identifier 缺失（scene=%@），跳过",
+                  item.bundleId, scene ? NSStringFromClass([scene class]) : @"nil");
+            return;
+        }
+        identifier = [scene performSelector:@selector(identifier)];
+    } @catch (NSException *e) {
+        gsLog(@"updateSceneSettings：%@ 取 scene/identifier 异常 %@：%@，跳过",
+              item.bundleId, e.name, e.reason);
+        return;
+    }
+    if (identifier == nil) {
+        gsLog(@"updateSceneSettings：%@ identifier=nil，跳过", item.bundleId);
+        return;
+    }
     UIEdgeInsets safeInsets = UIEdgeInsetsZero;
     UIEdgeInsets peripheryInsets = UIEdgeInsetsZero;
     double statusBarHeight = 0;
     if (!gsScreenInsets(&safeInsets, &statusBarHeight, &peripheryInsets)) {
-        id settings = [scene performSelector:@selector(settings)];
+        id settings = nil;
+        @try {
+            if ([scene respondsToSelector:@selector(settings)]) {
+                settings = [scene performSelector:@selector(settings)];
+            } else {
+                gsLog(@"updateSceneSettings：%@ scene 无 settings 接口，用默认 insets", item.bundleId);
+            }
+        } @catch (NSException *e) {
+            gsLog(@"updateSceneSettings：%@ 取 settings 异常 %@：%@", item.bundleId, e.name, e.reason);
+        }
         if ([settings respondsToSelector:@selector(safeAreaInsetsPortrait)]) {
             safeInsets = ((UIEdgeInsets (*)(id, SEL))objc_msgSend)(
                 settings, @selector(safeAreaInsetsPortrait));
@@ -630,10 +661,20 @@ void gsUpdateSceneSettings(_G573996df *item) {
     } else {
         gsSceneSettingsValues[identifier] = values;
     }
-    ((void (*)(id, SEL, id))objc_msgSend)(
-        scene, @selector(updateSettingsWithBlock:), ^(id settings) {
-            gsApplySceneSettingsBlock(values, settings);
-        });
+    if (![scene respondsToSelector:@selector(updateSettingsWithBlock:)]) {
+        gsLog(@"updateSceneSettings：%@ scene 无 updateSettingsWithBlock:（scene=%@），跳过",
+              item.bundleId, NSStringFromClass([scene class]));
+        return;
+    }
+    @try {
+        ((void (*)(id, SEL, id))objc_msgSend)(
+            scene, @selector(updateSettingsWithBlock:), ^(id settings) {
+                gsApplySceneSettingsBlock(values, settings);
+            });
+    } @catch (NSException *e) {
+        gsLog(@"updateSceneSettings：%@ updateSettingsWithBlock 异常 %@：%@",
+              item.bundleId, e.name, e.reason);
+    }
 }
 
 void gsAnimateItem(_G573996df *item, double scale, CGPoint spot, double lift,
