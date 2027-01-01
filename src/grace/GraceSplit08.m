@@ -406,7 +406,7 @@ _G554d6b94 *gsSidebar(void) {
     sidebar.targets = [NSMutableArray array];
     sidebar.right = YES;
     sidebar.y = 0.4;
-    _G0d5e4b2e *window = gsWindowWithScene([_G0d5e4b2e class], [gsSceneManager() windowScene]);
+    _G0d5e4b2e *window = gsWindowWithScene([_G0d5e4b2e class], gsWindowSceneSafe());
     window.windowLevel = UIWindowLevelStatusBar + 20.0 + 30.0;
     window.backgroundColor = [UIColor clearColor];
     window.hidden = YES;
@@ -1296,7 +1296,7 @@ void gsHideSplitWindowCompletion(NSString *bundleId, _G573996df *item) {
 
 void gsShowSplitCardWindow(UIImage *icon, BOOL hideClose) {
     if (!gsSplitCardWindow) {
-        _G0d5e4b2e *window = gsWindowWithScene([_G0d5e4b2e class], [gsSceneManager() windowScene]);
+        _G0d5e4b2e *window = gsWindowWithScene([_G0d5e4b2e class], gsWindowSceneSafe());
         window.backgroundColor = [UIColor clearColor];
         window.windowLevel = UIWindowLevelStatusBar - 2.0;
         UIView *card = [UIView new];

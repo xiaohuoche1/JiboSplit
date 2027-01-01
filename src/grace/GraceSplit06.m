@@ -174,7 +174,7 @@ UIWindow *gsSnapshotCoverWindow(_G573996df *item) {
     if (item.window == nil) return nil;
     UIView *snapshot = [item.window snapshotViewAfterScreenUpdates:NO];
     if (snapshot == nil) return nil;
-    UIWindowScene *scene = [gsSceneManager() windowScene];
+    UIWindowScene *scene = gsWindowSceneSafe();
     UIWindow *cover = gsWindowWithScene([_G0d5e4b2e class], scene);
     cover.userInteractionEnabled = NO;
     cover.backgroundColor = [UIColor clearColor];
@@ -265,7 +265,7 @@ void gsShowToast(NSString *text, NSInteger style, NSInteger seconds) {
                                               attributes:attributes context:nil];
             CGFloat width = ceil(textRect.size.width) + 32;
             CGFloat height = ceil(textRect.size.height) + 18;
-            id scene = [gsSceneManager() windowScene];
+            id scene = gsWindowSceneSafe();
             UIWindow *window = nil;
             if ([scene isKindOfClass:[UIWindowScene class]]) {
                 window = [[UIWindow alloc] initWithWindowScene:scene];
@@ -322,7 +322,7 @@ void gsShowToast(NSString *text, NSInteger style, NSInteger seconds) {
         NSString *message = @"系统拒绝启动这个 App，可能已不再可用或证书已失效。请在主屏幕上点开看看，或重新安装后再试。";
         dispatch_async(dispatch_get_main_queue(), ^{
             if (gsAlertWindow != nil) return;
-            id scene = [gsSceneManager() windowScene];
+            id scene = gsWindowSceneSafe();
             UIWindow *window = [UIWindow alloc];
             if ([scene isKindOfClass:[UIWindowScene class]]) {
                 window = [window initWithWindowScene:scene];
@@ -771,7 +771,7 @@ UIButton *gsSplitBarButton(NSString *imageName, NSString *label, id target) {
 }
 
 id gsStatusBarHost(void) {
-    id scene = [gsSceneManager() windowScene];
+    id scene = gsWindowSceneSafe();
     id manager = nil;
     if ([scene respondsToSelector:@selector(statusBarManager)]) {
         manager = [scene statusBarManager];
@@ -986,7 +986,7 @@ NSString *gsStartSplit(NSString *top, NSString *bottom) {
     if (gsBar == nil) {
       @try {
         _G91a3b30d *bar = [_G91a3b30d new];
-        UIWindowScene *scene = [gsSceneManager() windowScene];
+        UIWindowScene *scene = gsWindowSceneSafe();
         _G0d5e4b2e *window = (_G0d5e4b2e *)gsWindowWithScene([_G0d5e4b2e class], scene);
         window.windowLevel = UIWindowLevelStatusBar - 2 + 1;
         window.backgroundColor = [UIColor clearColor];
@@ -1328,7 +1328,7 @@ void gsSaveSplitToHome(NSString *top, NSString *bottom) {
 void gsShowRenameAlert(NSString *title, NSString *message, NSString *text,
                        NSString *placeholder, NSString *confirmTitle,
                        void (^handler)(NSString *)) {
-    UIWindowScene *scene = [gsSceneManager() windowScene];
+    UIWindowScene *scene = gsWindowSceneSafe();
     UIWindow *window = gsWindowWithScene([UIWindow class], scene);
     window.windowLevel = UIWindowLevelAlert + 10;
     window.backgroundColor = [UIColor clearColor];

@@ -24,7 +24,7 @@ void gsInstallEngineHooks(void);   // 1.0.1：引擎手势（实验）入口，�
 
 // 版本号由 Makefile 从 control 注入，升版只改 control 一处，外面提示/日志/桌面侧报告自动跟上
 #ifndef JB_PACKAGE_VERSION
-#define JB_PACKAGE_VERSION "1.0.5"
+#define JB_PACKAGE_VERSION "1.0.6"
 #endif
 #define JBVersionString @JB_PACKAGE_VERSION
 

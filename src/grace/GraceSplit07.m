@@ -269,9 +269,25 @@ NSString *gsFBSceneManagerClassName(void) {
     return gsDecode(cipher, 0xe, 0x7f, 0x40);
 }
 
+static BOOL gsScreenInsetsRaw(UIEdgeInsets *insets, double *statusHeight, UIEdgeInsets *periphery);
+
+// 1.0.6：旧系统上这段要摸一堆私有接口（scene/settings/enumerate），任何一处抛异常
+// 都会顺着 buildSplit/finishFloat 一路把 SpringBoard 打死，这里统一兜住，失败就走默认 insets。
 BOOL gsScreenInsets(UIEdgeInsets *insets, double *statusHeight, UIEdgeInsets *periphery) {
+    @try {
+        return gsScreenInsetsRaw(insets, statusHeight, periphery);
+    } @catch (NSException *e) {
+        gsLog(@"取屏幕安全区[异常] %@：%@", e.name, e.reason);
+        if (insets) *insets = UIEdgeInsetsZero;
+        if (statusHeight) *statusHeight = 0;
+        if (periphery) *periphery = UIEdgeInsetsZero;
+        return NO;
+    }
+}
+
+static BOOL gsScreenInsetsRaw(UIEdgeInsets *insets, double *statusHeight, UIEdgeInsets *periphery) {
     if (!gsSceneInsetsReady) {
-        id scene = [gsSceneManager() windowScene];
+        id scene = gsWindowSceneSafe();
         static const uint8_t sceneCipher[] = {145, 123, 238, 72, 217, 154, 13, 185, 35};
         SEL selector = NSSelectorFromString(gsDecode(sceneCipher, 9, 'o', -0x32));
         id fbScene = [scene respondsToSelector:selector] ? ((id (*)(id, SEL))objc_msgSend)(scene, selector) : nil;

@@ -604,7 +604,7 @@ static GSIconActionHandler gsIconActionHandler(NSInteger mode) {
             return YES;
         }
         gsDismissIconAskWindow();
-        id windowScene = ((id (*)(id, SEL))objc_msgSend)(gsSceneManager(), @selector(windowScene));
+        id windowScene = gsWindowSceneSafe();
         GSIconAskWindow *window = gsWindowWithScene([GSIconAskWindow class], windowScene);
         window.frame = screenBounds;
         window.windowLevel = UIWindowLevelAlert + 20;

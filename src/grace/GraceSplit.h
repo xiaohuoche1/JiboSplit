@@ -595,6 +595,7 @@ CGSize gsScaledScreenSize(double scale, _G573996df *item);
 NSString *gsSceneHandleRequestClassName(void);
 void gsSceneInterceptUpdate(id self, SEL _cmd, id scene, id settings);
 id gsSceneManager(void);
+id gsWindowSceneSafe(void);
 void gsScheduleDotsFadeIn(double delay, UIImageView *dots, NSUInteger seq, BOOL (^shouldStayOut)(void));
 void gsScheduleHomePress(void);
 void gsScheduleKeyboardCornersHide(void);

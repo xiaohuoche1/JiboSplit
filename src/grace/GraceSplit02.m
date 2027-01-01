@@ -960,6 +960,61 @@ id gsSceneManager(void) {
     return [cls mainDisplaySceneManager];
 }
 
+// 1.0.6：iOS 15.4 的 SBMainDisplaySceneManager 没有 windowScene（实测 log：
+// -[SBMainDisplaySceneManager windowScene]: unrecognized selector sent to instance），
+// 直接取值会抛异常把 SpringBoard 打死（浮窗/关掉全部/提示条都走这里）。
+// 统一从这里取：先探 respondsToSelector，取不到再扫 UIApplication.windows 里任一
+// 挂好 windowScene 的窗口，最后兜底 connectedScenes。取不到返回 nil，调用方按无 scene 处理。
+id gsWindowSceneSafe(void) {
+    @try {
+        id manager = gsSceneManager();
+        SEL managerSel = @selector(windowScene);
+        if (manager && [manager respondsToSelector:managerSel]) {
+            id scene = ((id (*)(id, SEL))objc_msgSend)(manager, managerSel);
+            if (scene) {
+                return scene;
+            }
+        } else {
+            gsLog(@"取窗口场景[守卫] sceneManager %@ 无 windowScene（iOS %@），改走 UIWindow 兜底",
+                  manager ? NSStringFromClass([manager class]) : @"(nil)",
+                  [[UIDevice currentDevice] systemVersion]);
+        }
+        UIApplication *app = [UIApplication sharedApplication];
+        Class windowSceneClass = objc_getClass("UIWindowScene");
+        // 兜底一：任意已挂 windowScene 的窗口
+        for (UIWindow *w in [app windows]) {
+            if (![w isKindOfClass:[UIWindow class]]) {
+                continue;
+            }
+            if (![w respondsToSelector:@selector(windowScene)]) {
+                continue;
+            }
+            id ws = w.windowScene;
+            if (ws && (!windowSceneClass || [ws isKindOfClass:windowSceneClass])) {
+                return ws;
+            }
+        }
+        // 兜底二：connectedScenes 里挑前台活跃的
+        if ([app respondsToSelector:@selector(connectedScenes)]) {
+            for (id ws in [app connectedScenes]) {
+                if (windowSceneClass && ![ws isKindOfClass:windowSceneClass]) {
+                    continue;
+                }
+                if ([ws respondsToSelector:@selector(activationState)]) {
+                    NSInteger state = ((NSInteger (*)(id, SEL))objc_msgSend)(ws, @selector(activationState));
+                    if (state == 0) {   // UISceneActivationStateForegroundActive
+                        return ws;
+                    }
+                }
+            }
+        }
+        return nil;
+    } @catch (NSException *e) {
+        gsLog(@"取窗口场景[异常] %@：%@", e.name, e.reason);
+        return nil;
+    }
+}
+
 NSString *gsApplicationControllerClassName(void) {
     static const uint8_t bytes[] = {0xc6, 0xd8, 0xde, 0xd4, 0xd9, 0xc2, 0xda, 0xdb, 0xdc, 0xb6, 0xae, 0xa3, 0xbf, 0x95, 0xb4, 0x8e, 0x91, 0x98, 0x80, 0x98, 0x95, 0x9b, 0x71};
     return gsDecodeString(bytes, 23, 5, 0x95);
@@ -1443,7 +1498,7 @@ void gsBuildFloatWindow(CGPoint spot, _G573996df *item) {
               [[UIDevice currentDevice] systemVersion]);
         return;
     }
-    id scene = [gsSceneManager() windowScene];
+    id scene = gsWindowSceneSafe();
     _G0d5e4b2e *window = (_G0d5e4b2e *)gsWindowWithScene(_G0d5e4b2e.class, scene);
     window.windowLevel = UIWindowLevelStatusBar + 20.0;
     window.backgroundColor = UIColor.clearColor;

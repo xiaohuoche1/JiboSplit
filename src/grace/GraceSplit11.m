@@ -328,7 +328,7 @@ void gsEnsureKeyboardWindow(void) {
     if (gsKeyboardWindow) {
         return;
     }
-    id scene = [gsSceneManager() windowScene];
+    id scene = gsWindowSceneSafe();
     UIWindow *window = gsWindowWithScene([_G0d5e4b2e class], scene);
     window.windowLevel = UIWindowLevelStatusBar - 2.0 + 1.8;
     window.backgroundColor = UIColor.clearColor;
@@ -1084,7 +1084,7 @@ void gsShelveSplitItem(_G573996df *item) {
                 gsApplySceneValues(settings, values);
             };
             @try {
-                id windowScene = [gsSceneManager() windowScene];
+                id windowScene = gsWindowSceneSafe();
                 static const unsigned char cipherA[] = {241, 168, 113, 91, 1, 231, 206, 134, 120,
                                                        42, 10, 248, 174, 179, 86, 48, 9, 194,
                                                        182, 98, 116, 58, 226, 218, 131};
@@ -1398,7 +1398,7 @@ void gsSwitcherPanEnded(id self, SEL _cmd, id gesture) {
             }
             if (container) {
                 if (!gsSnapshotWindow) {
-                    id scene = [gsSceneManager() windowScene];
+                    id scene = gsWindowSceneSafe();
                     UIWindow *window = gsWindowWithScene([_G0d5e4b2e class], scene);
                     window.userInteractionEnabled = NO;
                     window.backgroundColor = UIColor.clearColor;
@@ -1561,7 +1561,7 @@ void gsShowSwitcherHint(NSString *text) {
         return;
     }
     if (!gsSwitcherHintWindow) {
-        id scene = [gsSceneManager() windowScene];
+        id scene = gsWindowSceneSafe();
         UIWindow *window = gsWindowWithScene([_G0d5e4b2e class], scene);
         window.userInteractionEnabled = NO;
         window.backgroundColor = UIColor.clearColor;

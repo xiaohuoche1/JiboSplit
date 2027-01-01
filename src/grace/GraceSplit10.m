@@ -539,7 +539,7 @@ static void gsHandoffToast(NSString *text) {
             tw.backgroundColor = [UIColor colorWithWhite:0 alpha:0.74];
             tw.layer.cornerRadius = 23;
             tw.layer.masksToBounds = YES;
-            id scene = gsSceneManager() ? [gsSceneManager() windowScene] : nil;
+            id scene = gsWindowSceneSafe();
             if (scene) tw.windowScene = scene;   // 不挂 scene 的话 iOS 16 上这个窗口永远不显示
             tw.hidden = YES;
             tl = [[UILabel alloc] initWithFrame:tw.bounds];
@@ -1192,7 +1192,7 @@ void gsShowLaunchCover(NSString *bundleId) {
     // 不吃触摸就不会把人困在这个界面。
     UIWindow *window = nil;
     @try {
-        id scene = gsSceneManager() ? [gsSceneManager() windowScene] : nil;
+        id scene = gsWindowSceneSafe();
         window = gsWindowWithScene([UIWindow class], scene);
     } @catch (NSException *e) {
         window = nil;
@@ -1898,7 +1898,7 @@ void gsShowCaps(double level, NSArray *caps, BOOL changed) {
         return;
     }
     if (!gsCapsWindow) {
-        id scene = [gsSceneManager() windowScene];
+        id scene = gsWindowSceneSafe();
         _G0d5e4b2e *window = gsWindowWithScene([_G0d5e4b2e class], scene);
         window.backgroundColor = [UIColor clearColor];
         window.userInteractionEnabled = NO;
@@ -2159,7 +2159,7 @@ void gsOpenSplitPair(_G1027eee4 *pair) {
     if ((topLoading || bottomLoading) && orientation >= 1 && orientation <= 2) {
         [gsSplitOverlayWindow removeFromSuperview];
         gsSplitOverlayWindow.hidden = YES;
-        id scene = [gsSceneManager() windowScene];
+        id scene = gsWindowSceneSafe();
         _G0d5e4b2e *window = gsWindowWithScene([_G0d5e4b2e class], scene);
         window.frame = [UIScreen mainScreen].bounds;
         window.userInteractionEnabled = NO;
