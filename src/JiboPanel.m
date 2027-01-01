@@ -150,9 +150,50 @@ static NSArray *JBCachedApps = nil;
 static NSTimeInterval JBCachedAppsAt = 0;
 static NSMutableDictionary *JBIconCache = nil;
 
+static BOOL JBCachedShowSystemApps = YES;   // 缓存清单生成时的开关值，开关变了就强制刷新
+
+// 1.0.1：系统 App / 巨魔应用也要显示。旧版按 applicationType 含 System 一刀切，
+// 系统 App 和巨魔装的应用（类型也是 System）全被滤掉，只剩商店下载的 User 应用。
+// 新判据只滤真正的内部组件，查不到属性就放行，宁可多显示不可误杀常用 App。
+static BOOL JBProxyBool(id proxy, SEL sel) {
+    if (![proxy respondsToSelector:sel]) return NO;
+    @try {
+        return ((BOOL (*)(id, SEL))objc_msgSend)(proxy, sel);
+    } @catch (NSException *e) {
+        return NO;
+    }
+}
+
+static BOOL JBProxyHasHiddenTag(id proxy) {
+    if (![proxy respondsToSelector:@selector(appTags)]) return NO;
+    @try {
+        id tags = [proxy performSelector:@selector(appTags)];
+        if ([tags isKindOfClass:[NSArray class]] || [tags isKindOfClass:[NSSet class]]) {
+            for (id t in tags) {
+                if ([t isKindOfClass:[NSString class]] &&
+                    [t rangeOfString:@"hidden" options:NSCaseInsensitiveSearch].location != NSNotFound)
+                    return YES;
+            }
+        }
+    } @catch (NSException *e) {
+    }
+    return NO;
+}
+
 static NSArray *JBLoadApps(void) {
     if (!JBIconCache) JBIconCache = [NSMutableDictionary dictionary];
+    BOOL showSystem = JBBool(@"ShowSystemApps", YES);
     NSMutableArray *out = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    NSUInteger systemCount = 0, userCount = 0;
+    // 纯内部组件名单：没有界面、点了也开不了的。信息 App（com.apple.MobileSMS）不在此列。
+    static NSSet *internalBids = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        internalBids = [NSSet setWithObjects:
+            @"com.apple.springboard", @"com.apple.Spotlight", @"com.apple.PosterBoard",
+            @"com.apple.appstored", @"com.apple.donotdisturbd", nil];
+    });
     Class wsClass = NSClassFromString(@"LSApplicationWorkspace");
     id ws = [wsClass respondsToSelector:@selector(defaultWorkspace)]
         ? [wsClass performSelector:@selector(defaultWorkspace)] : nil;
@@ -161,31 +202,50 @@ static NSArray *JBLoadApps(void) {
     for (id proxy in all) {
         NSString *bid = [proxy respondsToSelector:@selector(applicationIdentifier)]
             ? [proxy performSelector:@selector(applicationIdentifier)] : nil;
-        if (!bid.length) continue;
+        if (!bid.length || [seen containsObject:bid]) continue;
+        [seen addObject:bid];
         BOOL system = NO;
         if ([proxy respondsToSelector:@selector(applicationType)]) {
-            id type = [proxy performSelector:@selector(applicationType)];
-            NSString *desc = [type respondsToSelector:@selector(description)] ? [type description] : @"";
-            if ([desc rangeOfString:@"System"].location != NSNotFound) system = YES;
+            @try {
+                id type = [proxy performSelector:@selector(applicationType)];
+                NSString *desc = [type respondsToSelector:@selector(description)] ? [type description] : @"";
+                if ([desc rangeOfString:@"System"].location != NSNotFound) system = YES;
+            } @catch (NSException *e) {
+            }
         }
-        if (system) continue;
-        JBApp *a = [JBApp new];
-        a.bundleId = bid;
-        NSString *name = [proxy respondsToSelector:@selector(localizedName)]
-            ? [proxy performSelector:@selector(localizedName)] : nil;
-        a.name = name.length ? name : bid;
+        if (system && !showSystem) continue;   // 关掉开关恢复旧行为：只显示 User 应用
+        if ([internalBids containsObject:bid]) continue;
+        if ([bid hasPrefix:@"com.apple.WebKit"] || [bid hasPrefix:@"com.apple.webapp"]) continue;
+        if (JBProxyBool(proxy, @selector(isPlaceholder))) continue;
+        if (JBProxyHasHiddenTag(proxy)) continue;
+        NSString *name = nil;
+        if ([proxy respondsToSelector:@selector(localizedName)]) {
+            @try { name = [proxy performSelector:@selector(localizedName)]; }
+            @catch (NSException *e) { name = nil; }
+        }
+        if (!name.length) continue;   // 没名字的多半是内部组件
         UIImage *icon = nil;
         @synchronized ([JBApp class]) { icon = JBIconCache[bid]; }
         if (!icon) {
             icon = gsAppIcon(bid);
             if (icon) @synchronized ([JBApp class]) { JBIconCache[bid] = icon; }
         }
+        // 没图标的 com.apple.* 是内部守护/扩展类组件；有图标的系统 App 和巨魔应用正常显示。
+        // 非 com.apple 的没图标也保留（巨魔/越狱应用图标偶尔取不到，别误杀）。
+        if (!icon && [bid hasPrefix:@"com.apple."]) continue;
+        JBApp *a = [JBApp new];
+        a.bundleId = bid;
+        a.name = name;
         a.icon = icon;
         [out addObject:a];
+        if (system) systemCount++; else userCount++;
     }
     [out sortUsingComparator:^NSComparisonResult(JBApp *a, JBApp *b) {
         return [a.name localizedStandardCompare:b.name];
     }];
+    JBLog(@"应用清单：共 %lu（系统 %lu / 用户 %lu，显示系统应用=%@）",
+          (unsigned long)out.count, (unsigned long)systemCount, (unsigned long)userCount,
+          showSystem ? @"开" : @"关");
     return out;
 }
 
@@ -563,7 +623,10 @@ static NSArray *JBLoadApps(void) {
     if (JBCachedApps.count) {
         self.apps = JBCachedApps;
         [self buildRows];
-        if ([NSDate date].timeIntervalSince1970 - JBCachedAppsAt < 60.0) return;
+        // 1.0.1：「显示系统应用」开关变了不吃 60 秒缓存，下次呼出立刻刷新清单
+        BOOL showSystem = JBBool(@"ShowSystemApps", YES);
+        if (showSystem == JBCachedShowSystemApps &&
+            [NSDate date].timeIntervalSince1970 - JBCachedAppsAt < 60.0) return;
     }
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
@@ -575,6 +638,7 @@ static NSArray *JBLoadApps(void) {
             for (JBApp *a in JBCachedApps) [sigOld appendFormat:@"%@|%@;", a.bundleId, a.name];
             JBCachedApps = apps;
             JBCachedAppsAt = [NSDate date].timeIntervalSince1970;
+            JBCachedShowSystemApps = JBBool(@"ShowSystemApps", YES);
             JBPanel *me = weakSelf;
             if (!me) return;
             if ([sigNew isEqualToString:sigOld] && me.apps.count) return;  // 没变化，别重建
@@ -3054,14 +3118,14 @@ __attribute__((constructor)) static void JiboUIInit(void) {
         }
         NSDictionary *ia = [[NSFileManager defaultManager] attributesOfItemAtPath:imgPath error:NULL];
         NSDate *imt = ia[NSFileModificationDate];
-        JBLog(@"constructor：季伯分屏 1.0.2 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
+        JBLog(@"constructor：季伯分屏 1.0.3 已注入 @%@ 文件=%@ 修改=%@ 大小=%llu",
               [df stringFromDate:[NSDate date]], imgPath,
               imt ? [df stringFromDate:imt] : @"?",
               (unsigned long long)[ia[NSFileSize] unsignedLongLongValue]);
         JBSetObject(@"JBDylibPath", imgPath);
         JBSetObject(@"JBDylibTime", imt ? [df stringFromDate:imt] : @"?");
         JBSetObject(@"JBDylibBoot", [df stringFromDate:[NSDate date]]);
-        JBSetObject(@"JBVer", @"1.0.2");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
+        JBSetObject(@"JBVer", @"1.0.3");        // 设置页拿它和自身版本比对，判断桌面是否真的重载过
         JBSetObject(@"JBAlive", @YES);          // 设置页「已注入」开关读它
         JBSetObject(@"JBWindowOK", @NO);        // 建窗前先置否
         [[JBSplitUI shared] performSelector:@selector(boot) withObject:nil afterDelay:1.2];
