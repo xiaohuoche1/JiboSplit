@@ -24,7 +24,7 @@ void gsInstallEngineHooks(void);   // 1.0.1：引擎手势（实验）入口，�
 
 // 版本号由 Makefile 从 control 注入，升版只改 control 一处，外面提示/日志/桌面侧报告自动跟上
 #ifndef JB_PACKAGE_VERSION
-#define JB_PACKAGE_VERSION "1.0.7"
+#define JB_PACKAGE_VERSION "1.0.8"
 #endif
 #define JBVersionString @JB_PACKAGE_VERSION
 
@@ -724,16 +724,23 @@ static NSArray *JBLoadApps(void) {
             row.layer.borderWidth = 2;
             row.layer.borderColor = JBColorBlue.CGColor;
         }
-        UITapGestureRecognizer *rowTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rowTapped:)];
-        rowTap.delegate = self;   // 1.0.1：点星星不触发打开
-        rowTap.cancelsTouchesInView = NO;
-        [row addGestureRecognizer:rowTap];
+        // 1.0.8：单排行原先用「行手势 + 行内星星按钮」这套，真机上点星星没反应
+        // （同结构的网格里星星是好的）。改成：整行改用按钮负责点击，星星是它的兄弟
+        // 视图且在最上层，点星星不会被行的那套手势抢走。
         UILongPressGestureRecognizer *rowPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(cellPressed:)];
         rowPress.minimumPressDuration = 0;   // 1.0.1：按下即预热（全屏模式）
         rowPress.cancelsTouchesInView = NO;
         rowPress.delegate = self;
         [row addGestureRecognizer:rowPress];
         objc_setAssociatedObject(row, "bid", a.bundleId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+        UIButton *rowBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+        rowBtn.frame = CGRectMake(0, 0, w - 40, rowH);
+        rowBtn.backgroundColor = UIColor.clearColor;
+        rowBtn.adjustsImageWhenHighlighted = NO;
+        [rowBtn addTarget:self action:@selector(listRowTapped:) forControlEvents:UIControlEventTouchUpInside];
+        objc_setAssociatedObject(rowBtn, "bid", a.bundleId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [row addSubview:rowBtn];
 
         UIImageView *icon = [[UIImageView alloc] initWithImage:a.icon];
         icon.frame = CGRectMake(14, (rowH - 38) / 2, 38, 38);
@@ -1447,7 +1454,15 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
 
 - (void)rowTapped:(UITapGestureRecognizer *)g {
     NSString *bid = objc_getAssociatedObject(g.view, "bid");
-    if (!bid.length) return;
+    if (bid.length) [self pickBundle:bid];
+}
+
+- (void)listRowTapped:(UIButton *)b {
+    NSString *bid = objc_getAssociatedObject(b, "bid");
+    if (bid.length) [self pickBundle:bid];
+}
+
+- (void)pickBundle:(NSString *)bid {
     if ([self.mode isEqualToString:@"split"]) {
         JBLog(@"开始 %@ 模式=%@", bid, self.mode);
         [self splitPicked:bid];
@@ -1513,13 +1528,20 @@ static void JBForceShowSplitWindows(NSString *a, NSString *b) {
 
 - (void)starTapped:(UIButton *)b {
     NSString *bid = objc_getAssociatedObject(b, "bid");
-    if (!bid.length) return;
+    if (!bid.length) {
+        JBLog(@"收藏：星星没有绑定 bundleId（列数=%ld）", (long)[self columns]);
+        return;
+    }
+    JBLog(@"收藏：点星星 %@（列数=%ld）", bid, (long)[self columns]);
     [self showCategoryPickerFor:bid];
 }
 
 // 卡内自绘的归类选择层（不用 UIAlertController，避免被高层卡片压在下层）
 - (void)showCategoryPickerFor:(NSString *)bid {
-    if ([self viewWithTag:950]) return;      // 已经开着一个
+    if ([self viewWithTag:950]) {
+        JBLog(@"收藏：归类层已开着，忽略 %@", bid);
+        return;
+    }
     NSString *name = bid;
     for (JBApp *a in self.apps) if ([a.bundleId isEqualToString:bid]) { name = a.name; break; }
 
