@@ -1,5 +1,5 @@
 #!/bin/sh
-# 季伯分屏 postinst（1.0.1）
+# 季伯分屏 postinst（1.0.9）
 #
 # 病史：
 #  - 0.8.1 之前用 "$JBROOT/usr/lib/TweakInject" 这种绝对路径，在 chroot 里不存在，cp 静默失败。
@@ -11,7 +11,22 @@
 #  - 1.0.1：保底副本在源搜索里排最前（避免 rootless 下拿 MobileSubstrate 里的旧 dylib 当源传播）；
 #    拷贝改「临时文件 + rename」原子替换，不原地截断 SpringBoard 正映射着的 dylib；
 #    找不到源或全部目录写失败时 exit 非 0，让包管理器把失败显示出来，不再装成成功。
-LOG=/var/mobile/Media/JiboSplit-install.txt
+#  - 1.0.9：修 1.0.8 的装不上。1.0.8 把整段输出 `>> /var/mobile/Media/...` 写死，
+#    有些机器（隐根/精简过 Media）上这个目录根本不存在，重定向一失败整段 body 就没跑，
+#    OK 恒为 0，于是明明能装也报「postinst returned error exit status 1」。
+#    现在日志目录可回退（Media → /var/mobile → /tmp），写不了就退化成往 stdout 打，
+#    并且结尾再兜底核对一次注入目录，日志出问题绝不影响安装结果。
+
+VERSION="1.0.9"
+
+LOG=""
+for cand in /var/mobile/Media/JiboSplit-install.txt \
+            /var/mobile/JiboSplit-install.txt \
+            /tmp/JiboSplit-install.txt; do
+    d=$(dirname "$cand")
+    if [ ! -d "$d" ]; then mkdir -p "$d" 2>/dev/null; fi
+    if ( : >> "$cand" ) 2>/dev/null; then LOG="$cand"; break; fi
+done
 
 SRC=""
 for d in /Library/PreferenceBundles/JiboSplit.bundle \
@@ -37,8 +52,10 @@ atomic_cp() {
 }
 
 OK=0
+if [ -n "$LOG" ]; then
 {
-echo "===== postinst 季伯分屏 1.0.1 $(date) ====="
+echo "===== postinst 季伯分屏 $VERSION $(date) ====="
+echo "日志路径：$LOG"
 if [ -z "$SRC" ]; then
     echo "源目录：没找到 JiboSplitCore.dylib（包里自带的保底副本也没落进去），安装失败"
 else
@@ -89,8 +106,47 @@ else
 fi
 } >> "$LOG" 2>/dev/null
 chmod 644 "$LOG" 2>/dev/null
+else
+# 三个日志路径都写不了（极端情况）：直接打到 dpkg/Sileo 的输出里，安装照常进行
+echo "===== postinst 季伯分屏 $VERSION（无日志文件，输出到 stdout） ====="
+if [ -z "$SRC" ]; then
+    echo "源目录：没找到 JiboSplitCore.dylib，安装失败"
+else
+    for d in $DIRS; do
+        rm -f "$d/JiboSplit.dylib" "$d/JiboSplit.plist" 2>/dev/null
+        if [ "$d" = "$SRC" ]; then OK=$((OK + 1)); continue; fi
+        if [ ! -d "$d" ]; then mkdir -p "$d" 2>/dev/null; fi
+        if [ ! -d "$d" ]; then continue; fi
+        dylib_ok=0; plist_ok=0
+        if [ -f "$d/JiboSplitCore.dylib" ] && cmp -s "$SRC/JiboSplitCore.dylib" "$d/JiboSplitCore.dylib" 2>/dev/null; then
+            dylib_ok=1
+        elif atomic_cp "$SRC/JiboSplitCore.dylib" "$d/JiboSplitCore.dylib" 755; then
+            dylib_ok=1
+        fi
+        if [ -f "$SRC/JiboSplitCore.plist" ]; then
+            if atomic_cp "$SRC/JiboSplitCore.plist" "$d/JiboSplitCore.plist" 644; then plist_ok=1; fi
+        elif [ -f "$d/JiboSplitCore.plist" ]; then
+            plist_ok=1
+        fi
+        if [ "$dylib_ok" = 1 ] && [ "$plist_ok" = 1 ]; then OK=$((OK + 1)); fi
+    done
+    echo "注入目录就绪：$OK 个"
+fi
+fi
+
+# 兜底复核：上面万一因为日志/重定向出岔子，这里按「目标目录里是否已有同一份 dylib」再算一次
+if [ "$OK" -eq 0 ] && [ -n "$SRC" ]; then
+    for d in $DIRS; do
+        if [ -f "$d/JiboSplitCore.dylib" ] && cmp -s "$SRC/JiboSplitCore.dylib" "$d/JiboSplitCore.dylib" 2>/dev/null; then
+            OK=$((OK + 1))
+            break
+        fi
+    done
+fi
+
 # 0.8.17 起按作者要求改回手动注销：装完不再自动重启桌面。
 if [ "$OK" -gt 0 ]; then
     exit 0
 fi
+echo "季伯分屏 postinst：没有任何注入目录写入成功" >&2
 exit 1
