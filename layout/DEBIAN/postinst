@@ -1,5 +1,5 @@
 #!/bin/sh
-# 季伯分屏 postinst（1.0.9）
+# 季伯分屏 postinst（1.0.10）
 #
 # 病史：
 #  - 0.8.1 之前用 "$JBROOT/usr/lib/TweakInject" 这种绝对路径，在 chroot 里不存在，cp 静默失败。
@@ -17,7 +17,7 @@
 #    现在日志目录可回退（Media → /var/mobile → /tmp），写不了就退化成往 stdout 打，
 #    并且结尾再兜底核对一次注入目录，日志出问题绝不影响安装结果。
 
-VERSION="1.0.9"
+VERSION="1.0.10"
 
 LOG=""
 for cand in /var/mobile/Media/JiboSplit-install.txt \

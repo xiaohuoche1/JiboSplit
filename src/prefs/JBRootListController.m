@@ -680,6 +680,14 @@ static NSString *JBString(NSString *key, NSString *def) {
         return;
     }
 
+    // 1.0.10：固定位置——百分比滑块同时写回 HandleY/HandleYSet，
+    // 这样把「固定位置」关掉后，短柄就停在最后设定的高度上，不会跳回旧位置
+    if ([key isEqualToString:@"HandleFixedY"]) {
+        double pct = [value doubleValue];
+        if (pct <= 1.0) pct = 50.0;
+        JBWrite(@"HandleY", @(pct / 100.0));
+        JBWrite(@"HandleYSet", @YES);
+    }
     // 1.0.1：手填透明度必须同时置 HandleAlphaSet，否则本体恒用 0.55 不看手填值
     if ([key isEqualToString:@"HandleAlpha"]) {
         JBWrite(@"HandleAlphaSet", @YES);
@@ -700,7 +708,8 @@ static NSString *JBString(NSString *key, NSString *def) {
         [key isEqualToString:@"SweepEdge"] || [key isEqualToString:@"HandleRight"] ||
         [key isEqualToString:@"HandleColor"] ||
         [key isEqualToString:@"HandleAlpha"] || [key isEqualToString:@"HandleBarW"] ||
-        [key isEqualToString:@"HandleBarH"]) {
+        [key isEqualToString:@"HandleBarH"] || [key isEqualToString:@"HandleFixed"] ||
+        [key isEqualToString:@"HandleFixedY"]) {
         JBChanged();          // 短柄外观改完立刻生效
     }
 }
@@ -747,6 +756,7 @@ static NSString *JBString(NSString *key, NSString *def) {
     JBWrite(@"HandleYSet", nil);
     JBWrite(@"HandleX", nil);
     JBWrite(@"HandleSide", nil);
+    JBWrite(@"HandleFixedY", @50);   // 1.0.10：固定位置的高度也回正中
     JBChanged();
     [self jbShowText:@"短柄位置已重置"
                 body:@"短柄已回到默认位置（屏幕中部、按上面「短柄放在右边缘」的设定贴边）。呼不出来时先确认「启用」和「显示边缘短柄」开着，再点一下短柄或向内轻扫。"];
@@ -757,7 +767,8 @@ static NSString *JBString(NSString *key, NSString *def) {
 
 static NSString *const JBUsageText =
 @"1. 边缘短柄\n"
-"屏幕边缘那根竖条就是入口：上下拖动换位置，长按切换左右边；点一下打开/收起面板，从边缘向内轻扫也能呼出。关掉「显示边缘短柄」但开着「边缘向内轻扫」时短柄看不见、轻扫仍可呼出；关掉轻扫时点短柄仍可呼出；两个都关就没有入口了，只能回设置里打开。\n\n"
+"屏幕边缘那根竖条就是入口：上下拖动换位置，长按切换左右边；点一下打开/收起面板，从边缘向内轻扫也能呼出。"
+"打开「固定短柄位置」后短柄就不再跟随拖动，位置改由下面那条百分比滑块决定（50% 是屏幕正中）。关掉「显示边缘短柄」但开着「边缘向内轻扫」时短柄看不见、轻扫仍可呼出；关掉轻扫时点短柄仍可呼出；两个都关就没有入口了，只能回设置里打开。\n\n"
 "2. 三种模式\n"
 "上下分屏：两个 App 上下对照；悬浮小窗：把 App 缩小浮在桌面上随手用；全屏打开：点一下直接铺满整屏。\n\n"
 "3. 分屏与浮窗操作\n"

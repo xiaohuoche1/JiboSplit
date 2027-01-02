@@ -24,7 +24,7 @@ void gsInstallEngineHooks(void);   // 1.0.1：引擎手势（实验）入口，�
 
 // 版本号由 Makefile 从 control 注入，升版只改 control 一处，外面提示/日志/桌面侧报告自动跟上
 #ifndef JB_PACKAGE_VERSION
-#define JB_PACKAGE_VERSION "1.0.9"
+#define JB_PACKAGE_VERSION "1.0.10"
 #endif
 #define JBVersionString @JB_PACKAGE_VERSION
 
@@ -2122,7 +2122,15 @@ static UIColor *JBColorFromHex(NSString *hex, CGFloat alpha) {
 
 - (void)loadHandlePrefs {
     self.side = JBBool(@"HandleRight", YES) ? @"right" : @"left";
-    self.handleRatio = clampd(JBBool(@"HandleYSet", NO) ? (CGFloat)JBStringFloat(@"HandleY") : 0.5, 0.06, 0.94);
+    // 1.0.10：固定位置——开了「固定短柄位置」就一律按设置里的百分比算，
+    // 忽略拖拽留下的 HandleCenterY / HandleY
+    if (JBBool(@"HandleFixed", NO)) {
+        double pct = JBStringFloat(@"HandleFixedY");
+        if (pct <= 1.0) pct = 50.0;                  // 没设过就取正中
+        self.handleRatio = clampd((CGFloat)(pct / 100.0), 0.03, 0.97);
+    } else {
+        self.handleRatio = clampd(JBBool(@"HandleYSet", NO) ? (CGFloat)JBStringFloat(@"HandleY") : 0.5, 0.06, 0.94);
+    }
     double len = JBStringFloat(@"HandleLength");
     self.handleLength = clampd(len > 1 ? len : 68.0, 40.0, 220.0);
     self.handleHex = JBString(@"HandleColor", @"111111");
@@ -2267,6 +2275,7 @@ static void JBHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
         [ui normalizeModes];
         [ui loadHandlePrefs];
         [ui jbResetHandlePositionIfCleared];
+        [ui jbApplyFixedHandlePos];
         [ui applyHandle];
         [ui applySweep];
     });
@@ -2608,8 +2617,24 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
     JBLog(@"短柄：面板收完已归位");
 }
 
+// 1.0.10：把「固定位置」的百分比换算成短柄中心 y 并立刻落位
+- (void)jbApplyFixedHandlePos {
+    if (!JBBool(@"HandleFixed", NO)) return;
+    if (!self.window || !self.hotView) return;
+    UIEdgeInsets si = [self jbSafeInsets];
+    CGFloat H = self.window.bounds.size.height;
+    CGFloat topY = si.top + 8.0, botY = H - si.bottom - 8.0;
+    self.handleCenterY = topY + self.handleRatio * MAX(botY - topY, 1.0);
+    self.centerLoaded = YES;
+    self.centerXLoaded = NO;
+    [self layoutHandle];
+    JBLog(@"短柄：固定位置 %.0f%% → 中心y=%.0f（屏高%.0f）",
+          self.handleRatio * 100.0, (double)self.handleCenterY, (double)H);
+}
+
 - (void)applyHandle {
     if (!self.window) return;
+    [self jbApplyFixedHandlePos];
     // 1.0.1：Enabled 关掉时面板开着一并收起
     if (!JBBool(@"Enabled", YES) && self.panel.superview) {
         [self.panel dismiss];
@@ -2712,6 +2737,7 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
 
 // 1.0.1：设置页「重置短柄位置」清掉位置键后，本体把短柄放回默认居中（边侧由 loadHandlePrefs 按 HandleRight 定）
 - (void)jbResetHandlePositionIfCleared {
+    if (JBBool(@"HandleFixed", NO)) return;      // 1.0.10：固定位置优先，不受清位置影响
     if (JBStringFloat(@"HandleCenterY") >= 60 || JBBool(@"HandleYSet", NO)) return;
     if (!self.window) return;
     UIEdgeInsets si = [self jbSafeInsets];
@@ -2770,6 +2796,8 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
             return;
         }
         if (self.sweepOpened) return;
+        // 1.0.10：固定位置开着时上下拖动不生效（内扫/点按照旧）
+        if (JBBool(@"HandleFixed", NO)) return;
         // 0.8.35：只上下拖（沿边缘），横向不再移动
         if (!self.dragStartLoaded) {
             self.dragStartY = self.handleCenterY;
@@ -2799,7 +2827,7 @@ static void JBApplyHandleColor(UIView *bar, NSString *hex1, NSString *hex2, CGFl
         self.handleDragging = NO;
         self.dragStartLoaded = NO;
         [self layoutHandle];
-        if (!opened) {
+        if (!opened && !JBBool(@"HandleFixed", NO)) {
             JBSetObject(@"HandleCenterY", @((double)self.handleCenterY));
             JBSetObject(@"HandleX", @((double)self.handleCenterX));
             UIEdgeInsets si = [self jbSafeInsets];
